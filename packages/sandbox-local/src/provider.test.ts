@@ -52,6 +52,18 @@ function runner(overrides: Partial<Parameters<typeof fakeLink>[0]> = {}): FakeLi
   });
 }
 
+async function within<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), ms);
+  });
+  try {
+    return await Promise.race([promise, deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 describe("local provider", () => {
   test("creates on the selected runner with the deployment image, resources, logins and labels", async () => {
     const link = runner();
@@ -236,6 +248,45 @@ describe("local process and file system", () => {
     const provider = new LocalProvider(localProviderConfig(ENV), { links: fakeLinkDirectory([link]) });
     const { fs } = await provider.get("local:rn1:c1");
     await expect(fs.uploadFile(Buffer.from("x"), "/home/user/c.txt")).rejects.toThrow(/disk full/);
+  });
+
+  test("an upload times out and resets a runner that never half-closes", async () => {
+    const reset = Promise.withResolvers<Error>();
+    const link = runner({
+      onStream: async (_target, far) => {
+        void far.done.catch((error: unknown) => reset.resolve(error as Error));
+      },
+    });
+    const provider = new LocalProvider(localProviderConfig(ENV), { links: fakeLinkDirectory([link]) });
+    const { fs } = await provider.get("local:rn1:c1");
+    const testDeadlineMs = 1_000;
+    await expect(
+      within(
+        fs.uploadFile(Buffer.from("x"), "/home/user/slow.txt", 0.05),
+        testDeadlineMs,
+        "upload did not settle within the test deadline",
+      ),
+    ).rejects.toThrow("upload to /home/user/slow.txt timed out after 0.05 seconds");
+    await expect(
+      within(reset.promise, testDeadlineMs, "peer reset did not settle within the test deadline"),
+    ).resolves.toMatchObject({
+      message: "stream reset by peer: upload to /home/user/slow.txt timed out after 0.05 seconds",
+    });
+  });
+
+  test("an upload that finishes resolves when it has a timeout", async () => {
+    const link = runner({
+      onStream: async (_target, far) => {
+        void (async () => {
+          const reader = far.readable.getReader();
+          while (!(await reader.read()).done) {}
+          far.end();
+        })();
+      },
+    });
+    const provider = new LocalProvider(localProviderConfig(ENV), { links: fakeLinkDirectory([link]) });
+    const { fs } = await provider.get("local:rn1:c1");
+    await expect(fs.uploadFile(Buffer.from("x"), "/home/user/fast.txt", 0.2)).resolves.toBeUndefined();
   });
 
   test("a pty is a stream with resize over rpc", async () => {

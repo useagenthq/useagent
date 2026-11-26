@@ -89,6 +89,7 @@ export interface SandboxProcess {
 export interface SandboxFileSystem {
   getFileDetails(path: string): Promise<{ size?: number }>;
   downloadFile(path: string): Promise<Buffer>;
+  /** Timeout is in seconds. Omitted or 0 uses the provider default or no limit. */
   uploadFile(file: Buffer, remotePath: string, timeout?: number): Promise<void>;
 }
 
