@@ -58,7 +58,7 @@ test("a provider identity rejected by the backend is not an authorized session",
   await expect(request.get()).rejects.toThrow("get-session failed: 403");
 });
 
-test("provider config uses the dedicated route and fails closed", async () => {
+test("provider config uses the dedicated route", async () => {
   const seen: string[] = [];
   const fetcher = (async (path: string) => {
     seen.push(path);
@@ -78,12 +78,16 @@ test("provider config uses the dedicated route and fails closed", async () => {
     allowDevOrg: false,
     invitationEmail: null, // the server did not say
     signup: { inviteCode: true, domains: ["acme.com"] },
+    unreachable: false,
   });
   expect(seen).toEqual(["/api/auth/provider-config"]);
+});
 
-  const unavailable = (async () => new Response(null, { status: 503 })) as unknown as Parameters<
-    typeof getAuthConfig
-  >[0];
+test("provider config fails closed and marks network errors as unreachable", async () => {
+  const unavailable = (async () => {
+    throw new Error("network unavailable");
+  }) as unknown as Parameters<typeof getAuthConfig>[0];
+
   expect(await getAuthConfig(unavailable)).toEqual({
     google: false,
     oidc: null,
@@ -91,6 +95,29 @@ test("provider config uses the dedicated route and fails closed", async () => {
     allowDevOrg: false,
     invitationEmail: null,
     signup: null,
+    unreachable: true,
+  });
+});
+
+test("provider config marks non-OK answers as unreachable", async () => {
+  const unavailable = (async () => new Response(null, { status: 503 })) as unknown as Parameters<
+    typeof getAuthConfig
+  >[0];
+
+  expect((await getAuthConfig(unavailable)).unreachable).toBe(true);
+});
+
+test("provider config keeps a real no-method answer distinct from an unreachable server", async () => {
+  const noMethods = (async () => Response.json({})) as unknown as Parameters<typeof getAuthConfig>[0];
+
+  expect(await getAuthConfig(noMethods)).toEqual({
+    google: false,
+    oidc: null,
+    emailPassword: false,
+    allowDevOrg: false,
+    invitationEmail: null,
+    signup: null,
+    unreachable: false,
   });
 });
 

@@ -108,6 +108,22 @@ describe("self-service signup UI policy", () => {
     expect(card({ ...OPEN, oidc: { label: "Acme SSO" } }, "signup")).not.toContain("Sign in with Acme SSO");
   });
 
+  test("an unreachable server offers a retry instead of saying sign-in is unavailable", () => {
+    const html = card({ ...CLOSED, emailPassword: false, unreachable: true });
+
+    expect(html).toContain("Couldn’t reach UseAgent. Check your connection and try again.");
+    expect(html).toContain("Try again");
+    expect(html).not.toContain("Sign-in is unavailable on this server.");
+  });
+
+  test("a server with no sign-in method still says sign-in is unavailable", () => {
+    const html = card({ ...CLOSED, emailPassword: false, unreachable: false });
+
+    expect(html).toContain("Sign-in is unavailable on this server.");
+    expect(html).not.toContain("Couldn’t reach UseAgent");
+    expect(html).not.toContain("Try again");
+  });
+
   test("the login page turns the confirmation landing into a notice on the card", async () => {
     const confirmed = (await LoginPage({ searchParams: Promise.resolve({ verified: "1" }) })) as ReactElement<{
       notice: VerificationNotice | null;

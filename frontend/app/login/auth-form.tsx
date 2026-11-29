@@ -12,7 +12,7 @@ import type { VerificationNotice } from "@/components/auth/verification-notice";
 import { Button } from "@/components/base/buttons/button";
 import { Divider } from "@/components/base/divider/divider";
 import { Input } from "@/components/base/input/input";
-import { type AuthConfig, invalidateSession, useAuthConfig } from "@/lib/auth";
+import { type AuthConfig, invalidateSession, useAuthConfigState } from "@/lib/auth";
 import { backendFetch } from "@/lib/backend-fetch";
 import { desktopBridge, type DesktopBridge } from "@/lib/desktop-bridge";
 
@@ -64,8 +64,16 @@ export function AuthForm({
   notice?: VerificationNotice | null;
 }) {
   const router = useRouter();
-  const fetchedConfig = useAuthConfig();
-  const authConfig = initialAuthConfig ?? fetchedConfig;
+  const {
+    config: fetchedAuthConfig,
+    retry: retryAuthConfig,
+    pending: authConfigPending,
+    retried: authConfigRetried,
+  } = useAuthConfigState(initialAuthConfig != null);
+  // Until the first Try again the prop wins; after it, the latest read (the prop meanwhile).
+  const authConfig = authConfigRetried
+    ? (fetchedAuthConfig ?? initialAuthConfig ?? null)
+    : (initialAuthConfig ?? fetchedAuthConfig);
   const [desktop, setDesktop] = useState<DesktopBridge | null | undefined>(initialDesktopBridge);
 
   const [mode, setMode] = useState<AuthMode>(initialMode);
@@ -274,11 +282,27 @@ export function AuthForm({
           </div>
         )}
 
-        {authConfig && !authConfig.google && !authConfig.oidc && !authConfig.emailPassword && (
+        {authConfig?.unreachable ? (
+          <div className="mt-8">
+            <p role="alert" className="text-body-2-regular text-text-error-primary">
+              Couldn&rsquo;t reach UseAgent. Check your connection and try again.
+            </p>
+            <Button
+              variant="secondary"
+              size="small"
+              className="mt-3"
+              onClick={retryAuthConfig}
+              // aria-disabled, not disabled: keyboard focus stays on the button while the read runs.
+              aria-disabled={authConfigPending || undefined}
+            >
+              {authConfigPending ? "Trying again…" : "Try again"}
+            </Button>
+          </div>
+        ) : authConfig && !authConfig.google && !authConfig.oidc && !authConfig.emailPassword ? (
           <p role="alert" className="mt-8 text-body-2-regular text-text-error-primary">
             Sign-in is unavailable on this server.
           </p>
-        )}
+        ) : null}
       </div>
     </AuthScreen>
   );
