@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { LocalSandboxInfo } from "@useagent/runner-protocol";
 import { SandboxNotFoundError, memorySandboxLabelStore } from "@useagent/sandbox-contract";
+import { sandboxProviderConformance } from "@useagent/sandbox-contract/conformance";
 import { type FakeLink, fakeLink, fakeLinkDirectory } from "./fake-link";
 import { localProviderConfig } from "./plugin";
 import { LocalProvider, RunnerOfflineError, SandboxImageUnavailableError } from "./provider";
@@ -65,6 +66,40 @@ async function within<T>(promise: Promise<T>, ms: number, message: string): Prom
 }
 
 describe("local provider", () => {
+  sandboxProviderConformance("Local", () => {
+    const link = runner({
+      onCall: async (method, params) => {
+        switch (method) {
+          case "sandbox.create": {
+            const request = params as { image?: unknown; labels: Record<string, string> };
+            if (!request.image) throw new Error("sandbox.create requires an image");
+            return info({ id: "created-by-conformance", labels: { ...request.labels, "useagent.runner": "rn1" } });
+          }
+          case "sandbox.get":
+            if ((params as { sandboxId: string }).sandboxId !== "existing-for-get") {
+              throw Object.assign(new Error("no"), { code: "not_found" });
+            }
+            return info({ id: "existing-for-get", state: "stopped" });
+          case "sandbox.list":
+            if (params && typeof params === "object" && "sandboxId" in params) throw new Error("sandbox.list does not accept a sandbox id");
+            return [
+              info({ id: "listed-running" }),
+              info({ id: "listed-stopped", state: "stopped" }),
+            ];
+          default:
+            throw new Error(`unexpected conformance call: ${method}`);
+        }
+      },
+    });
+    return {
+      provider: new LocalProvider(localProviderConfig(ENV, { runnerId: "rn1" }), { links: fakeLinkDirectory([link]) }),
+      createOptions: { labels: { "useagent.run": "conformance" } },
+      createdId: "local:rn1:created-by-conformance",
+      existingId: "local:rn1:existing-for-get",
+      listedIds: ["local:rn1:listed-running", "local:rn1:listed-stopped"],
+    };
+  });
+
   test("creates on the selected runner with the deployment image, resources, logins and labels", async () => {
     const link = runner();
     const labels = memorySandboxLabelStore();
