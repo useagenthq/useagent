@@ -2,11 +2,12 @@
 // capacity and logins, and the SandboxLinkDirectory the local provider reads.
 // Every enrolled runner is known here (loaded at boot, added on enrolment) so
 // a sandbox on a machine that is offline still resolves to its runner and
-// fails with "not connected" instead of "not found".
+// fails with the specific offline or preparing error instead of "not found".
 
 import { createHash } from "node:crypto";
 import type { HeartbeatFrame, HelloFrame, Mux, MuxStream, StreamTarget } from "@useagent/runner-protocol";
 import type { SandboxLink, SandboxLinkDirectory } from "@useagent/sandbox-contract";
+import { RunnerOfflineError, RunnerPreparingError } from "@useagent/sandbox-local";
 import { LoopbackForwarders } from "./loopback";
 import { type RunnerRow, markStaleRunnersOffline, recordHeartbeat, recordHello, recordOffline } from "./store";
 import { db } from "../db/client";
@@ -206,6 +207,14 @@ export class RunnerRegistry {
     return best;
   }
 
+  /** Whether one of the user's connected machines in this organisation is still preparing its sandbox image. */
+  preparingForUser(orgId: string, userId: string): boolean {
+    for (const runner of this.live.values()) {
+      if (runner.orgId === orgId && runner.userId === userId && this.isOnline(runner) && !this.isReady(runner)) return true;
+    }
+    return false;
+  }
+
   runner(runnerId: string): LiveRunner | null {
     return this.live.get(runnerId) ?? null;
   }
@@ -251,8 +260,8 @@ export class RunnerRegistry {
   private link(runner: LiveRunner): SandboxLink {
     const registry = this;
     const requireMux = (): Mux => {
-      if (!runner.mux || !registry.isOnline(runner)) throw new Error(`the machine behind runner ${runner.id} is not connected`);
-      if (!registry.isReady(runner)) throw new Error(`the machine behind runner ${runner.id} is still preparing its sandbox image`);
+      if (!runner.mux || !registry.isOnline(runner)) throw new RunnerOfflineError(runner.id);
+      if (!registry.isReady(runner)) throw new RunnerPreparingError(runner.id);
       return runner.mux;
     };
     return {
@@ -263,6 +272,9 @@ export class RunnerRegistry {
       enrolledAt: runner.enrolledAt,
       get online() {
         return registry.isReady(runner);
+      },
+      get preparing() {
+        return registry.isOnline(runner) && !registry.isReady(runner);
       },
       get image() {
         return runner.image ?? undefined;

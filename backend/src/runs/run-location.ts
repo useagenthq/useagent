@@ -8,6 +8,7 @@
 // it retains keeps the provider that made it.
 
 import { RUN_LOCATIONS, type RunLocation } from "@useagent/agent-client/wire";
+import { MACHINE_NOT_CONNECTED_MESSAGE, RUNNER_PREPARING_MESSAGE } from "@useagent/sandbox-local";
 import { activeRunnerSeam } from "../runners/directory";
 import { getRunnerPolicy, localRunnersEnabled } from "../runners/policy";
 
@@ -15,6 +16,7 @@ export interface RunLocationDeps {
   readonly env?: Readonly<Record<string, string | undefined>>;
   /** Whether the person has a machine connected that can take work (default: this process's runner view). */
   readonly machineOnline?: (orgId: string, userId: string) => boolean;
+  readonly machinePreparing?: (orgId: string, userId: string) => boolean;
   readonly policy?: (orgId: string) => Promise<{ readonly allowLocalExecution: boolean }>;
 }
 
@@ -29,8 +31,8 @@ export interface MachineRefusal {
   readonly body: { readonly error: string; readonly reason: string };
 }
 
-export const MACHINE_NOT_CONNECTED_REASON =
-  "Your machine is not connected. Open the desktop app to connect it, or run this on the cloud.";
+export const MACHINE_NOT_CONNECTED_REASON = `${MACHINE_NOT_CONNECTED_MESSAGE} You can also run this on the cloud.`;
+export const MACHINE_PREPARING_REASON = `${RUNNER_PREPARING_MESSAGE} You can also run this on the cloud.`;
 
 function isRunLocation(value: unknown): value is RunLocation {
   return typeof value === "string" && (RUN_LOCATIONS as readonly string[]).includes(value);
@@ -71,7 +73,18 @@ export async function machineUnavailable(
   }
   const online =
     deps.machineOnline ?? ((orgId: string, userId: string) => activeRunnerSeam().onlineForUser(orgId, userId) !== null);
-  if (!scope.userId || !online(scope.orgId, scope.userId)) {
+  if (!scope.userId) {
+    return { status: 409, body: { error: "machine_not_connected", reason: MACHINE_NOT_CONNECTED_REASON } };
+  }
+  if (!online(scope.orgId, scope.userId)) {
+    // An injected online seam must not consult the process-wide registry.
+    const preparing =
+      deps.machinePreparing ?? (deps.machineOnline === undefined
+        ? (orgId: string, userId: string) => activeRunnerSeam().preparingForUser(orgId, userId)
+        : () => false);
+    if (preparing(scope.orgId, scope.userId)) {
+      return { status: 409, body: { error: "machine_preparing", reason: MACHINE_PREPARING_REASON } };
+    }
     return { status: 409, body: { error: "machine_not_connected", reason: MACHINE_NOT_CONNECTED_REASON } };
   }
   return null;
