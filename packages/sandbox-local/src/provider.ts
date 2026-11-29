@@ -232,12 +232,31 @@ class LocalFileSystem implements SandboxFileSystem {
     return bytes;
   }
 
-  async uploadFile(file: Buffer, remotePath: string): Promise<void> {
+  async uploadFile(file: Buffer, remotePath: string, timeout?: number): Promise<void> {
     const stream = await this.link.openStream({ kind: "file.write", sandboxId: this.containerId, path: remotePath } satisfies StreamTarget);
-    await stream.write(new Uint8Array(file.buffer, file.byteOffset, file.byteLength));
-    stream.end();
-    // The runner half-closes once the bytes are on disk; a failure arrives as a reset.
-    await stream.done;
+    const upload = async () => {
+      await stream.write(new Uint8Array(file.buffer, file.byteOffset, file.byteLength));
+      stream.end();
+      // The runner half-closes once the bytes are on disk; a failure arrives as a reset.
+      await stream.done;
+    };
+    if (!timeout) {
+      await upload();
+      return;
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        const error = new Error(`upload to ${remotePath} timed out after ${timeout} seconds`);
+        reject(error);
+        stream.reset(error.message);
+      }, timeout * 1000);
+    });
+    try {
+      await Promise.race([upload(), deadline]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 }
 

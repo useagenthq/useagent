@@ -2,6 +2,7 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import {
   Sandbox as E2BSandbox,
   SandboxNotFoundError as E2BSandboxNotFoundError,
+  type FilesystemWriteOpts,
   type SandboxInfo,
 } from "e2b";
 import { SandboxNotFoundError } from "@useagent/sandbox-contract";
@@ -44,7 +45,11 @@ function fakeSandbox(options: {
   ptyWait?: () => Promise<{ exitCode: number; error?: string; stdout: string; stderr: string }>;
   run?: (command: string, options?: unknown) => Promise<unknown>;
   setTimeout?: (timeoutMs: number) => Promise<void>;
-  write?: (path: string, data: string) => Promise<unknown>;
+  write?: (
+    path: string,
+    data: string,
+    options?: FilesystemWriteOpts,
+  ) => Promise<unknown>;
 } = {}): E2BSandbox {
   return {
     setTimeout: options.setTimeout ?? (async () => {}),
@@ -311,6 +316,53 @@ describe("Cube sandbox provider", () => {
 
     create.mockRestore();
     getInfo.mockRestore();
+  });
+
+  test("passes an upload timeout to Cube in milliseconds", async () => {
+    const writes: Array<{ path: string; options: unknown }> = [];
+    const sandbox = fakeSandbox({
+      write: async (path, _data, options) => {
+        writes.push({ path, options });
+        return { path };
+      },
+    });
+    const create = spyOn(E2BSandbox, "create").mockResolvedValue(sandbox);
+    const getInfo = spyOn(E2BSandbox, "getInfo").mockResolvedValue(sandboxInfo());
+    try {
+      const handle = await cubeSandboxProvider("", ready).create({ snapshot: "agent-template" });
+      await handle.fs.uploadFile(Buffer.from("member file"), "/tmp/member.txt", 120);
+      expect(writes).toEqual([{
+        path: "/tmp/member.txt",
+        options: { requestTimeoutMs: 120_000, user: "root" },
+      }]);
+    } finally {
+      create.mockRestore();
+      getInfo.mockRestore();
+    }
+  });
+
+  test("keeps the Cube upload options unchanged without a timeout", async () => {
+    const writes: Array<{ path: string; options: unknown }> = [];
+    const sandbox = fakeSandbox({
+      write: async (path, _data, options) => {
+        writes.push({ path, options });
+        return { path };
+      },
+    });
+    const create = spyOn(E2BSandbox, "create").mockResolvedValue(sandbox);
+    const getInfo = spyOn(E2BSandbox, "getInfo").mockResolvedValue(sandboxInfo());
+    try {
+      const handle = await cubeSandboxProvider("", ready).create({ snapshot: "agent-template" });
+      await handle.fs.uploadFile(Buffer.from("member file"), "/tmp/member.txt");
+      expect(writes).toEqual([{
+        path: "/tmp/member.txt",
+        options: { user: "root" },
+      }]);
+      expect(writes[0]?.options).not.toHaveProperty("requestTimeoutMs");
+    } finally {
+      create.mockRestore();
+      getInfo.mockRestore();
+    }
   });
 
   test("preserves non-zero command output when the SDK throws", async () => {
