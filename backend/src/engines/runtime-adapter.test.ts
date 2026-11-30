@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import {
   runtimeRunSnapshot,
@@ -1351,7 +1351,10 @@ describe("T3 run adapter gate", () => {
     const failedSandbox = ({
       process: { deleteSession: async () => { throw new Error("cleanup rejected"); } },
     }) as unknown as Parameters<typeof createRuntimeTerminalSessionCleanup>[0];
-    await createRuntimeTerminalSessionCleanup(failedSandbox, "failed-cleanup", { warn })();
+    await createRuntimeTerminalSessionCleanup(failedSandbox, "failed-cleanup", {
+      runId: "run-failed-cleanup",
+      warn,
+    })();
 
     const cleanupDeadline = new AbortController();
     const hungCleanupSandbox = ({
@@ -1361,14 +1364,28 @@ describe("T3 run adapter gate", () => {
       },
     }) as unknown as Parameters<typeof createRuntimeTerminalSessionCleanup>[0];
     await createRuntimeTerminalSessionCleanup(hungCleanupSandbox, "hung-cleanup", {
+      runId: "run-hung-cleanup",
       warn,
       deadlineSignal: cleanupDeadline.signal,
     })();
 
-    expect(warnings).toHaveLength(2);
-    expect(warnings.map((warning) => warning.context.error)).toEqual([
-      "cleanup rejected",
-      "cleanup deadline",
+    expect(warnings).toEqual([
+      {
+        message: "[runtime-terminal-drain] session cleanup failed",
+        context: {
+          sessionId: "failed-cleanup",
+          error: "cleanup rejected",
+          runId: "run-failed-cleanup",
+        },
+      },
+      {
+        message: "[runtime-terminal-drain] session cleanup failed",
+        context: {
+          sessionId: "hung-cleanup",
+          error: "cleanup deadline",
+          runId: "run-hung-cleanup",
+        },
+      },
     ]);
 
     const dedupedWarnings: typeof warnings = [];
@@ -1379,7 +1396,48 @@ describe("T3 run adapter gate", () => {
     );
     await Promise.all([dedupedCleanup(), dedupedCleanup()]);
     await dedupedCleanup();
-    expect(dedupedWarnings).toHaveLength(1);
+    expect(dedupedWarnings).toEqual([
+      {
+        message: "[runtime-terminal-drain] session cleanup failed",
+        context: {
+          sessionId: "deduped-cleanup",
+          error: "cleanup rejected",
+        },
+      },
+    ]);
+  });
+
+  test("logs the run id when terminal snapshot session cleanup fails", async () => {
+    const runId = "run-terminal-cleanup-warning";
+    const snapshotBody = JSON.stringify(v2Snapshot(
+      1,
+      v2Projection({}, `${SANDBOX_NAME_PREFIX}-thread-terminal-cleanup-warning`),
+    ));
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    const sandbox = ({
+      process: {
+        createSession: async () => {},
+        executeSessionCommand: async () => ({
+          cmdId: "terminal-cleanup-warning",
+          output: `${snapshotBody}\n__USEAGENT_T3_HTTP_STATUS__:200`,
+          exitCode: 0,
+        }),
+        deleteSession: async () => { throw new Error("cleanup rejected"); },
+      },
+    }) as unknown as Parameters<typeof readRuntimeTerminalSnapshot>[1];
+    try {
+      await expect(readRuntimeTerminalSnapshot(
+        turnContext(runId),
+        sandbox,
+        new AbortController().signal,
+      )).resolves.toMatchObject({ snapshotSequence: 1 });
+      expect(warn).toHaveBeenCalledWith(
+        "[runtime-terminal-drain] session cleanup failed",
+        expect.objectContaining({ runId }),
+      );
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   test("uses monotonic published text when the terminal snapshot stays empty", async () => {
