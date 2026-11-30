@@ -10,7 +10,7 @@ import {
   getOwnedUpload,
   toUserUploadDescriptor,
 } from "./repo";
-import { UploadScanError } from "./scan";
+import { UploadScanError, UploadScannerUnavailableError } from "./scan";
 import { multipartFileName, validateUploadName } from "./validate";
 
 export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
@@ -54,8 +54,25 @@ uploadRoutes.post("/", async (c) => {
       bytes,
     });
   } catch (error) {
+    if (error instanceof UploadScannerUnavailableError) {
+      console.error(`[uploads] upload scanner unavailable: ${error.message}`);
+      const message = {
+        not_configured:
+          "File uploads are turned off because no upload scanner is set up. A server admin needs to set UPLOAD_SCAN_COMMAND.",
+        invalid_timeout:
+          "File uploads are turned off because UPLOAD_SCAN_TIMEOUT_MS is not a whole number from 1 to 300000.",
+        not_started:
+          "File uploads are turned off because the upload scanner in UPLOAD_SCAN_COMMAND could not be started.",
+        timed_out: "The upload scanner did not answer in time. Try again later.",
+        stopped: "The upload scanner stopped before it finished. Try again later.",
+      }[error.reason];
+      return c.json({ error: error.code, message }, 503);
+    }
     if (error instanceof UploadScanError) {
-      return c.json({ error: error.code }, 422);
+      return c.json(
+        { error: error.code, message: "The upload scanner rejected this file." },
+        422,
+      );
     }
     throw error;
   }

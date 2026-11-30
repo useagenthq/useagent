@@ -1,8 +1,13 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { count, eq } from "drizzle-orm";
 import { setArtifactStorageForTest } from "../src/artifacts/storage";
 import { db } from "../src/db/client";
 import { userUploads } from "../src/db/schema";
+import {
+  UploadScanError,
+  UploadScannerUnavailableError,
+  setUploadScannerForTest,
+} from "../src/uploads/scan";
 import { createOrgSession, fetchApi, json, type OrgSession, waitFor } from "./helpers";
 import { InMemoryArtifactStorage } from "./in-memory-artifact-storage";
 
@@ -49,6 +54,174 @@ afterAll(() => {
 });
 
 describe("user upload API", () => {
+  test("reports an unavailable required scanner as a service problem", async () => {
+    const previousCommand = process.env.UPLOAD_SCAN_COMMAND;
+    const previousRequired = process.env.UPLOAD_SCAN_REQUIRED;
+    delete process.env.UPLOAD_SCAN_COMMAND;
+    process.env.UPLOAD_SCAN_REQUIRED = "true";
+    setUploadScannerForTest(null);
+    try {
+      const form = new FormData();
+      form.set("file", new File([source], "quarterly.csv", { type: "text/plain" }));
+      const response = await fetchApi("/api/uploads", {
+        method: "POST",
+        cookies: owner.cookies,
+        body: form,
+      });
+      expect(response.status).toBe(503);
+      expect(await response.json()).toEqual({
+        error: "upload_scanner_unavailable",
+        message:
+          "File uploads are turned off because no upload scanner is set up. A server admin needs to set UPLOAD_SCAN_COMMAND.",
+      });
+    } finally {
+      if (previousCommand === undefined) delete process.env.UPLOAD_SCAN_COMMAND;
+      else process.env.UPLOAD_SCAN_COMMAND = previousCommand;
+      if (previousRequired === undefined) delete process.env.UPLOAD_SCAN_REQUIRED;
+      else process.env.UPLOAD_SCAN_REQUIRED = previousRequired;
+      setUploadScannerForTest(null);
+    }
+  });
+
+  test("reports a scanner rejection as an unprocessable file", async () => {
+    setUploadScannerForTest(async () => {
+      throw new UploadScanError("scanner detail must stay private");
+    });
+    try {
+      const form = new FormData();
+      form.set("file", new File([source], "quarterly.csv", { type: "text/plain" }));
+      const response = await fetchApi("/api/uploads", {
+        method: "POST",
+        cookies: owner.cookies,
+        body: form,
+      });
+      expect(response.status).toBe(422);
+      expect(await response.json()).toEqual({
+        error: "upload_scan_failed",
+        message: "The upload scanner rejected this file.",
+      });
+    } finally {
+      setUploadScannerForTest(null);
+    }
+  });
+
+  test("reports a scanner stopped by a signal as a service problem", async () => {
+    setUploadScannerForTest(async () => {
+      throw new UploadScannerUnavailableError(
+        "stopped",
+        "upload scanner was stopped by signal SIGKILL",
+      );
+    });
+    try {
+      const form = new FormData();
+      form.set("file", new File([source], "quarterly.csv", { type: "text/plain" }));
+      const response = await fetchApi("/api/uploads", {
+        method: "POST",
+        cookies: owner.cookies,
+        body: form,
+      });
+      expect(response.status).toBe(503);
+      expect(await response.json()).toEqual({
+        error: "upload_scanner_unavailable",
+        message: "The upload scanner stopped before it finished. Try again later.",
+      });
+    } finally {
+      setUploadScannerForTest(null);
+    }
+  });
+
+  test("reports an invalid scanner timeout as a service problem", async () => {
+    const previousCommand = process.env.UPLOAD_SCAN_COMMAND;
+    const previousTimeout = process.env.UPLOAD_SCAN_TIMEOUT_MS;
+    process.env.UPLOAD_SCAN_COMMAND = "true #";
+    process.env.UPLOAD_SCAN_TIMEOUT_MS = "0";
+    setUploadScannerForTest(null);
+    try {
+      const form = new FormData();
+      form.set("file", new File([source], "quarterly.csv", { type: "text/plain" }));
+      const response = await fetchApi("/api/uploads", {
+        method: "POST",
+        cookies: owner.cookies,
+        body: form,
+      });
+      expect(response.status).toBe(503);
+      expect(await response.json()).toEqual({
+        error: "upload_scanner_unavailable",
+        message:
+          "File uploads are turned off because UPLOAD_SCAN_TIMEOUT_MS is not a whole number from 1 to 300000.",
+      });
+    } finally {
+      if (previousCommand === undefined) delete process.env.UPLOAD_SCAN_COMMAND;
+      else process.env.UPLOAD_SCAN_COMMAND = previousCommand;
+      if (previousTimeout === undefined) delete process.env.UPLOAD_SCAN_TIMEOUT_MS;
+      else process.env.UPLOAD_SCAN_TIMEOUT_MS = previousTimeout;
+      setUploadScannerForTest(null);
+    }
+  });
+
+  test("reports a scanner command that could not start as a service problem", async () => {
+    const previousCommand = process.env.UPLOAD_SCAN_COMMAND;
+    process.env.UPLOAD_SCAN_COMMAND =
+      'echo "plain-secret-7f3a9c" >&2; exit 127 #';
+    setUploadScannerForTest(null);
+    const errorLog = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const form = new FormData();
+      form.set("file", new File([source], "quarterly.csv", { type: "text/plain" }));
+      const response = await fetchApi("/api/uploads", {
+        method: "POST",
+        cookies: owner.cookies,
+        body: form,
+      });
+      expect(response.status).toBe(503);
+      const error = (await response.json()) as { error: string; message: string };
+      expect(error).toEqual({
+        error: "upload_scanner_unavailable",
+        message:
+          "File uploads are turned off because the upload scanner in UPLOAD_SCAN_COMMAND could not be started.",
+      });
+      expect(error.message).not.toContain("plain-secret-7f3a9c");
+      const loggedLine = errorLog.mock.calls
+        .map((call) => call.map(String).join(" "))
+        .find((line) => line.includes("upload scanner unavailable"));
+      expect(loggedLine).toBeDefined();
+      expect(loggedLine).not.toContain("plain-secret-7f3a9c");
+    } finally {
+      errorLog.mockRestore();
+      if (previousCommand === undefined) delete process.env.UPLOAD_SCAN_COMMAND;
+      else process.env.UPLOAD_SCAN_COMMAND = previousCommand;
+      setUploadScannerForTest(null);
+    }
+  });
+
+  test("reports a scanner timeout as a service problem", async () => {
+    const previousCommand = process.env.UPLOAD_SCAN_COMMAND;
+    const previousTimeout = process.env.UPLOAD_SCAN_TIMEOUT_MS;
+    process.env.UPLOAD_SCAN_COMMAND = "sleep 5 #";
+    process.env.UPLOAD_SCAN_TIMEOUT_MS = "50";
+    setUploadScannerForTest(null);
+    try {
+      const form = new FormData();
+      form.set("file", new File([source], "quarterly.csv", { type: "text/plain" }));
+      const response = await fetchApi("/api/uploads", {
+        method: "POST",
+        cookies: owner.cookies,
+        body: form,
+      });
+      expect(response.status).toBe(503);
+      expect(await response.json()).toEqual({
+        error: "upload_scanner_unavailable",
+        message: "The upload scanner did not answer in time. Try again later.",
+      });
+    } finally {
+      if (previousCommand === undefined) delete process.env.UPLOAD_SCAN_COMMAND;
+      else process.env.UPLOAD_SCAN_COMMAND = previousCommand;
+      if (previousTimeout === undefined) delete process.env.UPLOAD_SCAN_TIMEOUT_MS;
+      else process.env.UPLOAD_SCAN_TIMEOUT_MS = previousTimeout;
+      setUploadScannerForTest(null);
+    }
+  });
+
   test("uploads exact bytes, isolates download, and atomically attaches once", async () => {
     const upload = await postUpload(owner);
     expect(upload.name).toBe("quarterly.csv");

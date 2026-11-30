@@ -24,7 +24,7 @@ export function trustedContentType(name: string, supplied: string): string {
 
 /**
  * Scan and persist one user-provided file into the uploads lane: content scan
- * (throws UploadScanError on rejection), content-addressed byte storage, and a
+ * (throws on scanner rejection or unavailability), content-addressed byte storage, and a
  * ready `user_uploads` row the durable command lane can claim for a run. The
  * The per-digest transaction lock spans byte publication and the metadata
  * commit, so orphan reclamation cannot delete an in-flight deduped blob.

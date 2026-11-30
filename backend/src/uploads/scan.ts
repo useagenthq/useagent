@@ -21,6 +21,23 @@ export class UploadScanError extends Error {
   }
 }
 
+export class UploadScannerUnavailableError extends Error {
+  readonly code = "upload_scanner_unavailable";
+
+  constructor(
+    readonly reason:
+      | "not_configured"
+      | "invalid_timeout"
+      | "timed_out"
+      | "not_started"
+      | "stopped",
+    message: string,
+  ) {
+    super(message);
+    this.name = "UploadScannerUnavailableError";
+  }
+}
+
 type UploadScanner = (input: UploadScanInput) => Promise<UploadScanResult>;
 
 let testScanner: UploadScanner | null = null;
@@ -43,9 +60,13 @@ function scannerRequired(): boolean {
 }
 
 function configuredTimeoutMs(): number {
-  const value = Number(process.env.UPLOAD_SCAN_TIMEOUT_MS ?? 30_000);
+  const configured = process.env.UPLOAD_SCAN_TIMEOUT_MS?.trim();
+  const value = Number(configured ? configured : 30_000);
   if (!Number.isInteger(value) || value < 1 || value > 300_000) {
-    throw new UploadScanError("UPLOAD_SCAN_TIMEOUT_MS must be an integer from 1 to 300000");
+    throw new UploadScannerUnavailableError(
+      "invalid_timeout",
+      "UPLOAD_SCAN_TIMEOUT_MS must be an integer from 1 to 300000",
+    );
   }
   return value;
 }
@@ -59,6 +80,7 @@ async function scanWithCommand(command: string, input: UploadScanInput): Promise
   const path = join(directory, "upload");
   try {
     await writeFile(path, input.bytes, { mode: 0o600 });
+    const timeoutMs = configuredTimeoutMs();
     const quotedPath = shellQuote(path);
     const expanded = command.includes("{}")
       ? command.replaceAll("{}", quotedPath)
@@ -81,12 +103,26 @@ async function scanWithCommand(command: string, input: UploadScanInput): Promise
       } catch {
         proc.kill("SIGKILL");
       }
-    }, configuredTimeoutMs());
+    }, timeoutMs);
     const [stderr, exitCode] = await Promise.all([
       new Response(proc.stderr).text(),
       proc.exited,
     ]).finally(() => clearTimeout(timer));
-    if (timedOut) throw new UploadScanError("upload scanner timed out");
+    if (timedOut) {
+      throw new UploadScannerUnavailableError("timed_out", "upload scanner timed out");
+    }
+    if (proc.signalCode) {
+      throw new UploadScannerUnavailableError(
+        "stopped",
+        `upload scanner was stopped by signal ${proc.signalCode}`,
+      );
+    }
+    if (exitCode === 126 || exitCode === 127) {
+      throw new UploadScannerUnavailableError(
+        "not_started",
+        `upload scanner could not be started (exit ${exitCode})`,
+      );
+    }
     if (exitCode !== 0) {
       throw new UploadScanError(stderr.trim() || `upload scanner exited ${exitCode}`);
     }
@@ -101,7 +137,10 @@ export async function scanUploadBytes(input: UploadScanInput): Promise<UploadSca
   const command = configuredCommand();
   if (!command) {
     if (scannerRequired()) {
-      throw new UploadScanError("upload scanner is required but UPLOAD_SCAN_COMMAND is not configured");
+      throw new UploadScannerUnavailableError(
+        "not_configured",
+        "upload scanner is required but UPLOAD_SCAN_COMMAND is not configured",
+      );
     }
     return { scanned: false };
   }
