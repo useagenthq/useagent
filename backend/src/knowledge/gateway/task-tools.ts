@@ -10,6 +10,8 @@ import {
 import type { ToolTokenClaims } from "./token";
 import type { ToolCallResult } from "./tools";
 
+const TASK_NOT_FOUND = "That task is not available to this organization.";
+
 // ---------------------------------------------------------------------------
 // Durable task gateway (Tier-2). An agent mid-run creates and updates ORG-SCOPED
 // tasks that OUTLIVE the session - the durability win over an in-sandbox / MCP
@@ -260,7 +262,7 @@ async function updateTaskTool(
     // Nothing to change: confirm the task exists (org-scoped) so the agent gets
     // a not-found signal rather than a silent no-op on a stale id.
     const current = await getTaskForOrg(claims.orgId, taskId);
-    if (!current) return error("That task is not available to this organization.");
+    if (!current) return error(TASK_NOT_FOUND);
     return {
       content: [{ type: "text", text: `No changes provided for task ${taskId}.` }],
       structuredContent: { task: summarizeTask(current) },
@@ -268,7 +270,7 @@ async function updateTaskTool(
   }
 
   const updated = await updateTask(claims.orgId, taskId, patch);
-  if (!updated) return error("That task is not available to this organization.");
+  if (!updated) return error(TASK_NOT_FOUND);
   return {
     content: [
       { type: "text", text: `Updated task "${updated.title}" - now ${updated.status}.` },

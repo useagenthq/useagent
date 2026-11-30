@@ -111,6 +111,15 @@ describe("tasks CRUD (org-scoped) + project filter", () => {
   });
 
   test("PATCH/DELETE unknown id -> 404", async () => {
+    const malformed = await json("/api/tasks/TASK-1", {
+      method: "PATCH",
+      body: { status: "done" },
+    });
+    expect({ status: malformed.status, body: malformed.body }).toEqual({
+      status: 404,
+      body: { error: "task not found" },
+    });
+
     const missing = crypto.randomUUID();
     const patch = await json(`/api/tasks/${missing}`, {
       method: "PATCH",

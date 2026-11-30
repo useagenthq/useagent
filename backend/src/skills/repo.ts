@@ -2,6 +2,7 @@ import { and, desc, eq, sql } from "drizzle-orm";
 import { db, type Executor } from "../db/client";
 import { bots, schedules, skillRevisions, skills, type SkillKind, type SkillSections } from "../db/schema";
 import { syncSkillToContextIndex } from "../context/projector";
+import { isUuid } from "../util/uuid";
 import { formatSkillMarkdown, hashSkillContent, type SkillContent } from "./format";
 
 // ---------------------------------------------------------------------------
@@ -201,6 +202,8 @@ export async function getSkillForOrg(
   orgId: string,
   id: string,
 ): Promise<SkillRecord | null> {
+  // A malformed id cannot match a row; answer not found without asking Postgres to cast it.
+  if (!isUuid(id)) return null;
   const [row] = await db
     .select()
     .from(skills)
