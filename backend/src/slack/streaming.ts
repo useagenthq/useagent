@@ -10,6 +10,7 @@
  * verb, and narration deltas become exact-offset markdown segments. The outbox
  * owns delivery; the watcher and run finalization own sequencing.
  */
+import { codePointCut, truncate } from "../util/truncate";
 
 export type SlackStreamTaskDisplayMode = "timeline" | "plan";
 export type SlackSessionStatus = "processing" | "active";
@@ -48,12 +49,6 @@ const MARKDOWN_CHUNK_CAP = 10_000;
  *  appending and the final reply is delivered whole at stopStream instead. */
 export const STREAM_NARRATION_CAP = 12_000;
 
-function truncate(text: string, max: number): string {
-  const trimmed = text.trim();
-  if (trimmed.length <= max) return trimmed;
-  return `${trimmed.slice(0, codePointCut(trimmed, Math.max(0, max - 1))).trimEnd()}…`;
-}
-
 /** Split free text into markdown chunks WITHOUT altering a single character -
  *  narration offsets count source chars, so truncation here would corrupt the
  *  tail arithmetic at stopStream. Empty text yields no chunks. */
@@ -67,14 +62,6 @@ export function markdownChunksFor(text: string): SlackMarkdownStreamChunk[] {
   return chunks;
 }
 
-/** `end` moved back one unit when it would split a surrogate pair, so no
- *  stored or streamed string is ever ill-formed. Never moves past the text. */
-export function codePointCut(text: string, end: number): number {
-  if (end >= text.length) return text.length;
-  const unit = text.charCodeAt(end - 1);
-  return unit >= 0xd800 && unit <= 0xdbff ? end - 1 : end;
-}
-
 export function taskUpdateChunk(input: {
   readonly id: string;
   readonly title: string;
@@ -85,11 +72,11 @@ export function taskUpdateChunk(input: {
 }): SlackTaskUpdateStreamChunk {
   return {
     type: "task_update",
-    id: truncate(input.id, TASK_TEXT_CAP) || "task",
-    title: truncate(input.title, TASK_TEXT_CAP) || "Working",
+    id: truncate(input.id.trim(), TASK_TEXT_CAP) || "task",
+    title: truncate(input.title.trim(), TASK_TEXT_CAP) || "Working",
     status: input.status,
-    ...(input.details ? { details: truncate(input.details, TASK_TEXT_CAP) } : {}),
-    ...(input.output ? { output: truncate(input.output, TASK_TEXT_CAP) } : {}),
+    ...(input.details ? { details: truncate(input.details.trim(), TASK_TEXT_CAP) } : {}),
+    ...(input.output ? { output: truncate(input.output.trim(), TASK_TEXT_CAP) } : {}),
     ...(input.sources?.length
       ? { sources: input.sources.map((url) => ({ type: "url" as const, text: url, url })) }
       : {}),

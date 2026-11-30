@@ -12,7 +12,7 @@
  */
 import type { RunStatus } from "../db/schema";
 import type { RepoRef } from "../github/repo-ref";
-import { codePointCut } from "./streaming";
+import { truncate } from "../util/truncate";
 
 /** The task_card status: a spinner while a turn runs, then a tick or an error glyph. */
 export type CardStatus = "in_progress" | "complete" | "error";
@@ -50,14 +50,6 @@ export function sessionUrl(origin: string, threadId: string): string {
   return `${origin.replace(/\/+$/, "")}/session/${threadId}`;
 }
 
-/** Truncate to `max` units on a code point (never inside a surrogate pair),
- *  adding an ellipsis. */
-function truncate(text: string, max: number): string {
-  const t = text.trim();
-  if (t.length <= max) return t;
-  return t.slice(0, codePointCut(t, Math.max(0, max - 1))).trimEnd() + "…";
-}
-
 /** Slack mention markup as a reader sees it: a labelled user or channel keeps
  *  its label (`@dana`, `#general`), a broadcast keeps its word (`@here`), and
  *  a bare id is dropped so a raw `U05…` never shows. */
@@ -81,7 +73,7 @@ export function deriveTitle(prompt: string): string {
   const line = stripMentions(prompt).split("\n").map((l) => l.trim()).find((l) => l.length > 0) ?? "";
   const sentence = line.match(/^(.*?[.!?])(?:\s|$)/)?.[1];
   const title = sentence && sentence.length >= 16 ? sentence : line;
-  return truncate(title.replace(/\.$/, ""), TITLE_CAP) || "Run";
+  return truncate(title.replace(/\.$/, "").trim(), TITLE_CAP) || "Run";
 }
 
 /** Render the repo binding as "owner/repo · branch", with "+N more" past the first. */
@@ -96,7 +88,7 @@ function repoSummary(repoSpecs: readonly RepoRef[]): string | null {
 /** The line folded behind the chevron: model, then the repos when bound. */
 function detailsText(model: string, repoSpecs: readonly RepoRef[]): string {
   const repos = repoSummary(repoSpecs);
-  return truncate(repos ? `${model} · ${repos}` : model, RICH_TEXT_CAP);
+  return truncate((repos ? `${model} · ${repos}` : model).trim(), RICH_TEXT_CAP);
 }
 
 /** One plain rich_text block (what task_card `details` and `output` take). */
@@ -112,7 +104,7 @@ function richText(text: string): unknown {
  * the thread card. Pure: the same input always yields the same blocks.
  */
 export function buildRunCard(input: RunCardInput): { blocks: unknown[]; text: string } {
-  const title = truncate(input.title, CARD_TITLE_CAP) || "Run";
+  const title = truncate(input.title.trim(), CARD_TITLE_CAP) || "Run";
   const output = input.output?.trim();
   return {
     blocks: [

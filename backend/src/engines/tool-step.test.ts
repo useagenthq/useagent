@@ -17,3 +17,26 @@ describe("toolStep subagent branch", () => {
     expect(toolStep("task", {}, undefined, undefined).label).toBe("Subagent: subagent");
   });
 });
+
+describe("toolStep labels", () => {
+  test("does not split an emoji at the label cut point", () => {
+    const step = toolStep(
+      "bash",
+      {
+        command:
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa😀bbb",
+      },
+      undefined,
+      undefined,
+    );
+    expect(step.label).toBe(
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa…",
+    );
+    expect(step.label).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+  });
+
+  test("keeps the space before the ellipsis when it sits on the cut, as before", () => {
+    const step = toolStep("bash", { command: `${"a".repeat(78)} bcd` }, undefined, undefined);
+    expect(step.label).toBe(`${"a".repeat(78)} …`);
+  });
+});
