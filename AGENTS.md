@@ -20,6 +20,7 @@ work, and the map of core seams. Read the area guide before touching an area:
 
 No workspace: run `bun install --frozen-lockfile` in `frontend/`, `backend/` and
 every `packages/*/` (file: links copy a package and skip its deps).
+To install one package and the packages it links: `bun scripts/install-package.ts <name>`.
 
 ## Hard rules
 
