@@ -102,10 +102,12 @@ function contentHeaders(
   return headers;
 }
 
-// A run's artifacts are packaged in-memory before streaming, so their summed
-// byte size is bounded. Every artifact of the run goes in, or the request is
-// refused: an archive never leaves a file out without saying so.
+// A run's artifacts are packaged in-memory before streaming, so their count and
+// the bytes read for them are bounded. Every artifact of the run goes in, or the
+// request is refused: an archive never leaves a file out without saying so.
+const ARCHIVE_MAX_ENTRIES = 1000;
 const ARCHIVE_MAX_TOTAL_BYTES = 100 * 1024 * 1024;
+const ARCHIVE_TOO_LARGE = { error: "run artifacts exceed the archive size limit" } as const;
 
 export const artifactRoutes = new Hono<AppEnv>();
 artifactRoutes.use("*", orgScope);
@@ -145,18 +147,24 @@ artifactRoutes.get("/", async (c) => {
 artifactRoutes.get("/runs/:runId/archive", async (c) => {
   const orgId = c.get("orgId");
   const runId = c.req.param("runId");
-  const rows = await listRunArtifactFilesForOrg({ orgId, runId });
+  const rows = await listRunArtifactFilesForOrg({ orgId, runId, limit: ARCHIVE_MAX_ENTRIES + 1 });
   if (rows.length === 0) return c.json({ error: "no artifacts to archive" }, 404);
-
-  const totalBytes = rows.reduce((sum, row) => sum + row.sizeBytes, 0);
-  if (totalBytes > ARCHIVE_MAX_TOTAL_BYTES) {
-    return c.json({ error: "run artifacts exceed the archive size limit" }, 413);
+  if (rows.length > ARCHIVE_MAX_ENTRIES) {
+    return c.json({ error: "run has too many artifacts to archive", max_files: ARCHIVE_MAX_ENTRIES }, 413);
   }
 
+  const totalBytes = rows.reduce((sum, row) => sum + row.sizeBytes, 0);
+  if (totalBytes > ARCHIVE_MAX_TOTAL_BYTES) return c.json(ARCHIVE_TOO_LARGE, 413);
+
+  // The recorded sizes are only a promise: count the bytes actually read too.
   const entries: ArtifactBundleEntry[] = [];
+  let readBytes = 0;
   try {
     for (const row of rows) {
-      entries.push({ name: row.name, bytes: await artifactStorage().read(row.storageKey) });
+      const bytes = await artifactStorage().read(row.storageKey);
+      readBytes += bytes.byteLength;
+      if (readBytes > ARCHIVE_MAX_TOTAL_BYTES) return c.json(ARCHIVE_TOO_LARGE, 413);
+      entries.push({ name: row.name, bytes });
     }
   } catch {
     return c.json({ error: "artifact bytes unavailable" }, 410);

@@ -2030,6 +2030,42 @@ describe("durable artifacts", () => {
     expect(await archive.json()).toEqual({ error: "run artifacts exceed the archive size limit" });
   });
 
+  test("refuses the archive when a run has more than 1000 artifacts", async () => {
+    const runId = await createSandboxRun(owner);
+    await storeTextArtifacts(runId, 1001);
+
+    const archive = await fetchApi(`/api/artifacts/runs/${runId}/archive`, {
+      cookies: owner.cookies,
+    });
+    expect(archive.status).toBe(413);
+    expect(await archive.json()).toEqual({ error: "run has too many artifacts to archive", max_files: 1000 });
+  });
+
+  test("refuses the archive when the stored bytes pass the limit the recorded sizes stayed under", async () => {
+    const runId = await createSandboxRun(owner);
+    const bytes = new Uint8Array(100 * 1024 * 1024 + 1);
+    const digest = createHash("sha256").update(bytes).digest("hex");
+    await storage.put(digest, bytes);
+    await createArtifactRecord({
+      orgId: owner.orgId,
+      userId: owner.email,
+      runId,
+      threadId: runId,
+      sourcePath: "/root/work/understated.bin",
+      name: "understated.bin",
+      contentType: "application/octet-stream",
+      sizeBytes: 1,
+      sha256: digest,
+      storageKey: digest,
+    });
+
+    const archive = await fetchApi(`/api/artifacts/runs/${runId}/archive`, {
+      cookies: owner.cookies,
+    });
+    expect(archive.status).toBe(413);
+    expect(await archive.json()).toEqual({ error: "run artifacts exceed the archive size limit" });
+  });
+
   test("encodes non-ASCII and reserved filename characters safely", async () => {
     const runId = await createSandboxRun(owner);
     const published = await publish(owner, runId, "/root/work/report (final)' é.txt");
