@@ -232,6 +232,50 @@ describe("provider connections", () => {
     assertNoCredentialMaterial(response, apiKey);
   });
 
+  test("unknown providers and auth methods name the accepted values", async () => {
+    const session = await createOrgSession("pc-unknown-values");
+    const unknownProviderBody = {
+      error: "unknown provider",
+      message: "Unknown provider. Use one of: openai, anthropic, openrouter, cerebras, daytona, box.",
+      providers: ["openai", "anthropic", "openrouter", "cerebras", "daytona", "box"],
+    };
+    const unknownAuthMethodBody = {
+      error: "unknown auth method",
+      message: "Unknown auth method. Use one of: chatgpt_oauth, api_key.",
+      authMethods: ["chatgpt_oauth", "api_key"],
+    };
+
+    expect(await json("/api/provider-connections/nope", {
+      cookies: session.cookies,
+    })).toEqual({ status: 400, body: unknownProviderBody });
+    expect(await json("/api/provider-connections/nope/api-key", {
+      method: "PUT",
+      cookies: session.cookies,
+      body: { apiKey: "k" },
+    })).toEqual({ status: 400, body: unknownProviderBody });
+    expect(await json("/api/provider-connections/nope/revoke", {
+      method: "POST",
+      cookies: session.cookies,
+    })).toEqual({ status: 400, body: unknownProviderBody });
+    expect(await json("/api/provider-connections/openai?authMethod=bogus", {
+      cookies: session.cookies,
+    })).toEqual({ status: 400, body: unknownAuthMethodBody });
+    expect(await json("/api/provider-connections/anthropic?authMethod=bogus", {
+      cookies: session.cookies,
+    })).toEqual({
+      status: 400,
+      body: {
+        error: "unknown auth method",
+        message: "Unknown auth method. Use one of: api_key.",
+        authMethods: ["api_key"],
+      },
+    });
+    expect(await json("/api/provider-connections/openai/revoke?authMethod=bogus", {
+      method: "POST",
+      cookies: session.cookies,
+    })).toEqual({ status: 400, body: unknownAuthMethodBody });
+  });
+
   test("Daytona schema rejects OAuth rows and provider-incompatible metadata", async () => {
     const base = {
       orgId: `org_${crypto.randomUUID()}`,
