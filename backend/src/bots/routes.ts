@@ -43,16 +43,15 @@ import {
   ScheduleServiceError,
   updateScheduleForOrg,
 } from "../schedules/service";
+import { isUuid } from "../util/uuid";
 
 const MESSAGE_MAX = 20_000;
 // Every gateway-capable turn lists the org's bots for its prompt and the roster
 // fans out per bot, so a workspace has a ceiling instead of growing without end.
 const MAX_BOTS_PER_ORG = 50;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 /** Postgres rejects a malformed uuid with a 500-shaped error; make it a plain 404. */
 function botId(raw: string): string | null {
-  return UUID.test(raw) ? raw.toLowerCase() : null;
+  return isUuid(raw) ? raw.toLowerCase() : null;
 }
 
 /**

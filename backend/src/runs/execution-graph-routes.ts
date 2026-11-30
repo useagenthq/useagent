@@ -9,6 +9,7 @@ import {
 import { executionGraphGaps } from "./execution-graph-pending-repo";
 import { executionGraphEnabled } from "./execution-graph-switch";
 import { getCustomerRunForOrg } from "./repo";
+import { isUuid } from "../util/uuid";
 
 function iso(value: Date | null): string | null {
   return value?.toISOString() ?? null;
@@ -17,7 +18,6 @@ function iso(value: Date | null): string | null {
 const EXECUTION_GRAPH_DEFAULT_LIMIT = 50;
 const EXECUTION_GRAPH_MAX_LIMIT = 100;
 const EXECUTION_GRAPH_MAX_CURSOR_LENGTH = 1_024;
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const POSTGRES_TIMESTAMP_RE =
   /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d{1,6})?[+-]\d{2}(?::?\d{2})?$/;
 
@@ -76,7 +76,7 @@ function parseExecutionGraphCursor(value: string | undefined): ExecutionGraphPag
       throw new Error("invalid_cursor");
     }
     const { created_at: createdAtValue, id } = parsed.execution;
-    if (typeof createdAtValue !== "string" || typeof id !== "string" || !UUID_RE.test(id)) {
+    if (typeof createdAtValue !== "string" || typeof id !== "string" || !isUuid(id)) {
       throw new Error("invalid_cursor");
     }
     if (

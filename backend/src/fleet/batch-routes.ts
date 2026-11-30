@@ -21,6 +21,7 @@ import {
   validateFleetBatchBody,
 } from "./batch-service";
 import { pumpThread } from "../worker";
+import { isUuid } from "../util/uuid";
 
 export const fleetBatchRoutes = new Hono<AppEnv>();
 
@@ -89,7 +90,7 @@ fleetBatchRoutes.post("/", async (c) => {
 fleetBatchRoutes.get("/:id", async (c) => {
   if (!fleetBatchReadEnabled()) return c.json({ error: "not_found" }, 404);
   const id = c.req.param("id");
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) {
+  if (!isUuid(id)) {
     return c.json({ error: "fleet_batch_not_found" }, 404);
   }
   const batch = await readFleetBatchForContext(c, id);

@@ -4,11 +4,11 @@
  * first (see `listTaskPageForOrg` in ./repo).
  */
 import type { TaskPageCursor } from "./repo";
+import { isUuid } from "../util/uuid";
 
 const MAX_CURSOR_LENGTH = 512;
 /** 9999-12-31T23:59:59.999999Z, the last instant Postgres timestamps reach in this form. */
 const MAX_CURSOR_MICROSECONDS = 253_402_300_799_999_999n;
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function encodeTaskPageCursor(cursor: TaskPageCursor): string {
   return Buffer.from(
@@ -35,7 +35,7 @@ export function parseTaskPageCursor(value: string): TaskPageCursor | null {
     !/^[0-9]{1,18}$/.test(createdAtMicros) ||
     BigInt(createdAtMicros) > MAX_CURSOR_MICROSECONDS ||
     typeof id !== "string" ||
-    !UUID_RE.test(id)
+    !isUuid(id)
   ) {
     return null;
   }
