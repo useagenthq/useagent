@@ -11,13 +11,13 @@ const source = new TextEncoder().encode("quarter,revenue\nQ1,42\n");
 let owner: OrgSession;
 let outsider: OrgSession;
 
-async function postUpload(session: OrgSession): Promise<{
+async function postUpload(session: OrgSession, name = "quarterly.csv"): Promise<{
   id: string;
   name: string;
   download_url: string;
 }> {
   const form = new FormData();
-  form.set("file", new File([source], "quarterly.csv", { type: "text/plain" }));
+  form.set("file", new File([source], name, { type: "text/plain" }));
   const response = await fetchApi("/api/uploads", {
     method: "POST",
     cookies: session.cookies,
@@ -58,6 +58,9 @@ describe("user upload API", () => {
     expect(content.status).toBe(200);
     expect(content.headers.get("content-type")).toBe("text/csv; charset=utf-8");
     expect(content.headers.get("cache-control")).toBe("private, no-store");
+    expect(content.headers.get("content-disposition")).toBe(
+      `attachment; filename="quarterly.csv"; filename*=UTF-8''quarterly.csv`,
+    );
     expect(new Uint8Array(await content.arrayBuffer())).toEqual(source);
 
     const outside = await fetchApi(upload.download_url, { cookies: outsider.cookies });
@@ -95,6 +98,16 @@ describe("user upload API", () => {
       cookies: owner.cookies,
     });
     expect(removed.status).toBe(404);
+  });
+
+  test("downloads a UTF-8 file name with an encoded content disposition", async () => {
+    const upload = await postUpload(owner, "résumé (v2).csv");
+
+    const content = await fetchApi(upload.download_url, { cookies: owner.cookies });
+    expect(content.status).toBe(200);
+    expect(content.headers.get("content-disposition")).toBe(
+      `attachment; filename="r_sum_ (v2).csv"; filename*=UTF-8''r%C3%A9sum%C3%A9%20%28v2%29.csv`,
+    );
   });
 
   test("rejects an upload owned by another tenant without creating a run", async () => {

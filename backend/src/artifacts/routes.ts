@@ -50,16 +50,8 @@ import {
 } from "./proposals";
 import { publishOrgChange } from "../runs/org-signals";
 import { UploadClaimError } from "../uploads/repo";
+import { contentDisposition } from "../util/content-disposition";
 import { getArtifactQualityForOrg } from "./quality";
-
-function disposition(name: string, inline: boolean): string {
-  const fallback = name.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
-  const encoded = encodeURIComponent(name).replace(
-    /['()*]/g,
-    (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
-  );
-  return `${inline ? "inline" : "attachment"}; filename="${fallback}"; filename*=UTF-8''${encoded}`;
-}
 
 function parseRange(value: string | undefined, size: number): ArtifactByteRange | null {
   if (!value) return null;
@@ -98,7 +90,7 @@ function contentHeaders(
   const headers = new Headers({
     "accept-ranges": "bytes",
     "cache-control": "private, max-age=300",
-    "content-disposition": disposition(artifact.name, inline),
+    "content-disposition": contentDisposition(artifact.name, inline),
     "content-type": artifact.contentType,
     "cross-origin-resource-policy": "same-origin",
     etag: `"sha256-${artifact.sha256}"`,
@@ -174,7 +166,7 @@ artifactRoutes.get("/runs/:runId/archive", async (c) => {
   return new Response(bundle.bytes, {
     headers: {
       "cache-control": "private, no-store",
-      "content-disposition": disposition(`run-${runId}-artifacts.zip`, false),
+      "content-disposition": contentDisposition(`run-${runId}-artifacts.zip`, false),
       "content-length": String(bundle.bytes.byteLength),
       "content-type": bundle.contentType,
       "cross-origin-resource-policy": "same-origin",
@@ -374,7 +366,7 @@ artifactRoutes.get("/:id/preview", async (c) => {
   return new Response(bytes, {
     headers: {
       "cache-control": cacheControl,
-      "content-disposition": disposition(previewName, true),
+      "content-disposition": contentDisposition(previewName, true),
       "content-length": String(bytes.byteLength),
       "content-type": PDF_CONTENT_TYPE,
       "cross-origin-resource-policy": "same-origin",
@@ -410,7 +402,7 @@ artifactRoutes.get("/:id/workpiece/export", async (c) => {
   return new Response(exported.bytes, {
     headers: {
       "cache-control": "private, no-store",
-      "content-disposition": disposition(exported.filename, false),
+      "content-disposition": contentDisposition(exported.filename, false),
       "content-length": String(exported.bytes.byteLength),
       "content-type": exported.contentType,
       "cross-origin-resource-policy": "same-origin",
