@@ -10,6 +10,7 @@ import { ENGINE_IDS, type EngineId } from "../db/schema";
 import { isPermissionMode } from "../engines/permission-mode";
 import { isMemoryScope } from "../memory/scope";
 import { USER_FACING_ENGINES } from "./engine-readiness";
+import { isUuid } from "../util/uuid";
 
 export const RUN_CREATE_MAX_BODY_BYTES = 256 * 1024;
 export { RUN_PROMPT_MAX_BYTES, RUN_PROMPT_MAX_CHARS };
@@ -54,7 +55,6 @@ export function boundedRunPrompt(value: unknown):
   return { ok: true, prompt };
 }
 
-const UPLOAD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const ATTACHMENTS_MAX = 10;
 
 /** `attachments`: up to ten upload ids, deduplicated; a run with any needs a person behind it. */
@@ -66,7 +66,7 @@ export function runAttachmentIds(value: unknown, hasUser: boolean):
     return { ok: false, error: `attachments must be an array of at most ${ATTACHMENTS_MAX} upload ids`, status: 400 };
   }
   const ids = [...new Set(raw)];
-  if (ids.some((id) => typeof id !== "string" || !UPLOAD_ID.test(id))) {
+  if (ids.some((id) => typeof id !== "string" || !isUuid(id))) {
     return { ok: false, error: "attachments contain an invalid upload id", status: 400 };
   }
   if (ids.length > 0 && !hasUser) {

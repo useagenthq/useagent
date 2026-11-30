@@ -31,6 +31,7 @@ import { loadCanonicalExecutionEvents } from "./canonical-events";
 import { strictOrgSecretRedactor } from "../secrets/store";
 import { listArtifactsForOrg } from "../artifacts/repo";
 import { SpendAllowanceExceededError } from "./spend";
+import { isUuid } from "../util/uuid";
 
 const CONTINUE_REFERENCE_LIMIT = 4;
 const CONTINUE_RESULT_MAX_CHARS = 1_000;
@@ -147,7 +148,7 @@ routes.post("/:parentThreadId/continue-native-child", async (c) => {
     ? record.idempotencyKey.trim()
     : c.req.header("idempotency-key")?.trim() ?? "";
   if (
-    !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(executionId) ||
+    !isUuid(executionId) ||
     !title || title.length > 160 || !idempotencyKey || idempotencyKey.length > 240
   ) return c.json({ error: "invalid_body" }, 400);
   if (isReservedIdempotencyKey(idempotencyKey)) return c.json({ error: "reserved_idempotency_key" }, 400);
@@ -277,7 +278,7 @@ routes.post("/:threadId/messages", async (c) => {
   const permissionMode = record.permission_mode === undefined ? undefined : record.permission_mode;
   if (
     !text || !Array.isArray(attachments) || attachments.length > 10 ||
-    attachments.some((id) => typeof id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) ||
+    attachments.some((id) => typeof id !== "string" || !isUuid(id)) ||
     (permissionMode !== undefined && !isPermissionMode(permissionMode))
   ) {
     return c.json({ error: "invalid_body" }, 400);
