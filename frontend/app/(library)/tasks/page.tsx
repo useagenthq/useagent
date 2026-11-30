@@ -6,7 +6,7 @@ import { ALL_PROJECTS, initialProjectFilter, type Task } from "./tasks-data";
 
 export const metadata: Metadata = {
   title: "Tasks",
-  description: "Durable, org-scoped tasks grouped per project on a Kanban board.",
+  description: "Things to do for each project. Agents can add tasks here while they work.",
 };
 
 export default async function TasksPage({
@@ -24,16 +24,18 @@ export default async function TasksPage({
 
   // SSR the real task board when the backend is up. A failed fetch becomes a
   // distinct, retryable `initialError` state - never swallowed into an empty
-  // board, so an outage never reads as "no tasks yet". Repos are best-effort
-  // (the board still works with the project keys already on tasks).
+  // board, so an outage never reads as "no tasks yet". Repos load in parallel
+  // and remain available when the task fetch fails.
   let initial: Task[] = [];
   let initialRepos: string[] = [];
   let initialError = false;
+  const reposPromise = fetchRepoProjects();
   try {
-    [initial, initialRepos] = await Promise.all([fetchTasks(forProject), fetchRepoProjects()]);
+    initial = await fetchTasks(forProject);
   } catch {
     initialError = true;
   }
+  initialRepos = await reposPromise;
 
   return (
     <div className="mx-auto w-full max-w-[1100px] px-6 py-8 sm:px-10 sm:py-10">
@@ -42,7 +44,7 @@ export default async function TasksPage({
           <div className="flex flex-col gap-0.5">
             <h1 className="text-title-2-medium text-text-primary">Tasks</h1>
             <p className="text-body-2-regular text-text-secondary">
-              Durable tasks grouped per project - agents create them mid-run and they outlive the session
+              Things to do for each project. Agents can add tasks here while they work.
             </p>
           </div>
         </div>
