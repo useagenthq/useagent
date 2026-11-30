@@ -28,8 +28,6 @@ type ProviderEventRow = typeof providerEvents.$inferSelect;
 /** Live signal for newly-persisted native events, keyed per run. */
 const nativeBus = keyedPubSub<NativeFrame>("native-events", "run");
 
-export const nativeChannel = (runId: string): string => `native:${runId}`;
-
 /** Subscribe to a run's live native frames. Returns an unsubscribe fn. */
 export function subscribeNative(
   runId: string,

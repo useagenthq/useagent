@@ -29,7 +29,6 @@ export type DeliveredCanonicalEvent = CanonicalAgentEvent & {
 };
 
 const deliveredBus = keyedPubSub<DeliveredCanonicalEvent>("canonical-events", "thread");
-export const canonicalThreadChannel = (threadId: string): string => `canonical-thread:${threadId}`;
 
 /** The durable "this run's canonicalization is COMPLETE" signal (H2). Carries the
  *  source watermark it locked in. React trusts the canonical lane for a run ONLY once
@@ -49,7 +48,7 @@ export interface CanonicalizationComplete {
   readonly lostFrames: number;
 }
 
-const completionBus = keyedPubSub<CanonicalizationComplete>("canonical-events", "thread");
+const completionBus = keyedPubSub<CanonicalizationComplete>("canonical-complete", "thread");
 
 /** Subscribe to a THREAD's live canonical events (all runs, incl. later ones). */
 export function subscribeCanonicalThread(

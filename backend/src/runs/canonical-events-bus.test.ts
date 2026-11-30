@@ -65,7 +65,7 @@ test("canonical completion publication guards throwing listeners", () => {
     expect(seen).toEqual([complete]);
     expect(logged).toHaveBeenCalledTimes(1);
     expect(logged).toHaveBeenCalledWith(
-      "[canonical-events] listener threw for thread canonical-complete-thread:",
+      "[canonical-complete] listener threw for thread canonical-complete-thread:",
       error,
     );
   } finally {
