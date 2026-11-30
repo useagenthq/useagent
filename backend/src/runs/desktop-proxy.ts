@@ -14,6 +14,7 @@ import {
   isStalePreviewResponse,
 } from "./preview-proxy";
 import { ensureSandboxDesktopView } from "../engines/desktop";
+import { DESKTOP_PORT } from "../engines/desktop-workstation";
 import { sandboxPreviewHeaders } from "../sandboxes/provider";
 import { errorMessage } from "../util/error-message";
 import { getThreadExpectedSandbox } from "../sandboxes/binding";
@@ -48,7 +49,6 @@ import type { ExpectedSandboxBinding } from "../sandboxes/expected-binding";
 // connection by the events stashed at upgrade.
 // ---------------------------------------------------------------------------
 
-const DESKTOP_PORT = 6080;
 const DESKTOP_READY_TTL_MS = 30_000;
 const desktopRepairs = new Map<string, Promise<void>>();
 const desktopReadyUntil = new Map<string, number>();

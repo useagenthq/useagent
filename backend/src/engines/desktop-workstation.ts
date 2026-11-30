@@ -1,12 +1,16 @@
 import { SANDBOX_STATE_HOME } from "../sandboxes/sandbox-names";
 import { BROWSER_CDP_ENDPOINT, BROWSER_DISPLAY } from "./browser-mcp";
 import {
+  BROWSER_CDP_PORT,
   BROWSER_LAUNCH_SCRIPT,
   desktopCdpRelayProbeCommand,
   providerCdpRelayProbeCommand,
 } from "./desktop-cdp-relay";
 
 export const DESKTOP_PORT = 6080;
+export const DESKTOP_VNC_PORT = 5900;
+// Xorg's lock and socket names use the display number without its leading colon.
+const BROWSER_DISPLAY_NUMBER = BROWSER_DISPLAY.slice(1);
 
 function shellQuote(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`;
@@ -36,7 +40,7 @@ export function rfbProbeCommand(): string {
   // curl's telnet transport exits 28 after reading the banner when x11vnc keeps
   // the protocol socket open. A direct socket read gives the readiness check
   // one unambiguous success condition and no shell-pipeline exit-code trap.
-  return "python3 -c \"import socket; s=socket.create_connection(('127.0.0.1',5900),1); assert s.recv(4)==b'RFB '\"";
+  return `python3 -c "import socket; s=socket.create_connection(('127.0.0.1',${DESKTOP_VNC_PORT}),1); assert s.recv(4)==b'RFB '"`;
 }
 
 /** The desktop session is whole: window manager, panel, daemon and the desktop icons. */
@@ -66,7 +70,7 @@ const LEGACY_CHROME_PIPE_PIDS_COMMAND =
   "ps -eo pid=,comm=,args= | awk '$2 ~ /(chrome|chromium)/ && /--remote-debugging-pipe/ {print $1}'";
 const LEGACY_CHROME_PIPE_GONE_COMMAND = `test -z "$(${LEGACY_CHROME_PIPE_PIDS_COMMAND})"`;
 const CDP_PORT_CLOSED_COMMAND =
-  "python3 -c \"import socket,sys; s=socket.socket(); s.settimeout(1); sys.exit(1 if s.connect_ex(('127.0.0.1',9222)) == 0 else 0)\"";
+  `python3 -c "import socket,sys; s=socket.socket(); s.settimeout(1); sys.exit(1 if s.connect_ex(('127.0.0.1',${BROWSER_CDP_PORT})) == 0 else 0)"`;
 
 /** Chrome's own background traffic to Google (component updates, push, account listing,
  *  metrics, sync, DNS over HTTPS) stays off in customer sandboxes; pages the agent opens are
@@ -136,7 +140,7 @@ export function buildBrowserLaunchScript(): string {
     // the whole sandbox screen behind a dialog nobody asked for.
     'exec "$browser" --no-sandbox --disable-dev-shm-usage --disable-gpu --no-first-run --no-default-browser-check --password-store=basic ' +
       `${BROWSER_PRIVACY_FLAGS.join(" ")} ` +
-      "--remote-debugging-address=127.0.0.1 --remote-debugging-port=9222 " +
+      `--remote-debugging-address=127.0.0.1 --remote-debugging-port=${BROWSER_CDP_PORT} ` +
       "'--remote-allow-origins=*' " +
       `--user-data-dir="${SANDBOX_STATE_HOME}/browser-profile" --restore-last-session --start-maximized about:blank ` +
       `>>"${SANDBOX_STATE_HOME}/chrome.log" 2>&1`,
@@ -164,12 +168,12 @@ export function buildDesktopLaunchCommand(): string {
     `old=$(cat "${SANDBOX_STATE_HOME}/desktop.pid" 2>/dev/null || true)`,
     '[ -n "$old" ] && [ "$old" != "$$" ] && { kill -TERM -- "-$old" 2>/dev/null || true; }',
     "for name in websockify x11vnc budgie-panel budgie-wm budgie-daemon pcmanfm gsd-xsettings dbus-launch; do pkill -x $name 2>/dev/null || true; done",
-    "ps -eo pid=,comm=,args= | awk '$2 ~ /^(node|chrome|chromium)/ && /(cdp-relay\\.mjs|--remote-debugging-port=9222)/ {print $1}' | xargs -r kill -TERM 2>/dev/null || true",
+    `ps -eo pid=,comm=,args= | awk '$2 ~ /^(node|chrome|chromium)/ && /(cdp-relay\\.mjs|--remote-debugging-port=${BROWSER_CDP_PORT})/ {print $1}' | xargs -r kill -TERM 2>/dev/null || true`,
     "pkill -x Xorg 2>/dev/null || true",
-    "for i in $(seq 1 40); do xdpyinfo -display :1 >/dev/null 2>&1 || break; sleep 0.25; done",
-    "xdpyinfo -display :1 >/dev/null 2>&1 && { pkill -KILL -x Xorg 2>/dev/null || true; sleep 0.5; }",
+    `for i in $(seq 1 40); do xdpyinfo -display ${BROWSER_DISPLAY} >/dev/null 2>&1 || break; sleep 0.25; done`,
+    `xdpyinfo -display ${BROWSER_DISPLAY} >/dev/null 2>&1 && { pkill -KILL -x Xorg 2>/dev/null || true; sleep 0.5; }`,
     // Xorg clears a stale lock itself; on a non-root image the lock is root's and stays.
-    "rm -f /tmp/.X1-lock /tmp/.X11-unix/X1 2>/dev/null || true",
+    `rm -f /tmp/.X${BROWSER_DISPLAY_NUMBER}-lock /tmp/.X11-unix/X${BROWSER_DISPLAY_NUMBER} 2>/dev/null || true`,
     `echo $$ >"${SANDBOX_STATE_HOME}/desktop.pid"`,
     "export XDG_SESSION_TYPE=x11 XDG_CURRENT_DESKTOP=Budgie:GNOME LANG=C.UTF-8",
     // A system bus, best effort: the components only warn without one, but the terminal's service needs it.
@@ -177,9 +181,9 @@ export function buildDesktopLaunchCommand(): string {
     // (the panel's status applet) activate only through a root bus, so fall back to sudo.
     "pgrep -x dbus-daemon >/dev/null 2>&1 || { mkdir -p /run/dbus && dbus-daemon --system --fork; } >/dev/null 2>&1 || sudo -n sh -c 'mkdir -p /run/dbus && dbus-daemon --system --fork' >/dev/null 2>&1 || true",
     // A real X server on the dummy driver (1920x1080 at 60 Hz from the image's xorg.conf.d).
-    `Xorg :1 -noreset -nolisten tcp -ac >"${SANDBOX_STATE_HOME}/xorg.log" 2>&1 &`,
-    "for i in $(seq 1 40); do xdpyinfo -display :1 >/dev/null 2>&1 && break; sleep 0.25; done",
-    "xdpyinfo -display :1 >/dev/null 2>&1",
+    `Xorg ${BROWSER_DISPLAY} -noreset -nolisten tcp -ac >"${SANDBOX_STATE_HOME}/xorg.log" 2>&1 &`,
+    `for i in $(seq 1 40); do xdpyinfo -display ${BROWSER_DISPLAY} >/dev/null 2>&1 && break; sleep 0.25; done`,
+    `xdpyinfo -display ${BROWSER_DISPLAY} >/dev/null 2>&1`,
     `printf '%s' ${shellQuote(buildDesktopSessionScript())} >"${SANDBOX_STATE_HOME}/desktop-session.sh"`,
     `chmod +x "${SANDBOX_STATE_HOME}/desktop-session.sh"`,
     `dbus-launch --exit-with-session "${SANDBOX_STATE_HOME}/desktop-session.sh" >"${SANDBOX_STATE_HOME}/desktop-session.log" 2>&1 &`,
@@ -202,10 +206,10 @@ export function buildDesktopLaunchCommand(): string {
     `node "${SANDBOX_STATE_HOME}/cdp-relay.mjs" >>"${SANDBOX_STATE_HOME}/cdp-relay.log" 2>&1 &`,
     `for i in $(seq 1 40); do ${desktopCdpRelayProbeCommand()} && break; sleep 0.25; done`,
     desktopCdpRelayProbeCommand(),
-    `x11vnc -display :1 -localhost -nopw -forever -shared -rfbport 5900 >"${SANDBOX_STATE_HOME}/x11vnc.log" 2>&1 &`,
+    `x11vnc -display ${BROWSER_DISPLAY} -localhost -nopw -forever -shared -rfbport ${DESKTOP_VNC_PORT} >"${SANDBOX_STATE_HOME}/x11vnc.log" 2>&1 &`,
     `for i in $(seq 1 40); do ${rfbProbeCommand()} && break; sleep 0.25; done`,
     rfbProbeCommand(),
-    "exec websockify --web=/usr/share/novnc 0.0.0.0:6080 127.0.0.1:5900",
+    `exec websockify --web=/usr/share/novnc 0.0.0.0:${DESKTOP_PORT} 127.0.0.1:${DESKTOP_VNC_PORT}`,
   ].join("\n");
 }
 
