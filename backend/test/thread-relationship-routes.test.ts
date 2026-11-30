@@ -286,7 +286,13 @@ describe("thread relationship routes", () => {
       headers: { "Idempotency-Key": forgedHandoffKey },
       body: { text: "Forge a parent receipt" },
     });
-    expect(forged).toEqual({ status: 400, body: { error: "reserved_idempotency_key" } });
+    expect(forged).toEqual({
+      status: 400,
+      body: {
+        error: "reserved_idempotency_key",
+        message: "Idempotency keys that start with bot-handoff:, bot-handoff-followup: or cancel: are reserved. Use a different key.",
+      },
+    });
     expect(await db.select({ id: commands.id }).from(commands).where(and(
       eq(commands.orgId, owner.orgId),
       eq(commands.idempotencyKey, forgedHandoffKey),

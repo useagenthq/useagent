@@ -1,4 +1,4 @@
-import { isReservedIdempotencyKey } from "../bots/handoff-keys";
+import { idempotencyKeyRefusal, isReservedIdempotencyKey } from "../bots/handoff-keys";
 import { Hono } from "hono";
 import type { AppEnv } from "../http";
 import { RunAdmissionClosedError } from "../commands";
@@ -7,6 +7,7 @@ import { SandboxMinutesExceededError } from "../runs/sandbox-minutes";
 import { FleetQueueLimitError } from "./intake";
 import {
   FleetBatchIdempotencyConflictError,
+  MAX_IDEMPOTENCY_KEY_LENGTH,
 } from "./batch-repo";
 import {
   fleetBatchReadEnabled,
@@ -30,8 +31,12 @@ fleetBatchRoutes.post("/", async (c) => {
   if (!fleetBatchWriteEnabled()) return c.json({ error: "fleet_batch_write_disabled" }, 403);
 
   const idempotencyKey = c.req.header("Idempotency-Key")?.trim() ?? "";
-  if (!idempotencyKey) return c.json({ error: "idempotency_key_required" }, 400);
-  if (isReservedIdempotencyKey(idempotencyKey)) return c.json({ error: "reserved_idempotency_key" }, 400);
+  if (!idempotencyKey) {
+    return c.json(idempotencyKeyRefusal("idempotency_key_required", { maxLength: MAX_IDEMPOTENCY_KEY_LENGTH }), 400);
+  }
+  if (isReservedIdempotencyKey(idempotencyKey)) {
+    return c.json(idempotencyKeyRefusal("reserved_idempotency_key"), 400);
+  }
 
   let body: unknown;
   try {
@@ -81,7 +86,7 @@ fleetBatchRoutes.post("/", async (c) => {
     if (error instanceof SpendAllowanceExceededError) return c.json(error.body, 402);
     if (error instanceof SandboxMinutesExceededError) return c.json(error.body, 402);
     if (error instanceof Error && error.message === "fleet_batch_idempotency_key_invalid") {
-      return c.json({ error: "idempotency_key_invalid" }, 400);
+      return c.json(idempotencyKeyRefusal("idempotency_key_invalid", { maxLength: MAX_IDEMPOTENCY_KEY_LENGTH }), 400);
     }
     throw error;
   }

@@ -11,7 +11,7 @@ import {
   type RunStatus,
 } from "../db/schema";
 
-const MAX_IDEMPOTENCY_KEY_LENGTH = 512;
+export const MAX_IDEMPOTENCY_KEY_LENGTH = 512;
 const SHA256_PATTERN = /^[0-9a-f]{64}$/u;
 
 export class FleetBatchIdempotencyConflictError extends Error {
