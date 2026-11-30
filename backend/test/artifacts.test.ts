@@ -1753,7 +1753,7 @@ describe("durable artifacts", () => {
       expect(wp.status).toBe(200);
       expect(wp.body.workpiece.state_revision).toBe(0);
       expect(wp.body.state.workbook?.sheets[0]?.cells.A1?.v).toBe("Quarter");
-      expect(wp.body.state.workbook?.sheets[0]?.cells.B3?.v).toBe("145000");
+      expect(wp.body.state.workbook?.sheets[0]?.cells.B3?.v).toBe(145000);
     } finally {
       sandboxBytes = previous;
     }
@@ -1790,7 +1790,7 @@ describe("durable artifacts", () => {
     expect(first.status).toBe(200);
     expect(first.body.workpiece.state_revision).toBe(0);
     expect(first.body.state.workbook?.sheets[0]?.cells.A2?.v).toBe("Compute");
-    expect(first.body.state.workbook?.sheets[0]?.cells.B3?.v).toBe("800");
+    expect(first.body.state.workbook?.sheets[0]?.cells.B3?.v).toBe(800);
     expect(second.body).toEqual(first.body);
   });
 
