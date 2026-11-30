@@ -353,6 +353,87 @@ describe("readiness remedy text", () => {
       message: "Claude Code is configured, but no Anthropic connection is verified. Connect an Anthropic key in Settings, then retry.",
     });
   });
+
+  test("model provider errors describe known health without exposing health codes", () => {
+    const model = "rotated/model:free";
+    const base = {
+      ...PROD,
+      ENABLED_ENGINES: "opencode",
+      ENGINE_READINESS_OPENCODE: "verified",
+    };
+    const cases = [
+      {
+        env: base,
+        providerHealth: "not_proven",
+        message: "OpenRouter cannot run rotated/model:free. The OpenRouter connection has not been verified yet. Check provider credentials and billing in Settings, then retry.",
+      },
+      {
+        env: { ...base, PROVIDER_HEALTH_OPENROUTER: "insufficient_credit" },
+        providerHealth: "insufficient_credit",
+        message: "OpenRouter cannot run rotated/model:free. OpenRouter reports insufficient credits. Add credits or update the provider key in Settings, then retry.",
+      },
+      {
+        env: { ...base, PROVIDER_HEALTH_OPENROUTER: "401" },
+        providerHealth: "401",
+        message: "OpenRouter cannot run rotated/model:free. Check provider credentials and billing in Settings, then retry.",
+      },
+    ] as const;
+
+    for (const expected of cases) {
+      const body = modelProviderReadinessErrorBody("opencode", model, expected.env);
+      expect(body.message).toBe(expected.message);
+      expect(body.providerHealth).toBe(expected.providerHealth);
+      expect(body.message).not.toContain("(");
+      expect(body.message).not.toContain("not_proven");
+      expect(body.message).not.toContain("insufficient_credit");
+      expect(body.message).not.toContain("401");
+    }
+  });
+
+  test("unhealthy provider errors describe known health without exposing health codes", () => {
+    const base = {
+      ...PROD,
+      ENABLED_ENGINES: "claude",
+      ENGINE_READINESS_CLAUDE: "verified",
+    };
+    const cases = [
+      {
+        providerHealth: "401",
+        message: "Claude Code is configured, but Anthropic is unavailable. Check provider credentials and billing in Settings, then retry.",
+      },
+      {
+        providerHealth: "not_proven",
+        message: "Claude Code is configured, but Anthropic is unavailable. The Anthropic connection has not been verified yet. Check provider credentials and billing in Settings, then retry.",
+      },
+      {
+        providerHealth: "insufficient_credit",
+        message: "Claude Code is configured, but Anthropic reports insufficient credits. Add credits or update the provider key in Settings, then retry.",
+      },
+    ] as const;
+
+    for (const expected of cases) {
+      const env = { ...base, PROVIDER_HEALTH_ANTHROPIC: expected.providerHealth };
+      const readiness = engineReadiness("claude", env);
+      expect(readiness.reason).toBe("provider_unhealthy");
+      expect(readiness.message).toBe(expected.message);
+      expect(readiness.providerHealth).toBe(expected.providerHealth);
+      expect(readiness.message).not.toContain("(");
+      expect(readiness.message).not.toContain("not_proven");
+      expect(readiness.message).not.toContain("insufficient_credit");
+      expect(readiness.message).not.toContain("401");
+
+      const resolution = resolveAcceptedEngine("claude", env);
+      expect(resolution.ok).toBe(false);
+      if (resolution.ok) throw new Error("expected Claude to be rejected");
+      expect(resolution.reason).toBe("provider_unhealthy");
+      expect(resolution.message).toBe(expected.message);
+      expect(resolution.providerHealth).toBe(expected.providerHealth);
+      expect(resolution.message).not.toContain("(");
+      expect(resolution.message).not.toContain("not_proven");
+      expect(resolution.message).not.toContain("insufficient_credit");
+      expect(resolution.message).not.toContain("401");
+    }
+  });
 });
 
 describe("PROVIDER_ACCOUNTS and the model catalogs", () => {

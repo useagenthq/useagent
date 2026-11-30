@@ -80,6 +80,12 @@ export const ENGINE_DISPLAY_NAMES: Record<UserFacingEngineId, string> = {
   pi: "Pi",
 };
 
+function providerHealthClause(provider: string, health: string | undefined): string | null {
+  if (health === "insufficient_credit") return `${provider} reports insufficient credits.`;
+  if (health === "not_proven") return `The ${provider} connection has not been verified yet.`;
+  return null;
+}
+
 function unavailableMessage(readiness: EngineReadiness): string {
   const label = ENGINE_DISPLAY_NAMES[readiness.engine];
   const provider = readiness.provider === "anthropic"
@@ -95,7 +101,8 @@ function unavailableMessage(readiness: EngineReadiness): string {
     if (readiness.providerHealth === "insufficient_credit") {
       return `${label} is configured, but ${provider} reports insufficient credits. Add credits or update the provider key in Settings, then retry.`;
     }
-    return `${label} is configured, but ${provider} is unavailable${readiness.providerHealth ? ` (${readiness.providerHealth})` : ""}. Check provider credentials and billing in Settings, then retry.`;
+    const healthClause = providerHealthClause(provider, readiness.providerHealth);
+    return `${label} is configured, but ${provider} is unavailable.${healthClause ? ` ${healthClause}` : ""} Check provider credentials and billing in Settings, then retry.`;
   }
   if (readiness.reason === "disabled") return `${label} is disabled on this server.`;
   if (readiness.reason === "gateway_unconfigured") {
@@ -199,13 +206,14 @@ export function modelProviderReadinessErrorBody(
   const action = health === "insufficient_credit"
     ? "Add credits or update the provider key in Settings, then retry."
     : "Check provider credentials and billing in Settings, then retry.";
+  const healthClause = providerHealthClause(providerLabel, health);
   return {
     error: "model_provider_not_ready",
     engine,
     model,
     ...(provider ? { provider } : {}),
     ...(health ? { providerHealth: health } : {}),
-    message: `${providerLabel} cannot run ${model}${health ? ` (${health})` : ""}. ${action}`,
+    message: `${providerLabel} cannot run ${model}.${healthClause ? ` ${healthClause}` : ""} ${action}`,
   };
 }
 
