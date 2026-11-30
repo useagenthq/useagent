@@ -28,7 +28,7 @@ env:
 jobs:
   smoke:
     name: Launch the packaged app (macOS)
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 15
     permissions:
       contents: read

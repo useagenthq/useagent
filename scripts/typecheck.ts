@@ -1,9 +1,11 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { availableParallelism } from "node:os";
 import { join } from "node:path";
 
 export const PINNED_TYPESCRIPT = "typescript@5.9.3";
-export const DEFAULT_JOBS = Math.max(1, Math.min(4, availableParallelism()));
+// One target at a time: parallel `bunx -p typescript` runs race on bunx's shared
+// install folder ("Failed to link typescript", "no binary named tsc"). Pass --jobs N to
+// run more at once on a machine where that cache is already warm.
+export const DEFAULT_JOBS = 1;
 
 export interface TypecheckTarget {
   dir: string;
