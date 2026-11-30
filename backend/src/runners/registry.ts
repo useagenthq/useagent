@@ -5,7 +5,7 @@
 // fails with the specific offline or preparing error instead of "not found".
 
 import { createHash } from "node:crypto";
-import type { HeartbeatFrame, HelloFrame, Mux, MuxStream, StreamTarget } from "@useagent/runner-protocol";
+import { CLOSE_TOKEN_REJECTED, type HeartbeatFrame, type HelloFrame, type Mux, type MuxStream, type StreamTarget } from "@useagent/runner-protocol";
 import type { SandboxLink, SandboxLinkDirectory } from "@useagent/sandbox-contract";
 import { RunnerOfflineError, RunnerPreparingError } from "@useagent/sandbox-local";
 import { LoopbackForwarders } from "./loopback";
@@ -118,7 +118,7 @@ export class RunnerRegistry {
     if (!runner) return;
     runner.forwarders.closeAll();
     runner.mux?.close("runner revoked");
-    runner.transport?.close(4401, "runner revoked");
+    runner.transport?.close(CLOSE_TOKEN_REJECTED, "runner revoked");
     this.live.delete(runnerId);
   }
 

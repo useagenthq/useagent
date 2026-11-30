@@ -5,6 +5,7 @@
 
 import { createHash } from "node:crypto";
 import {
+  DEFAULT_COMMAND_SECONDS,
   type LocalSandboxCreateParams,
   type LocalSandboxInfo,
   type LocalSessionCommand,
@@ -96,7 +97,6 @@ function rpcCode(error: unknown): string | null {
 
 /** Extra wait beyond a command's own timeout, for the runner to collect output and answer. */
 const ANSWER_GRACE_MS = 5000;
-const DEFAULT_COMMAND_SECONDS = 600;
 const CREATE_TIMEOUT_MS = 600_000;
 const START_TIMEOUT_MS = 180_000;
 const DELETE_TIMEOUT_MS = 120_000;

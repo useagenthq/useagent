@@ -4,6 +4,7 @@
 // (its label carries the runner id), or it is refused.
 
 import {
+  DEFAULT_COMMAND_SECONDS,
   type ImageRef,
   type LocalSandboxCreateParams,
   type LocalSandboxInfo,
@@ -261,7 +262,7 @@ export class RunnerService {
           user: SANDBOX_USER,
           cwd: p.cwd ?? SANDBOX_WORKDIR,
           env: { HOME: SANDBOX_HOME, ...p.env },
-          timeoutMs: (p.timeoutSeconds ?? 600) * 1000,
+          timeoutMs: (p.timeoutSeconds ?? DEFAULT_COMMAND_SECONDS) * 1000,
         });
         return { exitCode: result.timedOut ? 124 : result.exitCode, result: `${result.stdout}${result.stderr}` };
       }

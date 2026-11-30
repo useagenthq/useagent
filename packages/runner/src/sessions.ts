@@ -6,11 +6,10 @@
 //
 // The same layout Box uses, so every engine's session behaviour carries over.
 
-import type { LocalSessionCommand, LocalSessionExecuteResult } from "@useagent/runner-protocol";
+import { DEFAULT_COMMAND_SECONDS, type LocalSessionCommand, type LocalSessionExecuteResult } from "@useagent/runner-protocol";
 import { BackendError, type LocalBackend } from "./backends/types";
 
 export const SESSION_ROOT = "/tmp/useagent/sessions";
-const SYNC_COMMAND_CAP_SECONDS = 600;
 const CONTROL_TIMEOUT_MS = 30_000;
 
 export function shellQuote(value: string): string {
@@ -133,7 +132,7 @@ export class SessionManager {
     sessionId: string,
     command: string,
     runAsync: boolean,
-    timeoutSeconds = SYNC_COMMAND_CAP_SECONDS,
+    timeoutSeconds = DEFAULT_COMMAND_SECONDS,
   ): Promise<LocalSessionExecuteResult> {
     await this.create(sandboxId, sessionId);
     const commandId = crypto.randomUUID();
