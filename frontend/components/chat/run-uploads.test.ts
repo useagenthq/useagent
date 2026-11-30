@@ -4,8 +4,8 @@ import {
   attachmentKind,
   MAX_UPLOAD_BYTES,
   preflightFailure,
-  releasePreview,
   type RunUpload,
+  releasePreview,
   uploadFailureReason,
   uploadNotice,
   withoutSent,
@@ -127,7 +127,10 @@ describe("after a send", () => {
     const sentToo = upload("b", "up-b");
     const arrivedDuringSend = upload("c", "up-c");
     const stillUploading = upload("d", null);
-    const kept = withoutSent([sentEarlier, sentToo, arrivedDuringSend, stillUploading], ["up-a", "up-b"]);
+    const kept = withoutSent(
+      [sentEarlier, sentToo, arrivedDuringSend, stillUploading],
+      ["up-a", "up-b"],
+    );
     expect(kept.map((item) => item.localId)).toEqual(["c", "d"]);
   });
 });
@@ -157,6 +160,9 @@ describe("why an upload failed", () => {
       "has a name that cannot be uploaded",
     );
     expect(uploadFailureReason(422, "upload_scan_failed")).toBe("did not pass the upload scan");
+    expect(uploadFailureReason(503, "upload_scanner_unavailable")).toBe(
+      "did not upload because the upload scanner is unavailable",
+    );
     expect(uploadFailureReason(401, "authenticated user required")).toBe(
       "did not upload because you are signed out",
     );

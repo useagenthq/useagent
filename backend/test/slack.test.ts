@@ -15,6 +15,7 @@ import {
   describe,
   expect,
   setDefaultTimeout,
+  spyOn,
   test,
 } from "bun:test";
 import { createHash, createHmac } from "node:crypto";
@@ -80,7 +81,11 @@ import {
 } from "../src/slack/workspaces";
 import { createOrgSession, fetchApi, json, uid, waitFor } from "./helpers";
 import { acceptConnectorRunCommand, acceptRunCommand, setRunAdmission } from "../src/commands";
-import { UploadScanError, setUploadScannerForTest } from "../src/uploads/scan";
+import {
+  UploadScanError,
+  UploadScannerUnavailableError,
+  setUploadScannerForTest,
+} from "../src/uploads/scan";
 
 // This DB-backed integration suite shares the CI Postgres service with the
 // full backend matrix. Keep its bounded async waits above Bun's 5s unit-test
@@ -3954,8 +3959,9 @@ describe("slack inbound attachments", () => {
     const channel = `D${uid("dm")}`;
     const ts = `${uid("ts")}.1`;
     setUploadScannerForTest(async () => {
-      throw new UploadScanError("scanner unavailable");
+      throw new UploadScanError("scanner rejected upload");
     });
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
     try {
       await postSlack(
         eventCallback({
@@ -3979,7 +3985,67 @@ describe("slack inbound attachments", () => {
       expect(
         rec.messages.find((message) => message.channel === channel && message.threadTs === ts)?.text,
       ).toContain("No run was started");
+      expect(
+        warn.mock.calls.some((call) =>
+          call.some((value) => String(value).includes("rejected by the upload scanner"))
+        ),
+      ).toBe(true);
     } finally {
+      warn.mockRestore();
+      setUploadScannerForTest(null);
+    }
+  });
+
+  test("scanner unavailability is explicit and never starts a text-only run", async () => {
+    const marker = uid("scan-unavailable");
+    const channel = `D${uid("dm")}`;
+    const ts = `${uid("ts")}.1`;
+    setUploadScannerForTest(async () => {
+      throw new UploadScannerUnavailableError(
+        "not_configured",
+        "upload scanner is required but UPLOAD_SCAN_COMMAND is not configured",
+      );
+    });
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await postSlack(
+        eventCallback({
+          type: "message",
+          subtype: "file_share",
+          channel,
+          channel_type: "im",
+          user: "U-HUMAN",
+          text: `describe ${marker}`,
+          ts,
+          files: [slackFile(`${marker}.png`, { mimetype: "image/png" })],
+        }),
+      );
+
+      await waitFor(async () =>
+        rec.messages.find((message) =>
+          message.channel === channel && message.threadTs === ts
+        ) ?? null,
+      );
+      expect(await findRunByPrompt(`describe ${marker}`)).toBeNull();
+      expect(
+        rec.messages.find((message) => message.channel === channel && message.threadTs === ts)?.text,
+      ).toContain("No run was started");
+      expect(
+        warn.mock.calls.filter((call) =>
+          call.some((value) =>
+            String(value).includes(
+              "upload scanner unavailable: upload scanner is required but UPLOAD_SCAN_COMMAND is not configured",
+            )
+          )
+        ),
+      ).toHaveLength(1);
+      expect(
+        warn.mock.calls.some((call) =>
+          call.some((value) => String(value).includes("rejected by the upload scanner"))
+        ),
+      ).toBe(false);
+    } finally {
+      warn.mockRestore();
       setUploadScannerForTest(null);
     }
   });
