@@ -28,9 +28,10 @@ on:
 
 # A newer push to the same ref supersedes an in-flight run — no wasted minutes.
 concurrency:
-  # Push and pull_request use different refs for the same branch. Keying by the
-  # PR head name collapses those duplicate full matrices into one current run.
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.head.ref || github.ref_name }}
+  # Same-named branches from different forks, or a fork's main, get their own
+  # runs. A branch that also has a push run (main, v2) still shares one key with
+  # its pull_request run, so only the current run stays active.
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.head.repo.full_name || github.event.pull_request.number || github.repository }}-${{ github.event.pull_request.head.ref || github.ref_name }}
   cancel-in-progress: true
 
 env:
@@ -254,7 +255,7 @@ jobs:
             if [ -f "$p/package.json" ]; then (cd "$p" && bun install --frozen-lockfile); fi
           done
       - name: Release lane contracts
-        run: bun test deploy/compose scripts/assert-oss-sync-safe.test.ts
+        run: bun test deploy/compose scripts/assert-oss-sync-safe.test.ts scripts/workflow-concurrency.test.ts
 
   # ── Frontend: chat logic tests + a real production build ─────────────────────
   frontend:
