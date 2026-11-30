@@ -47,6 +47,17 @@ async function post(
 }
 
 describe("fleet batch API", () => {
+  test("requires an idempotency key", async () => {
+    const org = await createOrgSession("fleet-batch-required-key");
+    expect(await post(org.cookies, null, { tasks: [{ prompt: "one", engine: "mock" }] })).toEqual({
+      status: 400,
+      body: {
+        error: "idempotency_key_required",
+        message: "Send an Idempotency-Key header with a unique value for this request, such as a UUID, and reuse it only to retry the same request. It can be up to 512 characters.",
+      },
+    });
+  });
+
   test("accepts all roots atomically, returns the client contract, and replays exact ids", async () => {
     const org = await createOrgSession("fleet-batch-api");
     const key = uid("fleet-batch-key");
