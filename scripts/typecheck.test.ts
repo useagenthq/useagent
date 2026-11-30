@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { availableParallelism, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import {
   DEFAULT_JOBS,
   discoverTypecheckTargets,
@@ -238,8 +238,8 @@ describe("root typecheck runner", () => {
     expect(result).toEqual({ exitCode: 0, output: "stderrstdout" });
   });
 
-  test("defaults to available CPU parallelism capped between one and four", () => {
-    expect(DEFAULT_JOBS).toBe(Math.max(1, Math.min(4, availableParallelism())));
+  test("defaults to one target at a time, since parallel bunx installs race", () => {
+    expect(DEFAULT_JOBS).toBe(1);
   });
 
   test("parses CLI jobs arguments and rejects malformed input with usage", () => {
