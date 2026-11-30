@@ -180,8 +180,9 @@ describe("dependency law", () => {
   });
 
   test("every package typecheck runs the root's pinned TypeScript", () => {
-    const rootPackage = JSON.parse(readFileSync(join(REPO_ROOT, "package.json"), "utf8"));
-    const rootTypecheck = rootPackage.scripts.typecheck as string;
+    const rootTypecheckPath = join(REPO_ROOT, "scripts", "typecheck.ts");
+    if (!existsSync(rootTypecheckPath)) throw new Error(`root typecheck script is missing: ${rootTypecheckPath}`);
+    const rootTypecheck = readFileSync(rootTypecheckPath, "utf8");
     const versions = [...rootTypecheck.matchAll(/\btypescript@([0-9]+\.[0-9]+\.[0-9]+)\b/g)].map(
       (match) => match[1]!,
     );
@@ -190,6 +191,16 @@ describe("dependency law", () => {
 
     const version = versions[0]!;
     expect(version).toBe("5.9.3");
+    const expected = `bunx -p typescript@${version} tsc --noEmit`;
+
+    const backendPackageJsonPath = join(BACKEND_ROOT, "package.json");
+    if (!existsSync(backendPackageJsonPath)) {
+      throw new Error(`backend package.json is missing: ${backendPackageJsonPath}`);
+    }
+    const backendPackageJson = JSON.parse(readFileSync(backendPackageJsonPath, "utf8"));
+    if (backendPackageJson.scripts?.typecheck !== undefined) {
+      expect(backendPackageJson.scripts.typecheck).toBe(expected);
+    }
 
     if (!existsSync(PACKAGES_DIR)) throw new Error(`packages directory is missing: ${PACKAGES_DIR}`);
     const violations: string[] = [];
@@ -200,7 +211,6 @@ describe("dependency law", () => {
       if (!existsSync(packageJsonPath)) continue;
       const packageJson = JSON.parse(readFileSync(packageJsonPath, "utf8"));
       packagesRead++;
-      const expected = `bunx -p typescript@${version} tsc --noEmit`;
       if (packageJson.scripts?.typecheck !== expected) {
         violations.push(`${packageJson.name ?? pkg.name}: ${packageJson.scripts?.typecheck}`);
       }
