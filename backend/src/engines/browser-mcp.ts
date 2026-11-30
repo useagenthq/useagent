@@ -4,15 +4,16 @@ import {
 } from "../sandboxes/provider";
 import { LEGACY_TOOL_SERVER_IDS } from "@useagent/agent-harness/canonical";
 import { SANDBOX_NAME_PREFIX, SANDBOX_STATE_HOME } from "../sandboxes/sandbox-names";
-import { DESKTOP_CDP_LOCAL_PORT } from "./desktop-cdp-relay";
 import {
+  BROWSER_CDP_PORT,
+  DESKTOP_CDP_LOCAL_PORT,
   desktopCdpRelayToken,
   DESKTOP_CDP_RELAY_PORT,
 } from "./desktop-cdp-relay";
 
 export const PLAYWRIGHT_MCP_VERSION = "0.0.79";
 export const BROWSER_DISPLAY = ":1";
-export const BROWSER_CDP_ENDPOINT = "http://127.0.0.1:9222";
+export const BROWSER_CDP_ENDPOINT = `http://127.0.0.1:${BROWSER_CDP_PORT}`;
 
 const CDP_TIMEOUT_MS = 10_000;
 /** The relay starts a closed browser on the first request, which can take 20 s. */
