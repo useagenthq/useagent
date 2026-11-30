@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type { AppEnv } from "../http";
 import { artifactStorage } from "../artifacts/storage";
 import { orgScope } from "../middleware/org";
+import { contentDisposition } from "../util/content-disposition";
 import { ingestUserUpload } from "./ingest";
 import {
   deleteReadyUpload,
@@ -17,15 +18,6 @@ const MAX_UPLOADS_OVERHEAD = 1024 * 1024;
 
 // Implementation moved to ./validate; re-exported here for backwards compatibility.
 export { validateUploadName };
-
-function disposition(name: string): string {
-  const fallback = name.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
-  const encoded = encodeURIComponent(name).replace(
-    /['()*]/g,
-    (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
-  );
-  return `attachment; filename="${fallback}"; filename*=UTF-8''${encoded}`;
-}
 
 export const uploadRoutes = new Hono<AppEnv>();
 uploadRoutes.use("*", orgScope);
@@ -98,7 +90,7 @@ uploadRoutes.get("/:id/content", async (c) => {
     return new Response(bytes, {
       headers: {
         "cache-control": "private, no-store",
-        "content-disposition": disposition(row.name),
+        "content-disposition": contentDisposition(row.name),
         "content-length": String(row.sizeBytes),
         "content-type": row.contentType,
         "cross-origin-resource-policy": "same-origin",
