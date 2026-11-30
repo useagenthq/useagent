@@ -66,9 +66,9 @@ import { completeCanonicalRuns } from "./canonicalization-outbox";
 import { subscribeThread } from "./thread-signals";
 import { registerRunChangesRoute } from "./changes-route";
 import type { ApiStep } from "./repo";
-import { defaultModelForEngine, isReplyModelAllowedForEngine, replyModelAdmittedForUser } from "./model-policy";
+import { defaultModelForEngine, isReplyModelAllowedForEngine } from "./model-policy";
 import {
-  engineResolutionErrorBody,
+  engineResolutionErrorBody, replyModelRefusalFor,
   modelProviderReadinessErrorBody,
   modelProviderReadyForEngine,
 } from "./engine-readiness";
@@ -350,9 +350,8 @@ export async function handleRunCreate(
       ? parentModel
       : defaultModelForEngine(engine);
   const model = requestedModel ?? inheritedModel;
-  if (!(await replyModelAdmittedForUser(engine, model, parentModel, c.get("userId")))) {
-    return c.json({ error: "model_not_allowed", engine, model }, 400);
-  }
+  const refusal = await replyModelRefusalFor(engine, model, parentModel, c.get("userId"));
+  if (refusal) return c.json(refusal, 400);
   const actor = c.get("userId") ? { orgId: c.get("orgId"), userId: c.get("userId") as string } : null;
   const effort = resolveReasoningEffort(body.reasoning_effort, await reasoningEffortSupportForRun(engine, model, actor), parentReasoningEffort);
   if (!effort.ok) return c.json({ error: effort.error, engine, efforts: effort.efforts }, 400);

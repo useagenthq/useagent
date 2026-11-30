@@ -82,6 +82,40 @@ describe("skills CRUD + run", () => {
     expect(body.error).toBeDefined();
   });
 
+  test("POST /api/skills/:id/run returns the offered models for an unknown model", async () => {
+    const previousEngines = process.env.ENABLED_ENGINES;
+    const previousAccounts = process.env.PROVIDER_ACCOUNTS;
+    process.env.ENABLED_ENGINES = "claude";
+    delete process.env.PROVIDER_ACCOUNTS;
+    try {
+      const created = await json<any>("/api/skills", {
+        method: "POST",
+        body: { name: `Model refusal ${uid()}` },
+      });
+      expect(created.status).toBe(201);
+
+      const response = await json(`/api/skills/${created.body.id}/run`, {
+        method: "POST",
+        body: { prompt: "use an unknown model", engine: "claude", model: "unknown/model" },
+      });
+      expect(response).toEqual({
+        status: 400,
+        body: {
+          error: "model_not_allowed",
+          engine: "claude",
+          model: "unknown/model",
+          message: "unknown/model is not offered for Claude Code. Pick one of the listed models.",
+          models: ["claude-opus-5", "claude-sonnet-5", "claude-fable-5", "claude-haiku-4-5"],
+        },
+      });
+    } finally {
+      if (previousEngines === undefined) delete process.env.ENABLED_ENGINES;
+      else process.env.ENABLED_ENGINES = previousEngines;
+      if (previousAccounts === undefined) delete process.env.PROVIDER_ACCOUNTS;
+      else process.env.PROVIDER_ACCOUNTS = previousAccounts;
+    }
+  });
+
   test("library view omits sections; GET /:id returns the full record", async () => {
     const created = await json<any>("/api/skills", {
       method: "POST",

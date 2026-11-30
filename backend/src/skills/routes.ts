@@ -21,10 +21,10 @@ import {
 import { boundedRunPrompt, runCreateBodyLimit } from "../runs/run-create-policy";
 import { SpendAllowanceExceededError } from "../runs/spend";
 import { SandboxMinutesExceededError } from "../runs/sandbox-minutes";
-import { defaultModelForEngine, isModelAllowedForEngine } from "../runs/model-policy";
-import { modelOfferedToUser } from "../provider-gateway/provider-accounts";
+import { defaultModelForEngine } from "../runs/model-policy";
 import {
   engineResolutionErrorBody,
+  modelRefusalFor,
   modelProviderReadyForEngine,
   resolveAcceptedEngine,
 } from "../runs/engine-readiness";
@@ -303,9 +303,8 @@ skillsRoutes.post("/:id/run", runCreateBodyLimit, async (c) => {
     typeof body.model === "string" && body.model.trim()
       ? body.model.trim()
       : defaultModelForEngine(engine);
-  if (!isModelAllowedForEngine(engine, model) || !(await modelOfferedToUser(engine, model, c.get("userId")))) {
-    return c.json({ error: "model_not_allowed", engine, model }, 400);
-  }
+  const refusal = await modelRefusalFor(engine, model, c.get("userId"));
+  if (refusal) return c.json(refusal, 400);
 
   const intent: RunCommandIntent = {
     prompt,

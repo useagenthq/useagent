@@ -2,9 +2,7 @@ import { Hono } from "hono";
 import { isUniqueViolation } from "../db/pg-errors";
 import type { AppEnv } from "../http";
 import { orgScope } from "../middleware/org";
-import { engineResolutionErrorBody, resolveAcceptedEngine } from "../runs/engine-readiness";
-import { isModelAllowedForEngine } from "../runs/model-policy";
-import { modelOfferedToUser } from "../provider-gateway/provider-accounts";
+import { engineResolutionErrorBody, modelRefusalFor, resolveAcceptedEngine } from "../runs/engine-readiness";
 import { handleRunCreate } from "../runs/routes";
 import { type RunCreateBody, runCreateBodyLimit } from "../runs/run-create-policy";
 import { resolveSkillSelection } from "../skills/repo";
@@ -99,17 +97,25 @@ function nameTaken(name: string) {
   return { error: "invalid_bot", field: "name", reason: `A bot named ${name} already exists. Choose another name.` };
 }
 
-/** Whether the preset's model, if it names one, is offered for its engine to this person. */
-async function modelOffered(input: BotInput, userId: string | null | undefined): Promise<boolean> {
-  return !input.model || (isModelAllowedForEngine(input.engine, input.model) && (await modelOfferedToUser(input.engine, input.model, userId)));
+/** The refusal when the preset names a model not offered for its engine to this person. */
+async function modelOffered(input: BotInput, userId: string | null | undefined) {
+  return input.model ? modelRefusalFor(input.engine, input.model, userId) : null;
 }
 
 /** Live-config checks a structurally valid preset still has to pass. */
 async function checkPreset(orgId: string, input: BotInput, userId: string | null | undefined): Promise<PresetProblem | null> {
   const engine = resolveAcceptedEngine(input.engine);
   if (!engine.ok) return { status: engine.status, body: { ...engineResolutionErrorBody(engine), field: "engine" } };
-  if (!(await modelOffered(input, userId))) {
-    return { status: 400, body: { error: "model_not_allowed", field: "model", reason: `${input.model} is not offered for ${input.engine}` } };
+  const refusal = await modelOffered(input, userId);
+  if (refusal) {
+    return {
+      status: 400,
+      body: {
+        ...refusal,
+        field: "model",
+        reason: `${input.model} is not offered for ${input.engine}`,
+      },
+    };
   }
   const skillId = input.skillIds[0];
   if (skillId) {
@@ -173,7 +179,7 @@ botsRoutes.post("/import", async (c) => {
   if (full) return full;
 
   let input = parsed.file.input;
-  const skippedModel = (await modelOffered(input, userId)) ? null : input.model;
+  const skippedModel = (await modelOffered(input, userId)) ? input.model : null;
   if (skippedModel) input = { ...input, model: null };
   const problem = await checkPreset(orgId, input, userId);
   if (problem) return c.json(problem.body, problem.status);
