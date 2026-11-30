@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { captureLossForRun } from "../src/runs/capture-loss";
 import {
   CaptureFenceError,
@@ -144,24 +144,34 @@ test("a capture that fails transiently is retried inside the run's chain and is 
     eventType: "session.started",
     payload: {},
   };
-  // The run does not exist yet, so the first attempt fails its foreign key; the run is
-  // created inside the retry window and the retry lands the frame.
-  const capture = recordProviderEvent(input);
-  await new Promise((r) => setTimeout(r, 30));
-  expect(await providerEventExists(input.id)).toBe(false); // the first attempt failed
-  await createRun({
-    id: runId,
-    prompt: "late run",
-    model: "test-model",
-    engine: "mock",
-    orgId: DEV_ORG_ID,
-    userId: DEV_USER_ID,
-    parentRunId: null,
-    threadId: runId,
-  });
-  await capture;
-  expect(await providerEventExists(input.id)).toBe(true);
-  expect(await captureLossForRun(runId)).toBeNull();
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    // The run does not exist yet, so the first attempt fails its foreign key; the run is
+    // created inside the retry window and the retry lands the frame.
+    const capture = recordProviderEvent(input);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(await providerEventExists(input.id)).toBe(false); // the first attempt failed
+    await createRun({
+      id: runId,
+      prompt: "late run",
+      model: "test-model",
+      engine: "mock",
+      orgId: DEV_ORG_ID,
+      userId: DEV_USER_ID,
+      parentRunId: null,
+      threadId: runId,
+    });
+    await capture;
+    expect(warn).toHaveBeenCalledWith(
+      "[provider-events] capture attempt 1 failed (session.started); retrying in 100ms:",
+      expect.any(String),
+      `run=${runId} event=${runId}:late-run`,
+    );
+    expect(await providerEventExists(input.id)).toBe(true);
+    expect(await captureLossForRun(runId)).toBeNull();
+  } finally {
+    warn.mockRestore();
+  }
 });
 
 test("a capture that fails every retry is counted as a lost frame for its run", async () => {
@@ -176,14 +186,49 @@ test("a capture that fails every retry is counted as a lost frame for its run", 
     parentRunId: null,
     threadId: runId,
   });
-  await recordProviderEvent({
-    id: `${runId}:bad`,
-    runId,
-    threadId: runId,
-    provider: "test",
-    eventType: null as never,
-  });
-  expect(await captureLossForRun(runId)).toEqual({ lostFrames: 1, lastError: expect.any(String) });
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    await recordProviderEvent({
+      id: `${runId}:bad`,
+      runId,
+      threadId: runId,
+      provider: "test",
+      eventType: null as never,
+    });
+    expect(warn).toHaveBeenCalledWith(
+      "[provider-events] capture failed:",
+      expect.any(String),
+      `run=${runId} event=${runId}:bad`,
+    );
+    expect(await captureLossForRun(runId)).toEqual({ lostFrames: 1, lastError: expect.any(String) });
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+test("a critical capture that fails every retry logs the lost frame as an error", async () => {
+  const runId = crypto.randomUUID();
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  const error = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    await recordProviderEvent({
+      id: `${runId}:missing-run`,
+      runId,
+      threadId: runId,
+      provider: "test",
+      eventType: "session.started",
+      payload: {},
+    }, { critical: true });
+    expect(error).toHaveBeenCalledWith(
+      "[provider-events] CRITICAL capture failed (session.started):",
+      expect.any(String),
+      `run=${runId} event=${runId}:missing-run`,
+    );
+    expect(await captureLossForRun(runId)).toEqual({ lostFrames: 1, lastError: expect.any(String) });
+  } finally {
+    warn.mockRestore();
+    error.mockRestore();
+  }
 });
 
 test("immutable provider events fail required, repair on retry, and publish only once", async () => {
@@ -197,22 +242,29 @@ test("immutable provider events fail required, repair on retry, and publish only
     payload: { revision: 1 },
   };
 
-  await expect(recordProviderEventIfAbsent(input)).rejects.toThrow();
-
-  await createRun({
-    id: runId,
-    prompt: "immutable provider event retry",
-    model: "test-model",
-    engine: "mock",
-    orgId: DEV_ORG_ID,
-    userId: DEV_USER_ID,
-    parentRunId: null,
-    threadId: runId,
-  });
-  const seen: string[] = [];
-  const unsubscribe = subscribeNative(runId, (frame) => seen.push(frame.eventId));
-
+  const error = spyOn(console, "error").mockImplementation(() => {});
+  let unsubscribe: (() => void) | undefined;
   try {
+    await expect(recordProviderEventIfAbsent(input)).rejects.toThrow();
+    await drainProviderEvents(runId);
+    expect(error).toHaveBeenCalledWith(
+      "[provider-events] CRITICAL immutable capture failed (artifact.created):",
+      expect.any(String),
+      `run=${runId} event=${runId}:artifact.created`,
+    );
+
+    await createRun({
+      id: runId,
+      prompt: "immutable provider event retry",
+      model: "test-model",
+      engine: "mock",
+      orgId: DEV_ORG_ID,
+      userId: DEV_USER_ID,
+      parentRunId: null,
+      threadId: runId,
+    });
+    const seen: string[] = [];
+    unsubscribe = subscribeNative(runId, (frame) => seen.push(frame.eventId));
     const results = await Promise.all([
       recordProviderEventIfAbsent(input),
       recordProviderEventIfAbsent({ ...input, payload: { revision: 2 } }),
@@ -224,7 +276,8 @@ test("immutable provider events fail required, repair on retry, and publish only
     expect(durable).toHaveLength(1);
     expect(durable[0]?.payload).toEqual({ revision: 1 });
   } finally {
-    unsubscribe();
+    unsubscribe?.();
+    error.mockRestore();
   }
 });
 
