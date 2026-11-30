@@ -109,10 +109,10 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: ${{ env.BUN_VERSION }}
-      # Agent docs cite only paths, symbols and scripts that exist. The runner
-      # tests keep typecheck discovery, concurrency and failure output working.
-      - name: Agent docs and typecheck runner are current
-        run: bun test scripts/agent-docs.test.ts scripts/typecheck.test.ts
+      # Agent docs cite only paths, symbols and scripts that exist. Repo script
+      # tests keep package installs and typecheck behavior working.
+      - name: Agent docs and repo script tests are current
+        run: bun test scripts/agent-docs.test.ts scripts/typecheck.test.ts scripts/install-package.test.ts
       - name: Cache bun install store
         uses: actions/cache@v4
         with:
@@ -215,10 +215,7 @@ jobs:
           key: bun-store-${{ runner.os }}-${{ matrix.package }}-${{ hashFiles('packages/*/bun.lock') }}
           restore-keys: bun-store-${{ runner.os }}-${{ matrix.package }}-
       - name: Install this package and its file:-linked siblings
-        run: |
-          for p in packages/*/; do
-            if [ -f "$p/package.json" ]; then (cd "$p" && bun install --frozen-lockfile); fi
-          done
+        run: bun scripts/install-package.ts ${{ matrix.package }}
       - run: bun run typecheck
         working-directory: packages/${{ matrix.package }}
       - run: bun run test
