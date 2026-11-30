@@ -1,10 +1,10 @@
-import { EventEmitter } from "node:events";
 import { and, asc, count, eq, gt, lte } from "drizzle-orm";
 import { NATIVE_SCHEMA_VERSION } from "@useagent/agent-client/wire";
 import { type NativeHoldEntry, nativeHoldDigest } from "@useagent/agent-client";
 import type { NativeFrame } from "@useagent/agent-client/wire";
 import { db } from "../db/client";
 import { providerEvents } from "../db/schema";
+import { keyedPubSub } from "../util/keyed-pubsub";
 
 // ---------------------------------------------------------------------------
 // Native-event streaming lane (north star "Canonical Events"): the versioned
@@ -26,8 +26,7 @@ export type { NativeFrame };
 type ProviderEventRow = typeof providerEvents.$inferSelect;
 
 /** Live signal for newly-persisted native events, keyed per run. */
-const nativeBus = new EventEmitter();
-nativeBus.setMaxListeners(0);
+const nativeBus = keyedPubSub<NativeFrame>("native-events", "run");
 
 export const nativeChannel = (runId: string): string => `native:${runId}`;
 
@@ -36,14 +35,12 @@ export function subscribeNative(
   runId: string,
   fn: (frame: NativeFrame) => void,
 ): () => void {
-  const ch = nativeChannel(runId);
-  nativeBus.on(ch, fn);
-  return () => nativeBus.off(ch, fn);
+  return nativeBus.subscribe(runId, fn);
 }
 
 /** Publish a freshly-persisted native frame to live subscribers. */
 export function publishNativeFrame(runId: string, frame: NativeFrame): void {
-  nativeBus.emit(nativeChannel(runId), frame);
+  nativeBus.publish(runId, frame);
 }
 
 /** Parse a stored bounded payload. Legacy rows may contain invalid sliced JSON,
