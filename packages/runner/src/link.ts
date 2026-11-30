@@ -2,15 +2,27 @@
 // welcome, heartbeats, reconnect with backoff. Every RPC and stream the plane
 // sends is handed to the service. Nothing ever connects inward.
 
-import { type HelloFrame, type ImageRef, Mux, type MuxStream, PROTOCOL_VERSION, type RunnerBackendKind, type RunnerCapacity, type WelcomeFrame, RpcError, StreamRefusedError } from "@useagent/runner-protocol";
+import {
+  CLOSE_RUNNER_TOO_OLD,
+  CLOSE_TOKEN_REJECTED,
+  type HelloFrame,
+  type ImageRef,
+  Mux,
+  type MuxStream,
+  PROTOCOL_VERSION,
+  type RunnerBackendKind,
+  type RunnerCapacity,
+  type WelcomeFrame,
+  RpcError,
+  StreamRefusedError,
+} from "@useagent/runner-protocol";
 
 export const LINK_PATH = "/api/internal/runners/link";
 /** The oldest control plane protocol this runner can talk to. */
 export const MIN_PLANE_PROTOCOL = 1;
 
 /** Close codes the plane uses to end a link for good; the runner does not retry them. */
-export const CLOSE_TOKEN_REJECTED = 4401;
-export const CLOSE_RUNNER_TOO_OLD = 4426;
+export { CLOSE_RUNNER_TOO_OLD, CLOSE_TOKEN_REJECTED };
 
 export type LinkStop =
   | { readonly reason: "token_rejected"; readonly detail: string }
