@@ -7,7 +7,7 @@ import {
 } from "./runs/finalize.js";
 import { publishRunLifecycleChange } from "./runs/org-signals.js";
 import { isInternalRunOrigin } from "./runs/origin.js";
-import { getRun, insertStep } from "./runs/repo.js";
+import { insertStep, runExists } from "./runs/repo.js";
 import { bus, channel, type BusEvent } from "./worker-events.js";
 
 interface ScriptedStep {
@@ -101,7 +101,7 @@ export async function runMock(
         await emitFinalizedEnd(runId, finalized);
         return;
       }
-      if (!(await getRun(runId))) return;
+      if (!(await runExists(runId))) return;
       const step = await insertStep({
         runId,
         idx,
