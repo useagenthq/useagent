@@ -5,7 +5,7 @@
 import { expect, test } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 
-if (typeof window === "undefined") GlobalRegistrator.register();
+if (typeof window === "undefined") GlobalRegistrator.register({ url: "http://localhost:3000/" });
 
 if (typeof globalThis.IntersectionObserver === "undefined") {
   globalThis.IntersectionObserver = class {

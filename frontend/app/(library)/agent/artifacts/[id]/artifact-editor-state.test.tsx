@@ -56,7 +56,7 @@ const waitFor = async (check: () => boolean) => {
   expect(check()).toBe(true);
 };
 
-if (typeof window === "undefined") GlobalRegistrator.register();
+if (typeof window === "undefined") GlobalRegistrator.register({ url: "http://localhost:3000/" });
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const { createRoot } = await import("react-dom/client");
 
