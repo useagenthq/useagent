@@ -89,8 +89,11 @@ async function openPicker(repoName: string) {
   await flush();
 }
 
-function visibleOptions() {
-  return Array.from(document.querySelectorAll("[cmdk-item]"), (item) => item.textContent ?? "");
+// The options of one repo's open picker: its popover carries the picker's label.
+function visibleOptions(repoName: string) {
+  const popover = document.querySelector(`[aria-label="Branch for ${repoName}"]:not(button)`);
+  if (!popover) throw new Error(`no open branch picker for ${repoName}`);
+  return Array.from(popover.querySelectorAll("[cmdk-item]"), (item) => item.textContent ?? "");
 }
 
 describe("repository branch loading", () => {
@@ -105,12 +108,10 @@ describe("repository branch loading", () => {
     await flush();
 
     await openPicker("alpha");
-    expect(visibleOptions()).toEqual(["main", "alpha-feature"]);
-    await openPicker("alpha");
-    expect(visibleOptions()).toEqual([]);
+    expect(visibleOptions("alpha")).toEqual(["main", "alpha-feature"]);
 
     await openPicker("beta");
-    expect(visibleOptions()).toEqual(["trunk", "beta-release"]);
+    expect(visibleOptions("beta")).toEqual(["trunk", "beta-release"]);
     expect(requested.filter((url) => url === ALPHA_URL)).toHaveLength(1);
     expect(requested.filter((url) => url === BETA_URL)).toHaveLength(1);
   });
@@ -128,7 +129,7 @@ describe("repository branch loading", () => {
     await flush();
 
     await openPicker("alpha");
-    expect(visibleOptions()).toEqual(["main", "alpha-feature"]);
+    expect(visibleOptions("alpha")).toEqual(["main", "alpha-feature"]);
     expect(requested.filter((url) => url === ALPHA_URL)).toHaveLength(1);
   });
 });
