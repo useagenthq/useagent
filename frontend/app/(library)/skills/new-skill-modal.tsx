@@ -5,7 +5,7 @@ import { useState } from "react";
 import { Button } from "@/components/base/buttons/button";
 import { Input } from "@/components/base/input/input";
 import * as Modal from "@/components/base/modal/modal";
-import { createSkill } from "./skills-api";
+import { createSkill, SkillSaveError } from "./skills-api";
 import { SectionTextarea } from "@/components/foundations/form-recipes";
 
 /**
@@ -38,6 +38,7 @@ export function NewSkillModal({
   const [procedure, setProcedure] = useState("");
   const [verify, setVerify] = useState("");
   const [status, setStatus] = useState<SaveStatus>("idle");
+  const [nameConflict, setNameConflict] = useState(false);
 
   const busy = status === "saving";
 
@@ -49,10 +50,12 @@ export function NewSkillModal({
     setProcedure("");
     setVerify("");
     setStatus("idle");
+    setNameConflict(false);
   };
 
   const onSave = async () => {
     setStatus("saving");
+    setNameConflict(false);
     try {
       await createSkill({
         name: name.trim(),
@@ -70,8 +73,13 @@ export function NewSkillModal({
       await onCreated();
       reset();
       setOpen(false);
-    } catch {
-      setStatus("error");
+    } catch (error) {
+      if (error instanceof SkillSaveError && error.status === 409) {
+        setNameConflict(true);
+        setStatus("idle");
+      } else {
+        setStatus("error");
+      }
     }
   };
 
@@ -105,7 +113,12 @@ export function NewSkillModal({
               placeholder="e.g. Ship a new page"
               value={name}
               isDisabled={busy}
-              onChange={setName}
+              isInvalid={nameConflict}
+              hint={nameConflict ? "A skill or playbook with this name already exists." : undefined}
+              onChange={(value) => {
+                setName(value);
+                setNameConflict(false);
+              }}
             />
 
             <Input
@@ -154,7 +167,7 @@ export function NewSkillModal({
 
           {status === "error" && (
             <p className="rounded-xl bg-background-tertiary-error px-3 py-2 text-caption-1-regular text-text-error-primary">
-              Couldn&rsquo;t reach UseAgent. Check the backend and try again.
+              Couldn&rsquo;t save the skill. Try again.
             </p>
           )}
 

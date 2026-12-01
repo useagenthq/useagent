@@ -2,6 +2,7 @@ import { idempotencyKeyRefusal, isReservedIdempotencyKey } from "../bots/handoff
 import { and, desc, eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { db } from "../db/client";
+import { isUniqueViolationOf } from "../db/pg-errors";
 import {
   SKILL_KINDS,
   skills,
@@ -213,7 +214,15 @@ skillsRoutes.patch("/:id", async (c) => {
   if (body.tags !== undefined) patch.tags = coerceStringArray(body.tags);
   if (body.sections !== undefined) patch.sections = coerceSections(body.sections);
 
-  const row = await updateSkillWithRevision(c.get("orgId"), id, patch);
+  let row: SkillRecord | null;
+  try {
+    row = await updateSkillWithRevision(c.get("orgId"), id, patch);
+  } catch (error) {
+    if (isUniqueViolationOf(error, "uq_skills_org_name")) {
+      return c.json({ error: "a skill with that name already exists" }, 409);
+    }
+    throw error;
+  }
   if (!row) return c.json({ error: "skill not found" }, 404);
   return c.json(toSkill(row));
 });
