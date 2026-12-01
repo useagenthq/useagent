@@ -302,6 +302,15 @@ export async function getRun(id: string): Promise<RunRecord | null> {
   return row ?? null;
 }
 
+export async function runExists(id: string, exec: Executor = db): Promise<boolean> {
+  const [row] = await exec
+    .select({ id: runs.id })
+    .from(runs)
+    .where(eq(runs.id, id))
+    .limit(1);
+  return Boolean(row);
+}
+
 /** The thread's newest run: the turn whose mode a follow-up without a choice
  *  keeps. Newest by acceptance order: `created_at` is the insert's clock time
  *  taken under the thread lifecycle lock (see createRun), so a run that waited
