@@ -4,7 +4,7 @@ import { cloneElement, createElement, type ReactElement } from "react";
 import { renderToStaticMarkup as renderMarkup } from "react-dom/server";
 
 import LoginPage from "@/app/login/[[...login]]/page";
-import { AuthForm, type AuthMode } from "@/app/login/auth-form";
+import { AuthForm, type AuthMode, signupFieldProblems } from "@/app/login/auth-form";
 import SignupPage from "@/app/signup/[[...signup]]/page";
 import type { AuthConfig } from "@/lib/auth";
 import type { VerificationNotice } from "./verification-notice";
@@ -19,6 +19,32 @@ const card = (config: AuthConfig, initialMode?: AuthMode) =>
   renderToStaticMarkup(createElement(AuthForm, { initialDesktopBridge: null, initialAuthConfig: config, initialMode }));
 
 describe("self-service signup UI policy", () => {
+  test("shows the password-length hint in sign-up mode only", () => {
+    expect(card(OPEN, "signup")).toContain("At least 8 characters");
+    expect(card(OPEN, "signin")).not.toContain("At least 8 characters");
+    expect(card(CLOSED, "signup")).not.toContain("At least 8 characters");
+  });
+
+  test("finds sign-up field problems", () => {
+    expect(signupFieldProblems({ name: "", email: "person@example.com", password: "password" })).toEqual({
+      name: "Enter your name.",
+    });
+    expect(signupFieldProblems({ name: "  ", email: "person@example.com", password: "password" })).toEqual({
+      name: "Enter your name.",
+    });
+    expect(signupFieldProblems({ name: "Person", email: "", password: "password" })).toEqual({
+      email: "Enter an email address with an @, like you@company.com.",
+    });
+    expect(signupFieldProblems({ name: "Person", email: "person.example.com", password: "password" })).toEqual({
+      email: "Enter an email address with an @, like you@company.com.",
+    });
+    expect(signupFieldProblems({ name: "Person", email: "person@example.com", password: "1234567" })).toEqual({
+      password: "Use at least 8 characters.",
+    });
+    expect(signupFieldProblems({ name: "Person", email: "person@example.com", password: "12345678" })).toEqual({});
+    expect(signupFieldProblems({ name: " Person ", email: "person@example.com", password: "password" })).toEqual({});
+  });
+
   test("sends public signup to the login card's sign-up mode", () => {
     let digest = "";
     try {
