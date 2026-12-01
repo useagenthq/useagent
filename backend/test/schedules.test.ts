@@ -30,10 +30,11 @@ interface RunNowResponse {
   readonly run_id: string;
 }
 
-interface EngineModelNotReadyResponse {
-  readonly error: "engine_model_not_ready";
+interface EngineNotReadyResponse {
+  readonly error: "engine_not_ready";
   readonly engine: ApiSchedule["engine"];
   readonly model: string;
+  readonly message: string;
 }
 
 interface ApiSkill {
@@ -225,16 +226,18 @@ describe("schedules API", () => {
       });
       expect(created.enabled).toBe(false);
 
-      const enabled = await json<EngineModelNotReadyResponse>(`/api/schedules/${created.id}`, {
+      const enabled = await json<EngineNotReadyResponse>(`/api/schedules/${created.id}`, {
         method: "PATCH",
         body: { enabled: true },
         cookies: s.cookies,
       });
       expect(enabled.status).toBe(403);
       expect(enabled.body).toMatchObject({
-        error: "engine_model_not_ready",
+        error: "engine_not_ready",
         engine: "codex",
         model: "gpt-5.6-sol",
+        message:
+          "Codex is configured but not ready. Check its provider connection in Settings, then retry.",
       });
     } finally {
       if (previousEngine === undefined) delete process.env.ENGINE_READINESS_CODEX;

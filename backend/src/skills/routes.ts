@@ -27,6 +27,7 @@ import {
   engineResolutionErrorBody,
   modelRefusalFor,
   modelProviderReadyForEngine,
+  modelProviderReadinessErrorBody,
   resolveAcceptedEngine,
 } from "../runs/engine-readiness";
 import { pumpThread } from "../worker";
@@ -359,7 +360,7 @@ skillsRoutes.post("/:id/run", runCreateBodyLimit, async (c) => {
   }
 
   if (!modelProviderReadyForEngine(engine, model)) {
-    return c.json({ error: "model_provider_not_ready", engine, model }, 403);
+    return c.json(modelProviderReadinessErrorBody(engine, model), 403);
   }
 
   // A first acceptance still resolves and pins the skill org-scoped before any
