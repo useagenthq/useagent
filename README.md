@@ -29,9 +29,18 @@ repositories, a terminal, a browser and your team's tools. Ask for research, a
 website, a spreadsheet or a code change from the web app, Slack or the API.
 Follow the work live, step in when you need to, and keep the files it makes.
 
+<!-- Excerpts from https://useagent.org/demos/: research 5.8-21.5s and routine 23.5-41.5s of
+     main-demo-neutral-4k60.mp4; app from card1, card3 and card4.mp4; bot 24.7-41s and
+     workspace 48.8-63s of product-tour.mp4. Sped up 1.2-1.5x. The research GIF is 960px
+     at 10fps; the rest are 800px at 8fps with JPEG fallbacks. Edited footage, not a speed benchmark. -->
+
 <p align="center">
   <a href="https://useagent.org/#demo">
-    <img src="docs/media/app-session.png" alt="An agent session in UseAgent: a live timeline, terminal and workspace panes" width="960">
+    <picture>
+      <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/app-session.png">
+      <source srcset="docs/media/demo-research.gif" type="image/gif">
+      <img src="docs/media/app-session.png" alt="A research question goes into UseAgent, the agent reads primary sources in its own browser, and a brief with a dated source list lands in the thread" width="960">
+    </picture>
   </a>
 </p>
 
@@ -39,6 +48,59 @@ Follow the work live, step in when you need to, and keep the files it makes.
   <a href="https://useagent.org/#demo"><b>Watch the 63-second product tour →</b></a><br>
   <sub>Real product footage. No sign-in required.</sub>
 </p>
+
+## See it work
+
+<table>
+<tr>
+<td width="50%" valign="top">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/demo-app.jpg">
+    <source srcset="docs/media/demo-app.gif" type="image/gif">
+    <img src="docs/media/demo-app.jpg" alt="A one-line request for a habit tracker, the agent's report with its files and demo video, and the finished app running in the agent's browser" width="100%">
+  </picture>
+
+**Build an app.** Asked for a habit tracker and a demo of it working, the
+agent wrote the app, ran it in its own browser and saved a demo video.
+
+</td>
+<td width="50%" valign="top">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/demo-routine.jpg">
+    <source srcset="docs/media/demo-routine.gif" type="image/gif">
+    <img src="docs/media/demo-routine.jpg" alt="Creating a support bot with standing rules, running it on this week's cases, and putting the handoff on a Monday routine" width="100%">
+  </picture>
+
+**Hand off a weekly job.** A support bot reads the week's cases, drafts
+Monday's handoff with a case ID beside every claim, then runs every Monday at 9.
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/demo-bot.jpg">
+    <source srcset="docs/media/demo-bot.gif" type="image/gif">
+    <img src="docs/media/demo-bot.jpg" alt="Messaging a finance bot in its own thread and getting a three-point answer back" width="100%">
+  </picture>
+
+**Ask a bot like a coworker.** Each bot keeps one thread with its own context.
+Message it and it answers in its own voice.
+
+</td>
+<td width="50%" valign="top">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/demo-workspace.jpg">
+    <source srcset="docs/media/demo-workspace.gif" type="image/gif">
+    <img src="docs/media/demo-workspace.jpg" alt="The sidebar with threads, projects and bots, and the library of artifacts, tasks, memory and secrets" width="100%">
+  </picture>
+
+**Keep it all in one place.** Threads, projects and bots share one rail. The
+library holds artifacts, tasks, memory and secrets.
+
+</td>
+</tr>
+</table>
 
 ## Why teams pick UseAgent
 
@@ -109,6 +171,60 @@ No install, no credit card. Start here:
 
 Watch the agent work in its browser and terminal, answer it when it asks, and
 open the files it makes.
+
+## Ideas to try
+
+Paste one into a new thread and change the details to fit your work.
+
+**Research a decision.** You get a brief in the thread with a dated source list.
+
+```text
+Should a five-person startup use Postgres full-text search or a hosted search
+service? Read the official docs and pricing pages, cite each claim with a link
+and the date you checked it, and end with a recommendation.
+```
+
+**Build a small website.** You get the site running in the agent's browser,
+screenshots and the source files.
+
+```text
+Build a one-page website for a neighborhood bakery with opening hours, a menu
+with prices and a contact form. Run it, check it at phone width, and send me
+screenshots and the source files.
+```
+
+**Make a spreadsheet from your data.** Attach a CSV first. You get a
+spreadsheet file to open or download.
+
+```text
+Turn the attached CSV of last month's orders into a spreadsheet with revenue by
+week and by product, a chart of the weekly totals, and a tab that lists rows
+that look wrong.
+```
+
+**Fix a bug and open a pull request.** Pick the repository under **Choose
+project** first. You get a pull request with the fix and a test.
+
+```text
+The signup form accepts an empty email address. Find the cause, fix it, add a
+test that fails without the fix, and open a pull request.
+```
+
+**Run a job every week.** Make a bot for your repository, then use **Add
+routine** in its details with this prompt, set to Mondays at 9. Each run posts
+in the bot's thread.
+
+```text
+Read last week's merged pull requests and post a short changelog: what
+shipped, what changed for users, and who to thank.
+```
+
+**Ask from Slack.** In a channel where UseAgent is installed, mention it. The
+answer comes back in the Slack thread.
+
+```text
+@UseAgent what changed in the billing service this week? Link the pull requests.
+```
 
 ## Features
 
