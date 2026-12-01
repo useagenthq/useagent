@@ -12,11 +12,11 @@ import { unknownRepos } from "../github/repos";
 import {
   engineModelReadyForDispatch,
   engineResolutionErrorBody,
+  modelRefusalFor,
   resolveAcceptedEngine,
   USER_FACING_ENGINES,
 } from "../runs/engine-readiness";
-import { defaultModelForEngine, isModelAllowedForEngine } from "../runs/model-policy";
-import { modelOfferedToUser } from "../provider-gateway/provider-accounts";
+import { defaultModelForEngine } from "../runs/model-policy";
 import { publishOrgChange, type OrgChange } from "../runs/org-signals";
 import { automationSlackConfigError } from "../slack/automation";
 import {
@@ -224,21 +224,12 @@ function resolveDraftEngine(rawEngine: unknown): EngineId {
   return rawEngine as EngineId;
 }
 
-function assertModelAllowed(engine: EngineId, model: string): void {
-  if (!isModelAllowedForEngine(engine, model)) {
-    throw new ScheduleServiceError(400, { error: "model_not_allowed", engine, model });
-  }
-}
-
-/** A provider PROVIDER_ACCOUNTS withholds from the schedule's owner is no model for it, the same answer as above. */
-async function assertModelOffered(engine: EngineId, model: string, userId: string | null): Promise<void> {
-  if (!(await modelOfferedToUser(engine, model, userId))) {
-    throw new ScheduleServiceError(400, { error: "model_not_allowed", engine, model });
-  }
+async function assertModelAllowed(engine: EngineId, model: string, userId: string | null): Promise<void> {
+  const refusal = await modelRefusalFor(engine, model, userId);
+  if (refusal) throw new ScheduleServiceError(400, refusal);
 }
 
 function assertDispatchReady(engine: EngineId, model: string): void {
-  assertModelAllowed(engine, model);
   if (!engineModelReadyForDispatch(engine, model)) {
     throw new ScheduleServiceError(403, { error: "engine_model_not_ready", engine, model });
   }
@@ -310,8 +301,7 @@ export async function createScheduleForOrg(
   // enforced at enable and by the shared command lane at execution time.
   const engine = resolveDraftEngine(body.engine);
   const model = textField(body, "model") || defaultModelForEngine(engine);
-  assertModelAllowed(engine, model);
-  await assertModelOffered(engine, model, identity.userId);
+  await assertModelAllowed(engine, model, identity.userId);
   const skill = await parseSkillPin(identity.orgId, body.skill);
   const repos = (await parseRepos(identity.orgId, body)) ?? [];
   const tags = stringArrayField(body, "tags") ?? [];
@@ -505,8 +495,7 @@ async function updateSchedulePatch(
     if (!current) throw new ScheduleServiceError(404, { error: "schedule not found" });
     const engine = patch.engine ?? current.engine;
     const model = patch.model ?? current.model;
-    assertModelAllowed(engine, model);
-    await assertModelOffered(engine, model, current.userId);
+    await assertModelAllowed(engine, model, current.userId);
     const remainsEnabled = patch.enabled ?? current.enabled;
     if (remainsEnabled) {
       assertDispatchReady(engine, model);

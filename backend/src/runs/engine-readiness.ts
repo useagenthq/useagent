@@ -1,10 +1,11 @@
 import { ENGINE_IDS, type EngineId } from "../db/schema";
-import { modelOfferedTo } from "../provider-gateway/provider-accounts";
+import { catalogAccount, modelOfferedTo, userEmail } from "../provider-gateway/provider-accounts";
 import {
   allowedModelsForEngine,
   defaultModelForEngine,
   isModelAllowedForEngine,
   isPersistedModelAllowedForEngine,
+  isReplyModelAllowedForEngine,
 } from "./model-policy";
 import { providerForEngine, type ProviderId } from "../provider-gateway/provider";
 import { engineAuthMode, engineUsesProviderGateway } from "./engine-auth-mode";
@@ -404,6 +405,74 @@ export function engineModelsForReadyEngines(
       .filter((model) => modelProviderReadyForEngine(engine, model, env) && modelOfferedTo(engine, model, account, env));
   }
   return models;
+}
+
+export function modelNotAllowedBody(
+  engine: EngineId,
+  model: string,
+  account: string | null,
+  env: Record<string, string | undefined> = process.env,
+  extraAcceptedModels: readonly string[] = [],
+) {
+  const models = [...new Set([
+    ...allowedModelsForEngine(engine, env),
+    ...extraAcceptedModels,
+  ])].filter((candidate) => modelOfferedTo(engine, candidate, account, env));
+  const modelCodePoints = Array.from(model);
+  const shownModel = modelCodePoints.length > 64 ? `${modelCodePoints.slice(0, 64).join("")}...` : model;
+  const engineLabel = (ENGINE_DISPLAY_NAMES as Partial<Record<EngineId, string>>)[engine] ?? engine;
+  const message = models.length > 0
+    ? `${shownModel} is not offered for ${engineLabel}. Pick one of the listed models.`
+    : `${shownModel} is not offered for ${engineLabel}. No model is offered for ${engineLabel} right now.`;
+  return { error: "model_not_allowed" as const, engine, model, message, models };
+}
+
+/** The caller's account for one admission check and its refusal list. A lookup
+ *  that fails reads as nobody's account: restricted providers are refused and
+ *  left out of the list, and the answer stays a 400 instead of a 500. */
+async function refusalAccount(
+  userId: string | null | undefined,
+  env: Record<string, string | undefined>,
+  emailOf: (userId: string) => Promise<string | null>,
+): Promise<string | null> {
+  try {
+    return await catalogAccount(userId, env, emailOf);
+  } catch {
+    return null;
+  }
+}
+
+export async function modelRefusalFor(
+  engine: EngineId,
+  model: string,
+  userId: string | null | undefined,
+  env: Record<string, string | undefined> = process.env,
+  emailOf: (userId: string) => Promise<string | null> = userEmail,
+) {
+  const allowed = isModelAllowedForEngine(engine, model, env);
+  // An unrestricted provider needs no account, as in modelOfferedToUser.
+  if (allowed && modelOfferedTo(engine, model, null, env)) return null;
+  const account = await refusalAccount(userId, env, emailOf);
+  if (allowed && modelOfferedTo(engine, model, account, env)) return null;
+  return modelNotAllowedBody(engine, model, account, env);
+}
+
+export async function replyModelRefusalFor(
+  engine: EngineId,
+  model: string,
+  parentModel: string | null,
+  userId: string | null | undefined,
+  env: Record<string, string | undefined> = process.env,
+  emailOf: (userId: string) => Promise<string | null> = userEmail,
+) {
+  const allowed = isReplyModelAllowedForEngine(engine, model, parentModel, env);
+  if (allowed && modelOfferedTo(engine, model, null, env)) return null;
+  const account = await refusalAccount(userId, env, emailOf);
+  if (allowed && modelOfferedTo(engine, model, account, env)) return null;
+  const extras = parentModel && isReplyModelAllowedForEngine(engine, parentModel, parentModel, env)
+    ? [parentModel]
+    : [];
+  return modelNotAllowedBody(engine, model, account, env, extras);
 }
 
 export function engineModelsForConfiguredEngines(
