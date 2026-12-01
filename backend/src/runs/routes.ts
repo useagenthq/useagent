@@ -38,7 +38,6 @@ import { expectedSandboxRunOrigin, type InternalRunOrigin } from "./origin";
 import { resolveSkillSelection } from "../skills/repo";
 import { buildNativeCommandPrompt, validateCommandIntent, type CommandIntent } from "./command-intent";
 import { readSessionCommandCatalog } from "./command-catalog";
-import { formatRepoRef } from "../github/repo-ref";
 import { createRunResourceAuthorization } from "../resources/authorization";
 import {
   explicitRepositoryResources,
@@ -82,7 +81,7 @@ import { registerExecutionGraphRoutes } from "./execution-graph-routes.js";
 import { registerProviderSessionRoutes } from "./provider-session-routes.js";
 import { enqueueSlackUserMirrorForRun } from "../slack/user-mirror";
 import { kickSlackOutbox } from "../slack/outbox";
-import { boundedRunPrompt, runAttachmentIds, runCreateBodyLimit, runMemoryScope, runModelAndEngine, runPermissionMode, type RunCreateBody } from "./run-create-policy";
+import { boundedRunPrompt, runAttachmentIds, runCreateBodyLimit, runMemoryScope, runModelAndEngine, runPermissionMode, runRepoSelection, runSkillSelection, type RunCreateBody } from "./run-create-policy";
 import { reasoningEffortSupportForRun, resolveReasoningEffort } from "./reasoning-effort";
 import { acceptExistingThreadFollowup, ThreadFollowupTargetError } from "./thread-followups";
 import { machineUnavailable, runLocationChoice } from "./run-location";
@@ -174,41 +173,18 @@ export async function handleRunCreate(
     activeSessionId = parseProviderSessionBinding(parent.providerSession)?.nativeSessionId ??
       parent.engineSessionId ?? null;
   }
-  // Repo scope: a ROOT run may pick REPOSITORIES (each validated against the set
-  // GET /api/repos actually offers — an unknown/malformed value is a client
-  // error, never silently dropped). A REPLY inherits its thread's repos (the
-  // sandbox already holds the clones) and ignores any repos in its own body.
-  // Accepts `repos: string[]` (preferred) or a single `repo` string (back-compat),
-  // plus an optional `branches: { "owner/name": branch }` map — a repo with no
-  // entry (or a bare payload) clones its default branch. The chosen branch is
-  // encoded onto the stored ref (see repo-ref.ts) so replay/reconnect clones the
-  // SAME branch; the validated set stays clean "owner/name".
+  // Repo scope: a ROOT run may pick repositories (runRepoSelection rejects a
+  // malformed value with a 400). A REPLY inherits its thread's repos (the sandbox
+  // already holds the clones) and ignores any repos in its own body.
   let repos: string[] = [];
   let requestedRepos: string[] = [];
   if (parentRunId) {
     repos = inheritedRepos;
   } else {
-    const raw = Array.isArray(body.repos)
-      ? body.repos
-      : body.repo !== undefined && body.repo !== null
-        ? [body.repo]
-        : [];
-    const wanted = [
-      ...new Set(
-        raw.map((r) => (typeof r === "string" ? r.trim() : "")).filter((r) => r.length > 0),
-      ),
-    ];
-    if (wanted.length > 0) {
-      const branchMap =
-        body.branches && typeof body.branches === "object" && !Array.isArray(body.branches)
-          ? (body.branches as Record<string, unknown>)
-          : {};
-      requestedRepos = wanted.map((r) => {
-        const b = branchMap[r];
-        return formatRepoRef(r, typeof b === "string" ? b : null);
-      });
-      repos = requestedRepos;
-    }
+    const selection = runRepoSelection(body);
+    if (!selection.ok) return c.json({ error: selection.error }, 400);
+    requestedRepos = selection.repos;
+    repos = requestedRepos;
   }
 
   // Memory scope: an explicit choice from the authenticated user (validated) wins;
@@ -233,19 +209,10 @@ export async function handleRunCreate(
   let skillContentHash: string | null = null;
   let requestedSkillId: string | null = null;
   let requestedSkillVersion: number | null = null;
-  if (body.skill !== undefined && body.skill !== null) {
-    const sel = body.skill as { id?: unknown; version?: unknown };
-    const rawId = typeof sel.id === "string" ? sel.id.trim() : "";
-    if (!rawId) return c.json({ error: "skill.id must be a skill id string" }, 400);
-    const version =
-      typeof sel.version === "number" &&
-      Number.isInteger(sel.version) &&
-      sel.version > 0
-        ? sel.version
-        : undefined;
-    requestedSkillId = rawId;
-    requestedSkillVersion = version ?? null;
-  }
+  const skillSelection = runSkillSelection(body.skill);
+  if (!skillSelection.ok) return c.json({ error: skillSelection.error }, 400);
+  requestedSkillId = skillSelection.skill?.id ?? null;
+  requestedSkillVersion = skillSelection.skill?.version ?? null;
 
   // Parse the typed native-command request without authorizing it yet. Building
   // its intended provider prompt is pure and preserves the exact argument bytes,
