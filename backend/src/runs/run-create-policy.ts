@@ -8,6 +8,7 @@ import {
 } from "../commands/prompt-policy";
 import { ENGINE_IDS, type EngineId } from "../db/schema";
 import { isPermissionMode } from "../engines/permission-mode";
+import { formatRepoRef } from "../github/repo-ref";
 import { isMemoryScope } from "../memory/scope";
 import { USER_FACING_ENGINES } from "./engine-readiness";
 import { isUuid } from "../util/uuid";
@@ -113,6 +114,70 @@ export function runModelAndEngine(body: Pick<RunCreateBody, "model" | "engine">)
     return { ok: false, error: `engine must be one of: ${USER_FACING_ENGINES.join(", ")}` };
   }
   return { ok: true, model, engine: body.engine as EngineId };
+}
+
+/** A root run's repos: `repos: string[]` (preferred) or a single `repo` string
+ *  (back-compat), plus an optional `branches: { "owner/name": branch }` map. A
+ *  repo with no entry (or a null one) clones its default branch; the chosen branch is encoded
+ *  onto the stored ref (see repo-ref.ts) so replay/reconnect clones the SAME
+ *  branch. A value of the wrong type is a client error naming the field, never
+ *  silently dropped; each name is then checked against what GET /api/repos offers. */
+export function runRepoSelection(body: Pick<RunCreateBody, "repo" | "repos" | "branches">):
+  | { readonly ok: true; readonly repos: string[] }
+  | { readonly ok: false; readonly error: string } {
+  let raw: unknown[];
+  if (body.repos !== undefined && body.repos !== null) {
+    if (!Array.isArray(body.repos) || body.repos.some((repo) => typeof repo !== "string")) {
+      return { ok: false, error: "repos must be an array of repository names" };
+    }
+    raw = body.repos;
+  } else if (body.repo !== undefined && body.repo !== null) {
+    if (typeof body.repo !== "string") {
+      return { ok: false, error: "repo must be a repository name" };
+    }
+    raw = [body.repo];
+  } else {
+    raw = [];
+  }
+
+  let branches: Record<string, unknown> = {};
+  if (body.branches !== undefined && body.branches !== null) {
+    if (typeof body.branches !== "object" || Array.isArray(body.branches)) {
+      return { ok: false, error: "branches must be an object mapping a repository name to a branch name" };
+    }
+    branches = body.branches as Record<string, unknown>;
+    for (const [key, branch] of Object.entries(branches)) {
+      if (branch !== null && typeof branch !== "string") {
+        return { ok: false, error: `branches[${JSON.stringify(key)}] must be a branch name` };
+      }
+    }
+  }
+
+  const wanted = [...new Set(raw.map((repo) => (repo as string).trim()).filter(Boolean))];
+  return { ok: true, repos: wanted.map((repo) => formatRepoRef(repo, branches[repo] as string | null | undefined)) };
+}
+
+/** `skill`: `{ id, version? }`. An absent version runs the skill's current
+ *  version; a version that is not a positive whole number is a client error
+ *  instead of a silent fallback to the current version. */
+export function runSkillSelection(value: unknown):
+  | { readonly ok: true; readonly skill: { readonly id: string; readonly version: number | null } | null }
+  | { readonly ok: false; readonly error: string } {
+  if (value === undefined || value === null) return { ok: true, skill: null };
+  if (typeof value !== "object" || Array.isArray(value)) {
+    return { ok: false, error: "skill must be an object with a skill id" };
+  }
+  const selection = value as { id?: unknown; version?: unknown };
+  const id = typeof selection.id === "string" ? selection.id.trim() : "";
+  if (!id) return { ok: false, error: "skill.id must be a skill id string" };
+  if (
+    selection.version !== undefined &&
+    selection.version !== null &&
+    (typeof selection.version !== "number" || !Number.isInteger(selection.version) || selection.version <= 0)
+  ) {
+    return { ok: false, error: "skill.version must be a positive whole number" };
+  }
+  return { ok: true, skill: { id, version: (selection.version as number | null | undefined) ?? null } };
 }
 
 export function runPermissionMode(value: unknown):
