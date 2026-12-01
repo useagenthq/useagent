@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import type { Skill } from "@/app/(library)/skills/skills-data";
 
-if (typeof window === "undefined") GlobalRegistrator.register();
+if (typeof window === "undefined") GlobalRegistrator.register({ url: "http://localhost:3000/" });
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 

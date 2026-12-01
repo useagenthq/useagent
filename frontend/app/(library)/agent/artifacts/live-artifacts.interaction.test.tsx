@@ -9,7 +9,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:tes
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import type { ArtifactDescriptor } from "@/components/artifacts/model";
 
-if (typeof window === "undefined") GlobalRegistrator.register();
+if (typeof window === "undefined") GlobalRegistrator.register({ url: "http://localhost:3000/" });
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
