@@ -18,13 +18,21 @@ searchable and revisioned:
 | --- | --- |
 | Search | `POST /api/knowledge/search` |
 | Ingest | `POST /api/knowledge/ingest` |
+| Upload files | `POST /api/knowledge/upload` |
 | List, edit, remove | `GET`, `PATCH`, `DELETE /api/knowledge` |
-| Documents | `GET`, `POST`, `PATCH /api/knowledge/documents` |
+| Documents | `GET`, `POST /api/knowledge/documents` |
 | Publish, archive, revisions | `.../documents/:id/publish`, `/archive`, `/revisions` |
 
 The list shows pinned records first, then the newest. It loads 200 records at a
 time: once every loaded row is showing, **Show older knowledge** adds the next
 ones.
+
+On `/knowledge`, **Drop documents here, or click to choose** uploads `.md`,
+`.txt`, and `.pdf` files through `POST /api/knowledge/upload`, up to 10 MB per
+file. A file goes to the folder being viewed or, when All is shown, the first
+folder option, falling back to Global; that folder sets the domain when the
+record is first stored. Adding the same file again is skipped, unless the
+distillation setup has changed since.
 
 An agent reaches the same material in a run through the knowledge gateway tools.
 
