@@ -7,7 +7,7 @@ asset, not committed to Git.
 `backend/runtime-assets/manifest.json` pins the release filename, archive hash,
 embedded checksum-manifest hash, source commit, dependency version, and frozen
 Bun dependency-lock hash. The archive is built from reviewed fork commit
-`0e8ed5c84d1fd78b9ec354b564f44de5ea5bc227`, based on upstream release
+`ef389c6e251a39af7fa87c5268b22667cef0be6a`, based on upstream release
 `v0.1.13` (`bc0f04da94f64b5e487c598761a43b4cf06b2ac9`) plus a fork
 commit that sets the version, on the V2 orchestrator line. It is the server's `dist`
 directory with its bundled web client, plus a `T3_SOURCE_COMMIT` marker and a
@@ -50,7 +50,7 @@ that sandbox, as the process that ran it does.
 ## Staging
 
 ```sh
-bun run deploy/stage-native-runtime.ts /path/to/native-runtime-0e8ed5c84d1f.tar.gz
+bun run deploy/stage-native-runtime.ts /path/to/native-runtime-ef389c6e251a.tar.gz
 ```
 
 Without an argument, the script downloads the exact filename from the public
@@ -75,7 +75,7 @@ bundle and patch on a new private release. A runtime distribution change does
 not change harness protocol selection: Codex, Claude Code, OpenCode, and Pi
 remain on their native engine drivers.
 
-The matching `t3code-fork-0e8ed5c84d1f.bundle` and `.patch` preserve the custom
+The matching `t3code-fork-ef389c6e251a.bundle` and `.patch` preserve the custom
 source; their hashes and upstream prerequisite commit are recorded in
 `third_party/t3code-fork.lock`. Fetch the upstream prerequisite before using
 the Git bundle. The fork's contract label (`orchestrator-v2-hosted-codex-host-switches-v7`)
@@ -141,11 +141,13 @@ carries no runtime state.
   compaction history decode (t3code #22661) and the compaction started and ended events,
   which OpenCode 2.1 sends without `recent`, decode again. Engines: `@opencode/cli` 2.2.5
   (was 2.0.26; 2.1.4+ never stops a location's runs while one is waiting on a person).
-- 2026-12-02: fork `0e8ed5c84d1f` rebased onto upstream release `v0.1.13` (7,999 upstream
+- 2026-12-02: fork `ef389c6e251a` rebased onto upstream release `v0.1.13` (7,999 upstream
   commits past nightly 20261018.3315, on upstream main). Upstream now covers four fork commits
   (every Codex server request is answered, partial answers, every file of a Codex patch, the
   OpenCode 2.1 compaction decode), so they leave the fork; the tag's manifests still say 0.1.12,
   so a fork commit reports 0.1.13. Codex bindings are regenerated from 0.162.1 with upstream's
   current generator. Claude Code keeps its own entrypoint (upstream labels it t3-code, and
   Anthropic refused a key's calls under that label as out of credit), and an OpenCode goal is
-  paused only when one is active (2.2.5 refuses to pause a missing one). Engines unchanged.
+  paused only when one is active (2.2.5 refuses to pause a missing one). A hosted Codex session
+  sends none of the host-owned calls v0.1.13 added (config/read first among them, which closed
+  the run relay before the first turn), and unsubscribes instead of archiving. Engines unchanged.
