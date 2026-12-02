@@ -21,6 +21,33 @@ export class SandboxNotFoundError extends Error {
   }
 }
 
+/** A sandbox operation could not get an answer before its transport stopped responding. */
+export const SANDBOX_STOPPED_RESPONDING_MESSAGE = "The sandbox stopped responding";
+
+export class SandboxUnresponsiveError extends Error {
+  constructor(
+    readonly operation = "liveness",
+    cause?: unknown,
+  ) {
+    super(
+      operation === "liveness"
+        ? SANDBOX_STOPPED_RESPONDING_MESSAGE
+        : `${SANDBOX_STOPPED_RESPONDING_MESSAGE} (${operation})`,
+      { cause },
+    );
+    this.name = "SandboxUnresponsiveError";
+  }
+}
+
+/** Name-based because file: package copies can give the same error more than one prototype. */
+export function isSandboxUnresponsiveError(error: unknown): error is SandboxUnresponsiveError {
+  try {
+    return error instanceof Error && error.name === "SandboxUnresponsiveError";
+  } catch {
+    return false;
+  }
+}
+
 export interface SandboxExecuteResult {
   result?: string;
   exitCode?: number;

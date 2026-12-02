@@ -1,6 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import type { LocalSandboxInfo } from "@useagent/runner-protocol";
-import { SandboxNotFoundError, memorySandboxLabelStore } from "@useagent/sandbox-contract";
+import { type LocalSandboxInfo, RpcError } from "@useagent/runner-protocol";
+import {
+  SandboxNotFoundError,
+  SandboxUnresponsiveError,
+  memorySandboxLabelStore,
+} from "@useagent/sandbox-contract";
 import { sandboxProviderConformance } from "@useagent/sandbox-contract/conformance";
 import { type FakeLink, fakeLink, fakeLinkDirectory } from "./fake-link";
 import { localProviderConfig } from "./plugin";
@@ -268,6 +272,72 @@ describe("local provider", () => {
 });
 
 describe("local process and file system", () => {
+  test("maps an RPC timeout to the neutral unresponsive error", async () => {
+    const cause = new RpcError("timeout", "process.execute did not answer within 605000 ms");
+    const link = runner({
+      onCall: async (method, params) => {
+        if (method === "process.execute") throw cause;
+        return runner().call(method, params);
+      },
+    });
+    const provider = new LocalProvider(localProviderConfig(ENV), { links: fakeLinkDirectory([link]) });
+    const { process } = await provider.get("local:rn1:c1");
+
+    const error = await process.executeCommand("sleep 600", undefined, undefined, 600)
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(SandboxUnresponsiveError);
+    expect((error as SandboxUnresponsiveError).operation).toBe("process.execute");
+    expect((error as Error).cause).toBe(cause);
+  });
+
+  test("maps a closed RpcError from another package copy", async () => {
+    const cause = Object.assign(new Error("link closed"), { name: "RpcError", code: "closed" });
+    const link = runner({
+      onCall: async (method, params) => {
+        if (method === "session.logs") throw cause;
+        return runner().call(method, params);
+      },
+    });
+    const provider = new LocalProvider(localProviderConfig(ENV), { links: fakeLinkDirectory([link]) });
+    const { process } = await provider.get("local:rn1:c1");
+
+    const error = await process.getSessionCommandLogs("s", "cmd-1")
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(SandboxUnresponsiveError);
+    expect((error as SandboxUnresponsiveError).operation).toBe("session.logs");
+    expect((error as Error).cause).toBe(cause);
+  });
+
+  test("passes a lifecycle RPC timeout through unchanged", async () => {
+    const cause = Object.assign(new Error("sandbox.start did not answer"), { name: "RpcError", code: "timeout" });
+    const link = runner({
+      onCall: async (method, params) => {
+        if (method === "sandbox.start") throw cause;
+        return runner().call(method, params);
+      },
+    });
+    const provider = new LocalProvider(localProviderConfig(ENV), { links: fakeLinkDirectory([link]) });
+    const handle = await provider.get("local:rn1:c1");
+
+    await expect(handle.start()).rejects.toBe(cause);
+  });
+
+  test("passes another RpcError through unchanged", async () => {
+    const cause = new RpcError("refused", "command was refused");
+    const link = runner({
+      onCall: async (method, params) => {
+        if (method === "process.execute") throw cause;
+        return runner().call(method, params);
+      },
+    });
+    const provider = new LocalProvider(localProviderConfig(ENV), { links: fakeLinkDirectory([link]) });
+    const { process } = await provider.get("local:rn1:c1");
+
+    await expect(process.executeCommand("false")).rejects.toBe(cause);
+  });
+
   test("maps every SandboxProcess call to its rpc", async () => {
     const link = runner();
     const provider = new LocalProvider(localProviderConfig(ENV), { links: fakeLinkDirectory([link]) });
@@ -352,6 +422,83 @@ describe("local process and file system", () => {
     const provider = new LocalProvider(localProviderConfig(ENV), { links: fakeLinkDirectory([link]) });
     const { fs } = await provider.get("local:rn1:c1");
     await expect(fs.uploadFile(Buffer.from("x"), "/home/user/c.txt")).rejects.toThrow(/disk full/);
+  });
+
+  test("maps closed and timed-out file stream opens from another package copy", async () => {
+    for (const { code, operation, invoke } of [
+      {
+        code: "closed",
+        operation: "file.download",
+        invoke: (fs: Awaited<ReturnType<LocalProvider["get"]>>["fs"]) => fs.downloadFile("/home/user/a.txt"),
+      },
+      {
+        code: "timeout",
+        operation: "file.upload",
+        invoke: (fs: Awaited<ReturnType<LocalProvider["get"]>>["fs"]) => fs.uploadFile(Buffer.from("x"), "/home/user/a.txt"),
+      },
+    ] as const) {
+      const cause = Object.assign(new Error(`stream ${code}`), { name: "StreamRefusedError", code });
+      const link = runner({ onStream: async () => { throw cause; } });
+      const provider = new LocalProvider(localProviderConfig(ENV), { links: fakeLinkDirectory([link]) });
+      const { fs } = await provider.get("local:rn1:c1");
+
+      const error = await invoke(fs).catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(SandboxUnresponsiveError);
+      expect((error as SandboxUnresponsiveError).operation).toBe(operation);
+      expect((error as Error).message).toBe(`The sandbox stopped responding (${operation})`);
+      expect((error as Error).cause).toBe(cause);
+    }
+  });
+
+  test("passes another file stream refusal through unchanged", async () => {
+    const cause = Object.assign(new Error("file is missing"), { name: "StreamRefusedError", code: "not_found" });
+    const link = runner({ onStream: async () => { throw cause; } });
+    const provider = new LocalProvider(localProviderConfig(ENV), { links: fakeLinkDirectory([link]) });
+    const { fs } = await provider.get("local:rn1:c1");
+
+    await expect(fs.downloadFile("/home/user/missing.txt")).rejects.toBe(cause);
+  });
+
+  test("maps a link close after a file stream opens", async () => {
+    for (const { operation, invoke } of [
+      {
+        operation: "file.download",
+        invoke: (fs: Awaited<ReturnType<LocalProvider["get"]>>["fs"]) =>
+          fs.downloadFile("/home/user/a.txt"),
+      },
+      {
+        operation: "file.upload",
+        invoke: (fs: Awaited<ReturnType<LocalProvider["get"]>>["fs"]) =>
+          fs.uploadFile(Buffer.from("x"), "/home/user/a.txt"),
+      },
+    ] as const) {
+      let link!: FakeLink;
+      link = runner({
+        onStream: async (target, far) => {
+          if ((target as { kind: string }).kind === "file.read") {
+            await far.write(new TextEncoder().encode("partial"));
+          }
+          setTimeout(() => {
+            link.online = false;
+            far.reset("link closed during file transfer");
+          }, 0);
+        },
+      });
+      const provider = new LocalProvider(localProviderConfig(ENV), {
+        links: fakeLinkDirectory([link]),
+      });
+      const { fs } = await provider.get("local:rn1:c1");
+
+      const error = await invoke(fs).catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(SandboxUnresponsiveError);
+      expect((error as SandboxUnresponsiveError).operation).toBe(operation);
+      expect((error as Error).cause).toBeInstanceOf(Error);
+      expect(((error as Error).cause as Error).message).toBe(
+        "stream reset by peer: link closed during file transfer",
+      );
+    }
   });
 
   test("an upload times out and resets a runner that never half-closes", async () => {

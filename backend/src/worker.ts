@@ -10,7 +10,7 @@ import { resolveProviderRegistration, runProviderTurn } from "./engines";
 import { dispatchReadyForUser } from "./engines/sandbox-login";
 import type { EmitStep, EngineRunContext, PendingTurnContext, RunInputFile } from "./engines/types";
 import type { PreambleHashes } from "./engines/turn-prompt";
-import { classifyTurnFailure } from "./engines/turn-failure-classification";
+import { classifyTurnFailure, turnFailureLogMessage } from "./engines/turn-failure-classification";
 import { compactWaitTimeoutSummary } from "./engines/runtime-compact-contract";
 import { resolveScopedMemory } from "./memory/scope";
 import { isInternalRunOrigin } from "./runs/origin";
@@ -41,7 +41,6 @@ import { readTurnTimeLimits, turnTimeoutText } from "./runs/turn-time-limits";
 import { runMock } from "./worker-mock.js";
 import { bus, channel, RUN_SPAWNED, type BusEvent } from "./worker-events.js";
 import { strictOrgSecretRedactor } from "./secrets/store";
-import { errorMessage } from "./util/error-message";
 import { ensureRunWorkdir } from "./run-workdir";
 import { createProviderSessionSaver } from "./worker-provider-session";
 import { gatherTurnContext, TurnContextError } from "./worker-turn-context";
@@ -664,7 +663,7 @@ async function runEngine(
     if (!cancelled && !compactTermination) {
       console.error(
         `[worker] engine ${engineId} run ${runId} failed:`,
-        redactFailureText(errorMessage(err)),
+        redactFailureText(turnFailureLogMessage(err)),
       );
     }
     const timeout = turnTimeoutText(timedOutAfter());
