@@ -16,6 +16,7 @@ export default defineMeta({
     "learnings",
     "artifacts",
     "automations",
+    "tasks",
     "secrets",
     "settings",
     "review-and-apps",
