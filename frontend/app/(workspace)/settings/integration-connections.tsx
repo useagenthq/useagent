@@ -14,7 +14,7 @@ import {
   integrationAuthLabel,
   integrationPermissionLabels,
 } from "./integration-connections-data";
-import { useIntegrations } from "./use-integrations";
+import { type IntegrationActionError, useIntegrations } from "./use-integrations";
 
 function Status({ integration }: { integration: IntegrationSummary }) {
   if (integration.managed && integration.status === "connected") {
@@ -68,13 +68,24 @@ function Status({ integration }: { integration: IntegrationSummary }) {
   );
 }
 
+function actionErrorStillApplies(
+  error: IntegrationActionError,
+  integration: IntegrationSummary | undefined,
+): boolean {
+  if (!integration) return true;
+  const connected = integration.connection?.status === "connected";
+  return error.kind === "disconnect_failed" ? connected : !connected;
+}
+
 function IntegrationRow({
   integration,
+  actionError,
   busy,
   onConnect,
   onDisconnect,
 }: {
   integration: IntegrationSummary;
+  actionError: IntegrationActionError | null;
   busy: boolean;
   onConnect: (provider: string) => void;
   onDisconnect: (provider: string, connectionId: string) => void;
@@ -121,6 +132,11 @@ function IntegrationRow({
               : ""}
           </p>
         ) : null}
+        {actionError ? (
+          <p role="alert" className="text-caption-1-regular text-status-rose-text">
+            {actionError.message}
+          </p>
+        ) : null}
       </div>
       {integration.connectAvailable && !connected ? (
         <Button
@@ -130,7 +146,11 @@ function IntegrationRow({
           disabled={busy}
           onClick={() => onConnect(integration.provider)}
         >
-          {busy ? "Connecting..." : "Connect"}
+          {busy
+            ? "Connecting..."
+            : actionError?.kind === "timed_out" || actionError?.kind === "popup_blocked"
+              ? "Try again"
+              : "Connect"}
         </Button>
       ) : null}
       {integration.disconnectAvailable && connectionId ? (
@@ -172,6 +192,13 @@ export function IntegrationConnections({ query = "" }: { query?: string }) {
         integration.description.toLowerCase().includes(normalized),
     );
   }, [deduped, query]);
+  const actionErrorIntegration = actionError
+    ? deduped.find(({ provider }) => provider === actionError.provider)
+    : undefined;
+  const visibleActionError =
+    actionError && actionErrorStillApplies(actionError, actionErrorIntegration)
+      ? actionError
+      : null;
 
   if (error && integrations.length === 0) {
     return <BackendUnreachable onRetry={() => void load()} />;
@@ -214,6 +241,9 @@ export function IntegrationConnections({ query = "" }: { query?: string }) {
             <IntegrationRow
               key={`${integration.provider}:${integration.connection?.id ?? "managed"}`}
               integration={integration}
+              actionError={
+                visibleActionError?.provider === integration.provider ? visibleActionError : null
+              }
               busy={busyProvider === integration.provider}
               onConnect={(provider) => void connect(provider)}
               onDisconnect={(provider, connectionId) => void disconnect(provider, connectionId)}
@@ -225,9 +255,10 @@ export function IntegrationConnections({ query = "" }: { query?: string }) {
           No integrations match your search.
         </p>
       )}
-      {actionError ? (
+      {visibleActionError &&
+      !filtered.some(({ provider }) => provider === visibleActionError.provider) ? (
         <p role="alert" className="text-caption-1-regular text-status-rose-text">
-          {actionError}
+          {visibleActionError.message}
         </p>
       ) : null}
       {error && integrations.length > 0 ? (
