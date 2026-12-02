@@ -57,7 +57,7 @@ describe("outer run inactivity watchdog", () => {
     expect(worker).toContain("createSlidingInactivityWatchdog(");
     expect(worker).toContain("subscribeNative(runId, activity.touch)");
     expect(worker).toContain("if (event.type === \"step\") activity.touch()");
-    expect(worker).toContain("activity.touch,");
+    expect(worker).toContain("await turn(activity.touch);");
     expect(worker).toContain("reportActivity();");
     expect(worker).toContain("reportActivity,");
     expect(runtime).toContain("ctx.reportActivity?.()");
