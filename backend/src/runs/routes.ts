@@ -11,11 +11,9 @@ import { acceptedRunHandoffs, runBotMentions } from "../bots/handoffs";
 import { idempotencyKeyRefusal, isReservedIdempotencyKey } from "../bots/handoff-keys";
 import { orgScope } from "../middleware/org";
 import {
-  getRun,
   getCustomerRunForOrg,
   getRunForOrg,
   getRunWithSteps,
-  getStepsApi,
   getThreadForRun,
 } from "./repo";
 import {
@@ -86,6 +84,7 @@ import { reasoningEffortSupportForRun, resolveReasoningEffort } from "./reasonin
 import { acceptExistingThreadFollowup, ThreadFollowupTargetError } from "./thread-followups";
 import { machineUnavailable, runLocationChoice } from "./run-location";
 import { SpendAllowanceExceededError } from "./spend";
+import { MAX_QUEUE, startRunEventStream } from "./run-events-stream";
 export type { RunCreateBody } from "./run-create-policy";
 export const runsRoutes = new Hono<AppEnv>();
 runsRoutes.use("*", orgScope);
@@ -473,14 +472,6 @@ runsRoutes.get("/:id/events", async (c) => {
     return c.json({ error: "run not found" }, 404);
   }
 
-  // A live assistant-text delta AND a versioned native frame are multiplexed
-  // onto the SAME queue as bus events, so ALL frames are written by the single
-  // drain loop below in order.
-  type OutEvent =
-    | BusEvent
-    | { type: "delta"; delta: string; kind?: DeltaKind }
-    | { type: "native"; frame: NativeFrame };
-
   // Native-frame lane cursor: replay lossless native events with seq strictly
   // greater than `?cursor=` (default -1 → from the start; seq begins at 0). A
   // malformed cursor is ignored (treated as absent) rather than erroring.
@@ -489,114 +480,7 @@ runsRoutes.get("/:id/events", async (c) => {
     ? Number(cursorRaw)
     : -1;
 
-  return sseResponse({ signal: c.req.raw.signal }, (stream) => {
-    // idx → content fingerprint of the LAST version sent. Updates (same idx,
-    // enriched code_json) must pass; only true duplicates are suppressed.
-    const emitted = new Map<number, string>();
-    // Native-frame dedupe: eventId → the highest seq already sent. A revision
-    // (same eventId, higher seq) passes; a replay/live overlap is suppressed.
-    const nativeSeen = new Map<string, number>();
-    const queue: OutEvent[] = [];
-    let wake: (() => void) | null = null;
-
-    const wakeUp = (): void => {
-      if (wake) {
-        wake();
-        wake = null;
-      }
-    };
-    const push = (ev: OutEvent): void => {
-      queue.push(ev);
-      wakeUp();
-    };
-    bus.on(channel(id), push);
-    // Live-typing narration: each delta an engine publishes is forwarded as a
-    // distinct `event: delta` frame. Old clients (which only listen for `step`
-    // / `done`) ignore it — contract-compatible.
-    const unsubscribeDeltas = turnStream.subscribe(id, (delta, kind) =>
-      push({ type: "delta", delta, kind }),
-    );
-    // Live native frames (lossless capture projection). Old clients ignore the
-    // `event: native` type — additive, contract-compatible.
-    const unsubscribeNative = subscribeNative(id, (frame) =>
-      push({ type: "native", frame }),
-    );
-
-    // Emit a native frame if it advances its eventId's seq (dedupe overlap).
-    const sendNative = (frame: NativeFrame): void => {
-      if ((nativeSeen.get(frame.eventId) ?? -1) >= frame.seq) return;
-      nativeSeen.set(frame.eventId, frame.seq);
-      stream.sendEvent("native", frame);
-    };
-
-    // Drive replay + the live loop OUTSIDE start() so the response streams
-    // immediately (start resolving isn't gated on the whole run finishing).
-    void (async () => {
-      // Replay everything already persisted (subscribed first, so no gap).
-      for (const step of await getStepsApi(id)) {
-        if (stream.closed) return;
-        emitted.set(step.idx, `${step.id}|${step.code_json ?? ""}`);
-        stream.sendEvent("step", step);
-      }
-
-      // Replay the native lane from the client's cursor (ordered by seq;
-      // already deduped by native id in the store). Subscribed before this, so
-      // a frame persisted during replay arrives on the live queue and the
-      // seq-dedupe suppresses the overlap.
-      for (const frame of await getNativeFramesSince(id, cursorSeq)) {
-        if (stream.closed) return;
-        sendNative(frame);
-      }
-
-      // If the run already finished, close immediately after replay.
-      const snapshot = await getRun(id);
-      if (snapshot && (snapshot.status === "completed" || snapshot.status === "failed")) {
-        stream.sendEvent("done", { id, status: snapshot.status });
-        return stream.close();
-      }
-
-      // Live loop.
-      while (!stream.closed) {
-        if (queue.length === 0) {
-          await new Promise<void>((resolve) => {
-            wake = resolve;
-          });
-        }
-        while (queue.length > 0 && !stream.closed) {
-          const ev = queue.shift()!;
-          switch (ev.type) {
-            case "step": {
-              // Same idx may arrive again with enriched code_json (tool output
-              // attached in place) — forward it; skip only true duplicates.
-              const fp = `${ev.step.id}|${ev.step.code_json ?? ""}`;
-              if (emitted.get(ev.step.idx) === fp) continue;
-              emitted.set(ev.step.idx, fp);
-              stream.sendEvent("step", ev.step);
-              continue;
-            }
-            case "delta":
-              stream.sendEvent("delta", { delta: ev.delta, kind: ev.kind });
-              continue;
-            case "native":
-              sendNative(ev.frame);
-              continue;
-            case "end":
-              stream.sendEvent("done", { id, status: ev.status });
-              return stream.close();
-            default:
-              assertNever(ev);
-          }
-        }
-      }
-    })();
-
-    return () => {
-      bus.off(channel(id), push);
-      unsubscribeDeltas();
-      unsubscribeNative();
-      wakeUp();
-    };
-  });
+  return sseResponse({ signal: c.req.raw.signal }, (stream) => startRunEventStream(stream, id, cursorSeq));
 });
 
 // ADDITIVE thread SSE stream (final_fix.md): ONE realtime subscription for a whole
@@ -616,13 +500,8 @@ runsRoutes.get("/:id/events", async (c) => {
 //   done     { threadId, runId, status }   settles ONE run; does NOT close the stream
 //
 // Reconnect replays the snapshot plus, per thread-resume.ts, the native frames and canonical
-// rows the browser's cursors do not cover. The old per-run `/:id/events` route is untouched.
+// rows the browser's cursors do not cover.
 //
-// A cap of MAX_QUEUE queued live frames bounds memory: on overflow the connection
-// closes so the browser reconnects to a fresh authoritative snapshot rather than
-// growing without limit.
-const MAX_QUEUE = 20_000;
-
 runsRoutes.get("/:rootRunId/thread-events", async (c) => {
   const orgId = c.get("orgId");
   const rootRunId = c.req.param("rootRunId");
