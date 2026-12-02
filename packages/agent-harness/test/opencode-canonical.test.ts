@@ -1769,7 +1769,7 @@ describe("branches the golden fixture does not reach", () => {
     const result = translateOpenCode([{
       eventId: "marker-prefix",
       seq: 1,
-      provider: "skynet-worker",
+      provider: `${PLATFORM_EVENT_LANES.platform}-worker`,
       eventType: "skill.loaded",
       native,
       payload: { kind: "skill", name: "review", version: 2 },
@@ -1784,7 +1784,7 @@ describe("branches the golden fixture does not reach", () => {
         threadId: "branch_thread",
         ts: 0,
         identity: {
-          provider: "skynet-worker",
+          provider: `${PLATFORM_EVENT_LANES.platform}-worker`,
           nativeEventId: "marker-prefix",
           nativeSeq: 1,
           nativeSessionId: undefined,
@@ -1802,7 +1802,7 @@ describe("branches the golden fixture does not reach", () => {
       accounting: [{
         sourceId: "marker-prefix",
         kind: "skill.loaded",
-        provider: "skynet-worker",
+        provider: `${PLATFORM_EVENT_LANES.platform}-worker`,
         produced: ["context.marker"],
       }],
     });
