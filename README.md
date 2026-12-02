@@ -12,7 +12,6 @@
   <a href="https://github.com/useagenthq/useagent/releases"><img src="https://img.shields.io/badge/status-alpha-orange.svg" alt="Status: alpha"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-purple.svg" alt="License: AGPL-3.0"></a>
   <a href="https://github.com/useagenthq/useagent/stargazers"><img src="https://img.shields.io/github/stars/useagenthq/useagent?style=flat" alt="GitHub stars"></a>
-  <a href="https://github.com/useagenthq/useagent/issues?q=is%3Aopen+label%3Ahacktoberfest"><img src="https://img.shields.io/badge/Hacktoberfest-2026-ff8ae2.svg" alt="Hacktoberfest 2026"></a>
   <a href="https://useagent.org/docs/"><img src="https://img.shields.io/badge/docs-useagent.org-blue.svg" alt="Documentation"></a>
 </p>
 
@@ -21,7 +20,7 @@
   <a href="#self-hosting"><b>Self-host</b></a> ·
   <a href="https://useagent.org/#demo"><b>Watch the demo</b></a> ·
   <a href="https://useagent.org/docs/"><b>Docs</b></a> ·
-  <a href="#hacktoberfest-2026"><b>Contribute</b></a>
+  <a href="#contributing"><b>Contribute</b></a>
 </p>
 
 UseAgent gives Claude Code, Codex, OpenCode and Pi a shared workspace with
@@ -101,6 +100,25 @@ library holds artifacts, tasks, memory and secrets.
 </td>
 </tr>
 </table>
+
+## Quick start
+
+**Use the hosted app.** Sign up at [app.useagent.org](https://app.useagent.org),
+start a thread and pick a free model. [Step by step →](#use-the-hosted-app)
+
+**Run it yourself.** One machine with Docker:
+
+```bash
+git clone https://github.com/useagenthq/useagent.git && cd useagent
+cp deploy/compose/env.example .env.compose   # fill in every placeholder
+docker compose --env-file .env.compose -f compose.local.yaml up --build
+```
+
+Then open http://localhost:3400. Before you start, set the secrets, a Daytona
+key, a gateway URL your sandboxes can reach and how people sign in. The
+[Compose guide](docs/operations/compose-releases.md) covers each setting;
+[Get started](#get-started) runs it from source and [Self-hosting](#self-hosting)
+puts it on a server.
 
 ## Why teams pick UseAgent
 
@@ -304,14 +322,8 @@ recalled facts, correct them, and keep personal and organization memory separate
 - **[Files you can use](https://useagent.org/docs/product/artifacts/)** - documents,
   spreadsheets, presentations, PDFs, images, and videos. Supported workpieces
   have revisioned edits and native exports.
-- **[Work from Slack](https://useagent.org/docs/channels/slack/)** - mention an
-  agent, send attachments, and receive artifacts in the thread.
-- **[Recurring work](https://useagent.org/docs/product/automations/)** - schedule
-  tasks, inspect their history, or run one immediately.
 - **[Approval controls](https://useagent.org/docs/concepts/gateway-tools-and-approvals/)** -
   gated tools pause for a decision and resume with a one-shot, argument-bound capability.
-- **[Durable sessions](https://useagent.org/docs/concepts/events-and-streaming/)** -
-  Postgres stores the event timeline; recovery re-probes live sessions after a restart.
 
 
 ## Supported agents
@@ -328,11 +340,10 @@ your configuration. See the [engine guide](https://useagent.org/docs/concepts/en
 
 | Surface | What's connected |
 |---|---|
-| **Where work starts** | Web app, Slack, email, REST API, CLI and MCP, schedules. Every channel enters through the same run door |
-| **Native** | Slack (mentions, threads, delivery), GitHub (App auth, clones, PRs) |
+| **Where work starts** | Web app, [Slack](https://useagent.org/docs/channels/slack/) (mention an agent, send attachments, get files back in the thread), email, REST API, CLI and MCP, and [schedules](https://useagent.org/docs/product/automations/) you can inspect or run now. Every channel enters through the same run door |
+| **Code** | GitHub (App auth, clones, pull requests) |
 | **Via connectors** | Gmail, Linear, Notion, HubSpot. OAuth runs through the broker and tokens stay sealed on the server |
-| **Workspace** | Knowledge base, team memory, skills and playbooks, scheduled automations |
-| **Open for contributors** | [Discord, Telegram, Microsoft Teams, webhooks, a GitHub Action](https://github.com/useagenthq/useagent/issues?q=is%3Aopen+label%3Ahacktoberfest) |
+| **Open for contributors** | [Discord, Telegram, Microsoft Teams, webhooks, a GitHub Action](https://github.com/useagenthq/useagent/issues?q=is%3Aopen+label%3A%22help+wanted%22) |
 
 ## Get started
 
@@ -395,7 +406,8 @@ Three properties do the heavy lifting:
 1. **The engine is a plug.** Every engine speaks one event format through its
    adapter, so you can swap engines and keep your threads, files and memory.
 2. **Every run is an event log.** Postgres is the source of truth: runs survive
-   backend restarts, replay exactly and stay inspectable afterwards.
+   backend restarts, replay exactly and stay inspectable afterwards
+   ([events and streaming](https://useagent.org/docs/concepts/events-and-streaming/)).
 3. **Credentials never enter the sandbox.** The agent's computer is isolated.
    Every integration call crosses the trusted gateway as a typed tool, and the
    keys stay on your control plane.
@@ -412,19 +424,19 @@ Three properties do the heavy lifting:
 More in the [documentation](https://useagent.org/docs/) and the interactive
 [request-flow diagram](docs/architecture/request-flow.html).
 
-## Hacktoberfest 2026
+## Contributing
 
-UseAgent is in [Hacktoberfest](https://hacktoberfest.com). Pick an issue with
-the [`hacktoberfest`](https://github.com/useagenthq/useagent/issues?q=is%3Aopen+label%3Ahacktoberfest)
-label, comment that you're taking it, and open a pull request.
+Pull requests are welcome. Comment on an issue to take it, then open a pull request.
 
-- **New here?** Start with [`good first issue`](https://github.com/useagenthq/useagent/issues?q=is%3Aopen+label%3A%22good+first+issue%22).
-- **Want something bigger?** The channel issues (Discord, Telegram, Microsoft Teams)
-  build on the existing connector framework, with the email connector as a worked example.
-- **How it counts:** merged, approved or `hacktoberfest-accepted` pull requests count.
-  Low-effort pull requests are closed.
+- **New here?** Start with a [`good first issue`](https://github.com/useagenthq/useagent/issues?q=is%3Aopen+label%3A%22good+first+issue%22).
+- **Want something bigger?** Pick a [`help wanted`](https://github.com/useagenthq/useagent/issues?q=is%3Aopen+label%3A%22help+wanted%22)
+  issue. The new channels build on the connector framework, with the email connector as a worked example.
+- **Before your first pull request,** read [CONTRIBUTING.md](CONTRIBUTING.md).
+  Contributions are accepted under the [CLA](CLA.md), and every merged pull request gets a thank-you from the maintainers.
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) before your first pull request.
+<a href="https://github.com/useagenthq/useagent/graphs/contributors">
+  <img src="https://contrib.rocks/image?repo=useagenthq/useagent" alt="People who have contributed to UseAgent">
+</a>
 
 ## Community
 
