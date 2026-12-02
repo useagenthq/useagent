@@ -2,7 +2,7 @@
 
 import { RiAttachment2, RiGithubLine, RiRobot2Line } from "@remixicon/react";
 import { AnimatePresence, motion } from "motion/react";
-import type { ReactNode } from "react";
+import { type ReactNode, type RefObject, useEffect, useRef } from "react";
 import { cx } from "@/utils/cx";
 
 /**
@@ -118,6 +118,39 @@ export function AddMenuDivider() {
   return <div className="my-1 border-t border-border-button-default" />;
 }
 
+export function useAddMenuDismiss({
+  open,
+  onClose,
+  containerRef,
+  triggerRef,
+}: {
+  open: boolean;
+  onClose: () => void;
+  containerRef: RefObject<HTMLElement | null>;
+  triggerRef: RefObject<HTMLButtonElement | null>;
+}) {
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    if (!open) return;
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      const activeElement = document.activeElement;
+      // containerRef wraps both the + button and the popover. Focus moves back to
+      // + only from there (or from the page body), never out of another field.
+      const focusWasInMenu =
+        activeElement === document.body || containerRef.current?.contains(activeElement);
+      onCloseRef.current();
+      if (focusWasInMenu) triggerRef.current?.focus();
+    };
+
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [containerRef, open, triggerRef]);
+}
+
 /**
  * The reply composer's "+" add-context menu: a BoardUI-style popover ABOVE the
  * input (the reply composer sits at the viewport bottom). Same rows as the
@@ -156,7 +189,7 @@ export function AddContextMenu({
           />
           <div className="absolute bottom-full left-0 z-30 mb-2 w-full">
             <motion.div
-              role="menu"
+              role="group"
               aria-label="Add context"
               initial={{ opacity: 0, scale: 0.96, y: 4 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}

@@ -18,6 +18,7 @@ import {
   AddMenuDivider,
   CreateRows,
   GithubConnectedRow,
+  useAddMenuDismiss,
 } from "@/components/chat/composer-add-menu";
 import { mentionsToRunResources, useComposerMentions } from "@/components/chat/composer-mentions-ui";
 import { engineProvider } from "@/components/chat/catalog-model-picker";
@@ -60,6 +61,7 @@ import {
   selectRunCreateAttempt,
 } from "@/lib/create-run";
 import { cx } from "@/utils/cx";
+import { useDismissOnOutsidePress } from "@/utils/use-dismiss-on-outside-press";
 import { RepoBranchBar } from "./repo-branch-bar";
 import { type RepoItem, RepoMultiPicker } from "./repo-multi-picker";
 import { type PickerGroup, SearchablePicker } from "./searchable-picker";
@@ -131,6 +133,17 @@ export function NewTaskComposer({
   // The "+" action shelf under the composer holds the add-context controls
   // (upload, repos, skills, GitHub, branches) so the toolbar row never overflows.
   const [addMenuOpen, setAddMenuOpen] = useState(false);
+  const addMenuContainerRef = useRef<HTMLDivElement>(null);
+  const addMenuTriggerRef = useRef<HTMLButtonElement>(null);
+  const addMenuDismissRefs = useMemo(() => [addMenuContainerRef], []);
+  const closeAddMenu = useCallback(() => setAddMenuOpen(false), []);
+  useAddMenuDismiss({
+    open: addMenuOpen,
+    onClose: closeAddMenu,
+    containerRef: addMenuContainerRef,
+    triggerRef: addMenuTriggerRef,
+  });
+  useDismissOnOutsidePress(addMenuOpen, closeAddMenu, addMenuDismissRefs);
   // Only offer engines the SERVER configured (GET /api/capabilities, gated by
   // ENABLED_ENGINES): claude/codex surface here only on a backend that turned them
   // on, so the picker never lets a user start a run the backend would 403. This is
@@ -620,10 +633,12 @@ export function NewTaskComposer({
                 a compact circular button. The skill/playbook chip and selected
                 repo chips live in the sub-bar below the card. */}
             <div className="flex items-center gap-2 px-3 pb-3 pt-1">
-              <div className="relative shrink-0">
+              <div ref={addMenuContainerRef} className="relative shrink-0">
                 <ComposerAddButton
+                  ref={addMenuTriggerRef}
                   aria-label="Add context"
                   open={addMenuOpen}
+                  controls="new-task-add-context-popover"
                   onToggle={() => setAddMenuOpen((o) => !o)}
                 />
 
@@ -633,7 +648,8 @@ export function NewTaskComposer({
                     selection lives in the notch below, not here (single entry). */}
                 {addMenuOpen ? (
                   <div
-                    role="menu"
+                    id="new-task-add-context-popover"
+                    role="group"
                     aria-label="Add context"
                     className="absolute top-full left-0 z-30 mt-2 w-72 max-w-[calc(100vw-2rem)] origin-top-left rounded-[14px] border border-border-button-default bg-background-primary-default p-1.5 shadow-card"
                   >
