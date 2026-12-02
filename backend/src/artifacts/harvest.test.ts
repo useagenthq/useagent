@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   fileListCommand,
+  isTransportFailure,
   MAX_HARVESTED_FILES,
   MAX_LISTING_RECORDS,
   parseFileListing,
@@ -18,8 +19,17 @@ import {
   TooManyTurnOutputs,
 } from "./harvest";
 import { SANDBOX_STATE_DIR } from "../sandboxes/sandbox-names";
+import { SandboxUnresponsiveError } from "@useagent/sandbox-contract";
 
 const complete = (records = "") => `${records}__USEAGENT_LISTING_COMPLETE__\0`;
+
+test("a wrapped sandbox transport drop remains retryable", () => {
+  expect(isTransportFailure(
+    new SandboxUnresponsiveError("file.download", new Error("Daytona connection dropped")),
+  )).toBe(true);
+  expect(isTransportFailure(Object.assign(new Error("connection reset"), { code: "ECONNRESET" }))).toBe(true);
+  expect(isTransportFailure(new Error("artifact listing was refused"))).toBe(false);
+});
 
 function runListing(command: string): string {
   const localCommand = process.platform === "darwin"

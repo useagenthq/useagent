@@ -26,6 +26,7 @@ import {
   type SandboxLinkDirectory,
   type SandboxLinkStream,
   SandboxNotFoundError,
+  SandboxUnresponsiveError,
   type SandboxPreviewLink,
   type SandboxProcess,
   type SandboxProvider,
@@ -110,6 +111,64 @@ async function call<M extends RunnerRpcMethod>(
   return (await link.call(method, params, timeoutMs === undefined ? undefined : { timeoutMs })) as RunnerRpcResult<M>;
 }
 
+function errorName(error: unknown): string | null {
+  return typeof error === "object" && error !== null && typeof (error as { name?: unknown }).name === "string"
+    ? (error as { name: string }).name
+    : null;
+}
+
+async function sandboxCall<M extends RunnerRpcMethod>(
+  link: SandboxLink,
+  method: M,
+  params: RunnerRpcParams<M>,
+  timeoutMs?: number,
+): Promise<RunnerRpcResult<M>> {
+  try {
+    return await call(link, method, params, timeoutMs);
+  } catch (error) {
+    const code = rpcCode(error);
+    // The runner does not send these codes: `timeout` is the plane Mux's RPC
+    // timer and `closed` is its link-close path.
+    if (errorName(error) === "RpcError" && (code === "timeout" || code === "closed")) {
+      throw new SandboxUnresponsiveError(method, error);
+    }
+    throw error;
+  }
+}
+
+async function openFileStream(
+  link: SandboxLink,
+  operation: "file.download" | "file.upload",
+  target: StreamTarget,
+): Promise<SandboxLinkStream> {
+  try {
+    return await link.openStream(target);
+  } catch (error) {
+    const code = rpcCode(error);
+    // The runner does not refuse with these codes: the plane Mux creates them
+    // for its stream-open timer and a link that closes before opening.
+    if (errorName(error) === "StreamRefusedError" && (code === "timeout" || code === "closed")) {
+      throw new SandboxUnresponsiveError(operation, error);
+    }
+    throw error;
+  }
+}
+
+async function fileStreamOperation<T>(
+  link: SandboxLink,
+  operation: "file.download" | "file.upload",
+  run: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    // Once open, Mux closes streams with its bare link-close reason. Only the
+    // link's live state distinguishes that transport failure from a file error.
+    if (!link.online) throw new SandboxUnresponsiveError(operation, error);
+    throw error;
+  }
+}
+
 function commandTimeoutMs(timeoutSeconds: number | undefined): number {
   return (timeoutSeconds ?? DEFAULT_COMMAND_SECONDS) * 1000 + ANSWER_GRACE_MS;
 }
@@ -140,7 +199,7 @@ function ptyHandle(stream: SandboxLinkStream, link: SandboxLink, onData: (data: 
       await stream.write(typeof data === "string" ? encoder.encode(data) : data);
     },
     resize(cols, rows) {
-      return call(link, "pty.resize", { streamId: stream.id, cols, rows });
+      return sandboxCall(link, "pty.resize", { streamId: stream.id, cols, rows });
     },
     async disconnect() {
       stream.end();
@@ -158,7 +217,7 @@ class LocalProcess implements SandboxProcess {
   ) {}
 
   async executeCommand(command: string, cwd?: string, env?: Record<string, string>, timeoutSeconds?: number) {
-    const result = await call(
+    const result = await sandboxCall(
       this.link,
       "process.execute",
       { sandboxId: this.containerId, command, cwd, env, timeoutSeconds },
@@ -168,20 +227,20 @@ class LocalProcess implements SandboxProcess {
   }
 
   createSession(sessionId: string) {
-    return call(this.link, "session.create", { sandboxId: this.containerId, sessionId });
+    return sandboxCall(this.link, "session.create", { sandboxId: this.containerId, sessionId });
   }
 
   deleteSession(sessionId: string) {
-    return call(this.link, "session.delete", { sandboxId: this.containerId, sessionId });
+    return sandboxCall(this.link, "session.delete", { sandboxId: this.containerId, sessionId });
   }
 
   async getSession(sessionId: string): Promise<SandboxSession> {
-    const session = await call(this.link, "session.get", { sandboxId: this.containerId, sessionId });
+    const session = await sandboxCall(this.link, "session.get", { sandboxId: this.containerId, sessionId });
     return { sessionId, commands: session.commands.map((c: LocalSessionCommand) => ({ id: c.id, ...(c.exitCode !== undefined ? { exitCode: c.exitCode } : {}) })) };
   }
 
   async getSessionCommand(sessionId: string, commandId: string) {
-    const command = await call(this.link, "session.command", { sandboxId: this.containerId, sessionId, commandId });
+    const command = await sandboxCall(this.link, "session.command", { sandboxId: this.containerId, sessionId, commandId });
     return { id: command.id, ...(command.exitCode !== undefined ? { exitCode: command.exitCode } : {}) };
   }
 
@@ -190,7 +249,7 @@ class LocalProcess implements SandboxProcess {
     request: { command: string; runAsync?: boolean; suppressInputEcho?: boolean },
     timeoutSeconds?: number,
   ) {
-    const result: LocalSessionExecuteResult = await call(
+    const result: LocalSessionExecuteResult = await sandboxCall(
       this.link,
       "session.execute",
       { sandboxId: this.containerId, sessionId, command: request.command, runAsync: request.runAsync, timeoutSeconds },
@@ -200,7 +259,7 @@ class LocalProcess implements SandboxProcess {
   }
 
   async getSessionCommandLogs(sessionId: string, commandId: string) {
-    const logs = await call(this.link, "session.logs", { sandboxId: this.containerId, sessionId, commandId });
+    const logs = await sandboxCall(this.link, "session.logs", { sandboxId: this.containerId, sessionId, commandId });
     return { output: logs.output, stdout: logs.output, stderr: "" };
   }
 
@@ -217,11 +276,11 @@ class LocalProcess implements SandboxProcess {
   }
 
   sendSessionCommandInput(sessionId: string, commandId: string, data: string) {
-    return call(this.link, "session.input", { sandboxId: this.containerId, sessionId, commandId, data }).then(() => {});
+    return sandboxCall(this.link, "session.input", { sandboxId: this.containerId, sessionId, commandId, data }).then(() => {});
   }
 
   async listSessions() {
-    const { sessions } = await call(this.link, "session.list", { sandboxId: this.containerId });
+    const { sessions } = await sandboxCall(this.link, "session.list", { sandboxId: this.containerId });
     return sessions.map((sessionId) => ({ sessionId, commands: [] }));
   }
 
@@ -238,26 +297,36 @@ class LocalFileSystem implements SandboxFileSystem {
   ) {}
 
   getFileDetails(path: string) {
-    return call(this.link, "fs.details", { sandboxId: this.containerId, path });
+    return sandboxCall(this.link, "fs.details", { sandboxId: this.containerId, path });
   }
 
   async downloadFile(path: string): Promise<Buffer> {
-    const stream = await this.link.openStream({ kind: "file.read", sandboxId: this.containerId, path } satisfies StreamTarget);
-    const bytes = await readAll(stream);
-    stream.end();
-    // The bytes count only once the stream settled; a reset after the last byte fails the download.
-    await stream.done;
-    return bytes;
+    const stream = await openFileStream(
+      this.link,
+      "file.download",
+      { kind: "file.read", sandboxId: this.containerId, path } satisfies StreamTarget,
+    );
+    return await fileStreamOperation(this.link, "file.download", async () => {
+      const bytes = await readAll(stream);
+      stream.end();
+      // The bytes count only once the stream settled; a reset after the last byte fails the download.
+      await stream.done;
+      return bytes;
+    });
   }
 
   async uploadFile(file: Buffer, remotePath: string, timeout?: number): Promise<void> {
-    const stream = await this.link.openStream({ kind: "file.write", sandboxId: this.containerId, path: remotePath } satisfies StreamTarget);
-    const upload = async () => {
+    const stream = await openFileStream(
+      this.link,
+      "file.upload",
+      { kind: "file.write", sandboxId: this.containerId, path: remotePath } satisfies StreamTarget,
+    );
+    const upload = () => fileStreamOperation(this.link, "file.upload", async () => {
       await stream.write(new Uint8Array(file.buffer, file.byteOffset, file.byteLength));
       stream.end();
       // The runner half-closes once the bytes are on disk; a failure arrives as a reset.
       await stream.done;
-    };
+    });
     if (!timeout) {
       await upload();
       return;

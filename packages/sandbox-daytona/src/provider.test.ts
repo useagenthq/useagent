@@ -1,6 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { stdDemuxStream } from "../node_modules/@daytona/sdk/esm/utils/Stream.js";
-import { DaytonaNotFoundError } from "@daytona/sdk";
+import {
+  DaytonaConnectionError,
+  DaytonaConnectionTimeoutError,
+  DaytonaNotFoundError,
+  DaytonaProcessExecutionTimeoutError,
+} from "@daytona/sdk";
 import {
   daytonaSandboxProvider,
   type DaytonaClientPort,
@@ -8,7 +13,10 @@ import {
   type DaytonaSandboxPort,
   type DaytonaSnapshotPort,
 } from "./provider";
-import { SandboxNotFoundError } from "@useagent/sandbox-contract";
+import {
+  SandboxNotFoundError,
+  SandboxUnresponsiveError,
+} from "@useagent/sandbox-contract";
 import { sandboxProviderConformance } from "@useagent/sandbox-contract/conformance";
 
 interface FakeSandboxOptions {
@@ -275,6 +283,167 @@ describe("Daytona sandbox metadata lookup", () => {
 
     await expect(daytonaSandboxProvider(config, client).get("daytona-missing")).rejects
       .toBeInstanceOf(SandboxNotFoundError);
+  });
+});
+
+describe("Daytona sandbox operation failures", () => {
+  test("passes an SDK process execution timeout through unchanged", async () => {
+    const cause = new DaytonaProcessExecutionTimeoutError("command timed out", 408);
+    const raw = fakeSandbox();
+    raw.process.executeCommand = async () => { throw cause; };
+    const handle = await daytonaSandboxProvider(config, fakeClient([raw])).get(raw.id);
+
+    const error = await handle.process.executeCommand("sleep 60").catch((caught: unknown) => caught);
+
+    expect(error).toBe(cause);
+  });
+
+  test("passes an untimed command client deadline through unchanged", async () => {
+    const cause = new DaytonaConnectionTimeoutError("transport timed out");
+    const raw = fakeSandbox();
+    raw.process.executeCommand = async () => { throw cause; };
+    const handle = await daytonaSandboxProvider(config, fakeClient([raw])).get(raw.id);
+
+    const error = await handle.process.executeCommand("true").catch((caught: unknown) => caught);
+
+    expect(error).toBe(cause);
+  });
+
+  test("maps an SDK transport timeout on a non-command call to the neutral unresponsive error", async () => {
+    const cause = new DaytonaConnectionTimeoutError("transport timed out");
+    const raw = fakeSandbox();
+    raw.process.getSession = async () => { throw cause; };
+    const handle = await daytonaSandboxProvider(config, fakeClient([raw])).get(raw.id);
+
+    const error = await handle.process.getSession("session-1").catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(SandboxUnresponsiveError);
+    expect((error as SandboxUnresponsiveError).operation).toBe("process.session.get");
+    expect((error as Error).message).toBe("The sandbox stopped responding (process.session.get)");
+    expect((error as Error).cause).toBe(cause);
+  });
+
+  test("passes client deadlines through when command calls carry explicit timeouts", async () => {
+    const commandCause = new DaytonaConnectionTimeoutError("execute request timed out");
+    const sessionCause = new DaytonaConnectionTimeoutError("session request timed out");
+    const raw = fakeSandbox();
+    raw.process.executeCommand = async () => { throw commandCause; };
+    raw.process.executeSessionCommand = async () => { throw sessionCause; };
+    const handle = await daytonaSandboxProvider(config, fakeClient([raw])).get(raw.id);
+
+    await expect(handle.process.executeCommand("sleep 60", undefined, undefined, 60))
+      .rejects.toBe(commandCause);
+    await expect(handle.process.executeSessionCommand("session-1", { command: "sleep 60" }, 60))
+      .rejects.toBe(sessionCause);
+  });
+
+  test("still maps connection drops for command calls", async () => {
+    const commandCause = new DaytonaConnectionError("execute socket hung up");
+    const sessionCause = new DaytonaConnectionError("session socket hung up");
+    const raw = fakeSandbox();
+    raw.process.executeCommand = async () => { throw commandCause; };
+    raw.process.executeSessionCommand = async () => { throw sessionCause; };
+    const handle = await daytonaSandboxProvider(config, fakeClient([raw])).get(raw.id);
+
+    for (const { cause, operation, run } of [
+      {
+        cause: commandCause,
+        operation: "process.execute",
+        run: () => handle.process.executeCommand("sleep 60"),
+      },
+      {
+        cause: sessionCause,
+        operation: "process.session.execute",
+        run: () => handle.process.executeSessionCommand("session-1", { command: "sleep 60" }, 60),
+      },
+    ] as const) {
+      const error = await run().catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(SandboxUnresponsiveError);
+      expect((error as SandboxUnresponsiveError).operation).toBe(operation);
+      expect((error as Error).cause).toBe(cause);
+    }
+  });
+
+  test("does not classify local PTY handle state as a transport failure", async () => {
+    const cause = new DaytonaConnectionError("PTY is not connected");
+    const raw = fakeSandbox({
+      pty: {
+        exitCode: undefined,
+        error: undefined,
+        isConnected: () => false,
+        waitForConnection: async () => { throw cause; },
+        wait: async () => ({}),
+        sendInput: async () => { throw cause; },
+        resize: async () => { throw cause; },
+        disconnect: async () => { throw cause; },
+        kill: async () => { throw cause; },
+      },
+    });
+    const handle = await daytonaSandboxProvider(config, fakeClient([raw])).get(raw.id);
+    const pty = await handle.process.createPty({
+      id: "pty-1",
+      cols: 80,
+      rows: 24,
+      onData: () => {},
+    });
+
+    await expect(pty.waitForConnection()).rejects.toBe(cause);
+    await expect(pty.sendInput("input\n")).rejects.toBe(cause);
+    await expect(pty.disconnect()).rejects.toBe(cause);
+    for (const operation of [() => pty.resize(100, 30), () => pty.kill()]) {
+      const error = await operation().catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(SandboxUnresponsiveError);
+      expect((error as Error).cause).toBe(cause);
+    }
+  });
+
+  test("passes a PTY creation refusal through unchanged", async () => {
+    const cause = new DaytonaConnectionError("PTY session not found");
+    const raw = fakeSandbox();
+    raw.process.createPty = async () => { throw cause; };
+    const handle = await daytonaSandboxProvider(config, fakeClient([raw])).get(raw.id);
+
+    await expect(handle.process.createPty({
+      id: "pty-1",
+      cols: 80,
+      rows: 24,
+      onData: () => {},
+    })).rejects.toBe(cause);
+  });
+
+  test("maps an SDK file connection drop to the neutral unresponsive error", async () => {
+    const cause = new DaytonaConnectionError("socket hung up");
+    const raw = fakeSandbox();
+    raw.fs.downloadFile = async () => { throw cause; };
+    const handle = await daytonaSandboxProvider(config, fakeClient([raw])).get(raw.id);
+
+    const error = await handle.fs.downloadFile("/work/file").catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(SandboxUnresponsiveError);
+    expect((error as SandboxUnresponsiveError).operation).toBe("file.download");
+    expect((error as Error).cause).toBe(cause);
+  });
+
+  test("passes SDK file transfer deadlines through unchanged", async () => {
+    const downloadCause = new DaytonaConnectionTimeoutError("download request timed out");
+    const uploadCause = new DaytonaConnectionTimeoutError("upload request timed out");
+    const raw = fakeSandbox();
+    raw.fs.downloadFile = async () => { throw downloadCause; };
+    raw.fs.uploadFile = async () => { throw uploadCause; };
+    const handle = await daytonaSandboxProvider(config, fakeClient([raw])).get(raw.id);
+
+    await expect(handle.fs.downloadFile("/work/file")).rejects.toBe(downloadCause);
+    await expect(handle.fs.uploadFile(Buffer.from("data"), "/work/file", 60))
+      .rejects.toBe(uploadCause);
+  });
+
+  test("passes a non-timeout SDK error through unchanged", async () => {
+    const cause = new DaytonaNotFoundError("file missing", 404);
+    const raw = fakeSandbox();
+    raw.fs.getFileDetails = async () => { throw cause; };
+    const handle = await daytonaSandboxProvider(config, fakeClient([raw])).get(raw.id);
+
+    await expect(handle.fs.getFileDetails("/missing")).rejects.toBe(cause);
   });
 });
 
