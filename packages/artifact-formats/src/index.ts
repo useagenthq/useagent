@@ -23,6 +23,7 @@ import {
   DEFAULT_DECK_THEME,
   deckToSlides,
   DOCX_CONTENT_TYPE,
+  evaluateWorkbook,
   formatA1,
   MAX_RICH_WORKPIECE_SOURCE_BYTES,
   MAX_WORKPIECE_STATE_BYTES,
@@ -31,6 +32,7 @@ import {
   parseArtifactCsv as parseCsv,
   PPTX_CONTENT_TYPE,
   PRESENTATION_SCHEMA_VERSION,
+  renderCell,
   resolveBlockColor,
   resolveSlideBackground,
   SHEET_MAX_COLS,
@@ -46,6 +48,7 @@ import {
   type DeckSlide,
   type DeckTheme,
   type DocumentTheme,
+  type EvaluatedCell,
   type PresentationDeck,
   type SheetCell,
   type SheetCellFormat,
@@ -481,12 +484,19 @@ function argbColor(hex: string | undefined): string | null {
 }
 
 /** Map a canonical number format to the Excel format code exceljs writes. */
-function excelNumberFormat(numFmt: SheetNumberFormat | undefined): string | null {
+function excelNumberFormat(
+  numFmt: SheetNumberFormat | undefined,
+  rendered: EvaluatedCell,
+): string | null {
   switch (numFmt) {
     case "currency":
       return '"$"#,##0.00';
-    case "percent":
-      return "0.##%";
+    case "percent": {
+      const numeric = Number(rendered.value);
+      if (!rendered.numeric || !Number.isFinite(numeric)) return "0.00%";
+      const decimals = /\.(\d{1,2})%$/.exec(rendered.display)?.[1]?.length ?? 0;
+      return decimals === 0 ? "0%" : decimals === 1 ? "0.0%" : "0.00%";
+    }
     case "0":
       return "0";
     case "0.00":
@@ -501,7 +511,7 @@ function excelColumnWidth(px: number): number {
   return Math.max(2, Math.round(((px - 5) / 7) * 100) / 100);
 }
 
-function applyCellStyle(target: ExcelJS.Cell, fmt: SheetCellFormat): void {
+function applyCellStyle(target: ExcelJS.Cell, fmt: SheetCellFormat, rendered: EvaluatedCell): void {
   const fontColor = argbColor(fmt.color);
   if (fmt.bold || fmt.italic || fontColor) {
     target.font = {
@@ -515,7 +525,7 @@ function applyCellStyle(target: ExcelJS.Cell, fmt: SheetCellFormat): void {
   if (fill) {
     target.fill = { type: "pattern", pattern: "solid", fgColor: { argb: fill } };
   }
-  const numFmt = excelNumberFormat(fmt.numFmt);
+  const numFmt = excelNumberFormat(fmt.numFmt, rendered);
   if (numFmt) target.numFmt = numFmt;
 }
 
@@ -544,10 +554,10 @@ function excelSheetNames(names: readonly string[]): string[] {
   });
 }
 
-/** Point a formula's sheet prefixes (`Data!A1`, `'Q1/Q2'!A1`) at the exported
- * names. `exportedNames` is keyed by the lower-cased app name, like the formula
- * engine's sheet lookup; text inside "string literals" is copied unchanged. */
-function renameFormulaSheets(formula: string, exportedNames: ReadonlyMap<string, string>): string {
+/** Point sheet prefixes (`Data!A1`, `'Q1/Q2'!A1`) at their exported names and
+ * translate app-only function names for Excel. Text inside string literals is
+ * copied unchanged. */
+function rewriteFormulaForExcel(formula: string, exportedNames: ReadonlyMap<string, string>): string {
   let out = "";
   let i = 0;
   while (i < formula.length) {
@@ -573,12 +583,16 @@ function renameFormulaSheets(formula: string, exportedNames: ReadonlyMap<string,
       name = /^[A-Za-z_][A-Za-z0-9_.]*/.exec(formula.slice(i))![0];
       end = i + name.length;
     }
-    const exported =
-      name !== null && /^\s*!/.test(formula.slice(end)) ? exportedNames.get(name.toLowerCase()) : undefined;
-    out +=
-      exported !== undefined && exported.toLowerCase() !== name!.toLowerCase()
-        ? `'${exported.replace(/'/g, "''")}'`
-        : formula.slice(i, end);
+    const suffix = formula.slice(end);
+    const exported = name !== null && /^\s*!/.test(suffix) ? exportedNames.get(name.toLowerCase()) : undefined;
+    let replacement = formula.slice(i, end);
+    if (exported !== undefined && exported.toLowerCase() !== name!.toLowerCase()) {
+      replacement = `'${exported.replace(/'/g, "''")}'`;
+    } else if (name?.toLowerCase() === "avg" && /^\s*\(/.test(suffix)) {
+      replacement = "AVERAGE";
+      end += /^\s*/.exec(suffix)![0].length;
+    }
+    out += replacement;
     i = end;
   }
   return out;
@@ -587,21 +601,28 @@ function renameFormulaSheets(formula: string, exportedNames: ReadonlyMap<string,
 function setCellValue(
   target: ExcelJS.Cell,
   cell: SheetCell,
+  evaluated: EvaluatedCell,
   exportedNames: ReadonlyMap<string, string>,
 ): void {
+  const cached = renderCell(cell, cell.v);
+  const numeric = Number(cell.v);
+  const value = cell.fmt?.numFmt === "percent" && cached.numeric && Number.isFinite(numeric)
+    ? numeric
+    : cell.v;
   if (cell.f !== undefined) {
     // A real Excel formula (exceljs stores the formula without the leading =),
     // plus the cached result so a viewer that does not recompute still shows it.
-    target.value = { formula: renameFormulaSheets(cell.f.replace(/^=/, ""), exportedNames), result: cell.v };
+    target.value = { formula: rewriteFormulaForExcel(cell.f.replace(/^=/, ""), exportedNames), result: value };
   } else {
-    target.value = cell.v;
+    target.value = value;
   }
-  if (cell.fmt) applyCellStyle(target, cell.fmt);
+  if (cell.fmt) applyCellStyle(target, cell.fmt, evaluated);
 }
 
 function renderWorkbookXlsx(book: Workbook): Promise<Buffer | ArrayBuffer> {
   const workbook = new ExcelJS.Workbook();
   workbook.creator = "UseAgent";
+  const evaluation = evaluateWorkbook(book);
   const names = excelSheetNames(book.sheets.map((sheet) => sheet.name));
   // A later sheet wins a name clash, as it does in the formula engine's lookup.
   const exportedNames = new Map(book.sheets.map((sheet, index) => [sheet.name.toLowerCase(), names[index]!]));
@@ -610,7 +631,12 @@ function renderWorkbookXlsx(book: Workbook): Promise<Buffer | ArrayBuffer> {
     for (const [ref, cell] of Object.entries(sheetModel.cells)) {
       const position = parseA1(ref);
       if (!position) continue;
-      setCellValue(sheet.getCell(position.row + 1, position.col + 1), cell, exportedNames);
+      setCellValue(
+        sheet.getCell(position.row + 1, position.col + 1),
+        cell,
+        evaluation.cell(sheetModel.id, ref),
+        exportedNames,
+      );
     }
     for (const [label, px] of Object.entries(sheetModel.colWidths ?? {})) {
       sheet.getColumn(label).width = excelColumnWidth(px);
