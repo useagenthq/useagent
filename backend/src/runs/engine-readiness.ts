@@ -105,7 +105,12 @@ function unavailableMessage(readiness: EngineReadiness): string {
     const healthClause = providerHealthClause(provider, readiness.providerHealth);
     return `${label} is configured, but ${provider} is unavailable.${healthClause ? ` ${healthClause}` : ""} Check provider credentials and billing in Settings, then retry.`;
   }
-  if (readiness.reason === "disabled") return `${label} is disabled on this server.`;
+  if (readiness.reason === "disabled") {
+    return `${label} is turned off on this server. Pick another engine, or ask whoever runs this server to turn it on.`;
+  }
+  if (readiness.engine === "chat") {
+    return "Chat is not set up on this server. Pick another engine, or ask whoever runs this server to set it up.";
+  }
   if (readiness.reason === "gateway_unconfigured") {
     return `${label} runs in a sandbox that reaches models through the provider gateway, which is not wired: set GATEWAY_PUBLIC_URL and PROVIDER_GATEWAY_SECRET on the backend and restart it${readiness.providerHealth ? ` (${readiness.providerHealth})` : ""}.`;
   }
@@ -365,7 +370,21 @@ export function resolveAcceptedEngine(
       return { ok: false, status: 403, error: "engine_not_enabled", engine };
     }
     if (!enabledEnginesForEnv(env).has(engine)) {
-      return { ok: false, status: 403, error: "engine_not_enabled", engine };
+      return {
+        ok: false,
+        status: 403,
+        error: "engine_not_enabled",
+        engine,
+        ...(USER_FACING_ENGINE_SET.has(engine)
+          ? {
+              message: unavailableMessage({
+                engine: engine as UserFacingEngineId,
+                ready: false,
+                reason: "disabled",
+              }),
+            }
+          : {}),
+      };
     }
     if (USER_FACING_ENGINE_SET.has(engine)) {
       const readiness = engineReadiness(engine as UserFacingEngineId, env);
@@ -378,7 +397,7 @@ export function resolveAcceptedEngine(
           reason: readiness.reason,
           provider: readiness.provider,
           providerHealth: readiness.providerHealth,
-          message: readiness.message,
+          message: readiness.message ?? unavailableMessage(readiness),
         };
       }
     }

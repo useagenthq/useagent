@@ -444,4 +444,47 @@ describe("skill revisions + versioning", () => {
     });
     expect(cross.status).toBe(404);
   });
+
+  test("POST /api/skills/:id/run explains an unavailable model provider", async () => {
+    const s = await createOrgSession("skill-run-provider");
+    const skill = await createSkill(s.cookies, {
+      name: `Provider ${uid()}`,
+      description: "d",
+      tags: [],
+      sections: sections(["a"], ["b"], ["c"]),
+    });
+    // The preload marks every provider healthy; only the selected model's
+    // provider (Anthropic) is made unhealthy here.
+    const previous = process.env.PROVIDER_HEALTH_ANTHROPIC;
+
+    try {
+      process.env.PROVIDER_HEALTH_ANTHROPIC = "401";
+
+      const ran = await json<{
+        error: string;
+        engine: string;
+        model: string;
+        message: string;
+      }>(`/api/skills/${skill.id}/run`, {
+        method: "POST",
+        cookies: s.cookies,
+        body: {
+          prompt: "run via skill endpoint",
+          engine: "opencode",
+          model: "claude-opus-5",
+        },
+      });
+      expect(ran.status).toBe(403);
+      expect(ran.body).toMatchObject({
+        error: "model_provider_not_ready",
+        engine: "opencode",
+        model: "claude-opus-5",
+        message:
+          "Anthropic cannot run claude-opus-5. Check provider credentials and billing in Settings, then retry.",
+      });
+    } finally {
+      if (previous === undefined) delete process.env.PROVIDER_HEALTH_ANTHROPIC;
+      else process.env.PROVIDER_HEALTH_ANTHROPIC = previous;
+    }
+  });
 });

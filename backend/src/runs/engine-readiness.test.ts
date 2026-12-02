@@ -546,6 +546,28 @@ describe("engine acceptance", () => {
     });
   });
 
+  test("a turned-off engine and Chat that is not set up say what to do", () => {
+    expect(resolveAcceptedEngine("codex", { ...PROD, ENABLED_ENGINES: "claude" })).toEqual({
+      ok: false,
+      status: 403,
+      error: "engine_not_enabled",
+      engine: "codex",
+      message:
+        "Codex is turned off on this server. Pick another engine, or ask whoever runs this server to turn it on.",
+    });
+    expect(resolveAcceptedEngine("chat", { ...PROD, ENABLED_ENGINES: "chat", CHAT: "off" })).toEqual({
+      ok: false,
+      status: 403,
+      error: "engine_not_ready",
+      engine: "chat",
+      reason: "not_proven",
+      provider: undefined,
+      providerHealth: undefined,
+      message:
+        "Chat is not set up on this server. Pick another engine, or ask whoever runs this server to set it up.",
+    });
+  });
+
   test("production explicit mock and not-ready Claude fail closed", () => {
     expect(resolveAcceptedEngine("mock", PROD)).toEqual({
       ok: false,

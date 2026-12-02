@@ -23,7 +23,7 @@ appends an immutable revision; runs pinned to an older version are never mutated
 | POST | `/api/skills` | Create a skill and its version-1 revision. | Body: `name` (required), `kind` (default `skill`), `description`, `tags[]`, `sections` (`{overview[], procedure[], verify[]}`). `201`. `409` on a name collision. |
 | PATCH | `/api/skills/:id` | Partial update; a content change bumps the version. | Body (any subset): `name`, `description`, `tags[]`, `sections`. A tags-only edit does not mint a version. `404 skill not found`. |
 | DELETE | `/api/skills/:id` | Delete a skill (revisions cascade). | `{deleted: true, id}`. Historical runs keep their recorded version for provenance. |
-| POST | `/api/skills/:id/run` | Run a skill: create a real run pinned to its current version. | Header `Idempotency-Key`. Body: `prompt` (required), `engine`, `model`. `201 {id}` new / `200 {id}` replay. `400 model_not_allowed`, `403 model_provider_not_ready`, `404 skill not found`, `409 idempotency_key_reused`, `503` when admission is closed. |
+| POST | `/api/skills/:id/run` | Run a skill: create a real run pinned to its current version. | Header `Idempotency-Key`. Body: `prompt` (required), `engine`, `model`. `201 {id}` new / `200 {id}` replay. `400 model_not_allowed`, `403 model_provider_not_ready` with a `message` saying what to fix, `404 skill not found`, `409 idempotency_key_reused`, `503` when admission is closed. |
 
 ## Skill import
 
