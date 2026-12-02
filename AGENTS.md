@@ -106,7 +106,8 @@ baseline to land a change.
   changes; CI must be green. Commit subjects in the imperative, plain words, no
   `type(scope):` prefix.
 - Update an agent doc in the same pull request when a path, script or rule it
-  cites changes; `scripts/agent-docs.test.ts` fails on a dead citation.
+  cites changes; `scripts/agent-docs.test.ts` checks agent docs and docs-site
+  pages for dead citations.
 
 ## Before you say done
 
