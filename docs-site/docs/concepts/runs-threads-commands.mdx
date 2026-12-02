@@ -79,9 +79,10 @@ The durable record of a product mutation. There are exactly two durable command
 kinds (`backend/src/commands/repo.ts`): `run.create` enqueues a turn, and a
 reply or resume is simply a new `run.create` turn on the same thread carrying
 `parent_run_id`; `run.cancel` is the durable record of a user stop request.
-Commands are the single door: the web app (`runs/routes.ts`), Slack
-(`slack/events.ts`), and scheduled automations (`schedules/fire.ts`) all enter
-through the same `acceptRunCommand` lane.
+Commands are the single door: the web app (`backend/src/runs/routes.ts`), Slack
+(`backend/src/slack/events.ts`), and scheduled automations
+(`backend/src/schedules/fire.ts`) all enter through the same `acceptRunCommand`
+lane.
 
 A command **may** carry a per-organization idempotency key. When a key is
 present, a retried submission observes the original command instead of starting
