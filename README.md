@@ -48,6 +48,32 @@ take over, and get a pull request back.
 <br>
 
 <picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/terminal-dark.webp">
+  <img alt="The terminal of a thread that upgraded a web app to Vite 6: a failed build, the plugin update that fixed it, a passing build and tests, the commit and the pull request link." src="docs/readme/terminal-light.webp">
+</picture>
+
+### The terminal
+
+Every command the agent runs shows up in the thread's terminal with its full
+output, from the first install to the pull request. Keep it beside the chat or
+give it the whole screen.
+
+<br>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/approval-dark.webp">
+  <img alt="A thread that added rate limiting to sign-ins, paused on an approval card for publishing its pull request, with the branch, commit message and title it will use, and Deny and Approve buttons." src="docs/readme/approval-light.webp">
+</picture>
+
+### Approvals
+
+Risky steps, like publishing a pull request or running an action in a connected
+app, wait for you. Approve it and the agent can make that exact call once. Deny
+it with a reason and the agent hears why.
+
+<br>
+
+<picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/readme/bots-dark.webp">
   <img alt="Bots: four bots, each with its latest outcome and engine, beside a short explanation and a Create bot button." src="docs/readme/bots-light.webp">
 </picture>
@@ -85,6 +111,18 @@ export in their own format.
 <br>
 
 <picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/spreadsheet-dark.webp">
+  <img alt="A spreadsheet the agent made, open in its thread: units sold by week and by product with totals and the change from the week before, and tabs for two more sheets." src="docs/readme/spreadsheet-light.webp">
+</picture>
+
+### Open what the agent made
+
+Open a file from the thread to read it, edit it or export it. A spreadsheet
+keeps its sheets and formulas, and each saved edit becomes a new revision.
+
+<br>
+
+<picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/readme/skills-dark.webp">
   <img alt="Skills: three team skills with tags, and a section to import skills from a GitHub repository." src="docs/readme/skills-light.webp">
 </picture>
@@ -93,6 +131,31 @@ export in their own format.
 
 Import skills from GitHub, pin a playbook to a task and reuse the procedures
 that work. Skills are versioned, so each run records exactly what it used.
+
+<br>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/wiki-dark.webp">
+  <img alt="A wiki page with a release checklist, the list of the team's pages beside it, and a box to ask the wiki a question." src="docs/readme/wiki-light.webp">
+</picture>
+
+### Wiki
+
+Write down how your team works once. Agents search the published pages when
+they need context, and anyone can ask the wiki a question.
+
+<br>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/providers-dark.webp">
+  <img alt="Provider connections in Settings: OpenAI, Anthropic and OpenRouter connected with write-only API keys, and a button to connect a ChatGPT account for Codex." src="docs/readme/providers-light.webp">
+</picture>
+
+### Your keys and plans
+
+Connect an API key for each provider, or run Codex on your ChatGPT plan. Keys
+are write-only and stay on the server with your sign-in, never on the agent's
+computer.
 
 <br>
 
