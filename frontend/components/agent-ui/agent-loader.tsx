@@ -13,11 +13,11 @@ import {
 } from "motion/react";
 import { type ReactNode, useEffect, useId, useState } from "react";
 
+import { EASE_OUT } from "@/lib/motion";
 import { cx } from "@/utils/cx";
 
 // -- motion tokens ---------------------------------------------------------
 const EASE_IN_OUT = [0.77, 0, 0.175, 1] as const;
-const EASE_OUT = [0.16, 1, 0.3, 1] as const;
 const SPRING_SWAP = { type: "spring", stiffness: 460, damping: 30, mass: 0.55 } as const;
 
 // Reduced motion keeps a calm opacity pulse and drops every transform.

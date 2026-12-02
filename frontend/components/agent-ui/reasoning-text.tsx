@@ -16,10 +16,10 @@ import {
   useState,
 } from "react";
 
+import { EASE_OUT } from "@/lib/motion";
 import { cx } from "@/utils/cx";
 
 // -- motion tokens ---------------------------------------------------------
-const EASE_OUT = [0.16, 1, 0.3, 1] as const;
 const SPRING_SWAP = { type: "spring", stiffness: 460, damping: 30, mass: 0.55 } as const;
 
 // -- inlined text-shimmer lib (gradient mapped to our ink tokens) ----------
