@@ -149,6 +149,101 @@ describe("artifact native formats", () => {
     expect(summary.getCell("A2").formula).toBe("IF('PLAN (2)'!A1 > 0, \"Q1/Q2!A1\", 'PLAN (2)'!A1)");
   });
 
+  test("exports AVG formulas as Excel AVERAGE formulas without changing literals or sheet names", async () => {
+    const workbook: Workbook = {
+      schemaVersion: 2,
+      activeSheetId: "summary",
+      sheets: [
+        {
+          id: "summary",
+          name: "Summary",
+          rowCount: 3,
+          colCount: 2,
+          cells: {
+            A1: { v: 2 },
+            A2: { v: 4 },
+            B1: { v: 3, f: "=aVg \t(A1:A2)" },
+            B2: { v: "AVG(A1:A2)", f: "='AVG'!A1 + AVG!A1 + AVG(A1:A2) + \"AVG(A1:A2)\"" },
+            B3: { v: 6, f: "=SUM \t(A1:A2)" },
+          },
+        },
+        { id: "avg", name: "AVG", rowCount: 1, colCount: 1, cells: { A1: { v: 1 } } },
+      ],
+    };
+
+    const output = await renderArtifactExport({ workbook }, "xlsx");
+    const reloaded = new ExcelJS.Workbook();
+    const buffer = Buffer.from(output.bytes);
+    const bytes = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
+    await reloaded.xlsx.load(bytes as unknown as Parameters<typeof reloaded.xlsx.load>[0]);
+
+    const summary = reloaded.getWorksheet("Summary")!;
+    expect(summary.getCell("B1").formula).toBe("AVERAGE(A1:A2)");
+    expect(summary.getCell("B2").formula).toBe("'AVG'!A1 + AVG!A1 + AVERAGE(A1:A2) + \"AVG(A1:A2)\"");
+    expect(summary.getCell("B3").formula).toBe("SUM \t(A1:A2)");
+  });
+
+  test("exports percent cells with Excel formats that match the app display", async () => {
+    const percent = { numFmt: "percent" as const };
+    const workbook: Workbook = {
+      schemaVersion: 2,
+      activeSheetId: "sheet-1",
+      sheets: [{
+        id: "sheet-1",
+        name: "Percents",
+        rowCount: 14,
+        colCount: 1,
+        cells: {
+          A1: { v: 0.5, fmt: percent },
+          A2: { v: 0.555, fmt: percent },
+          A3: { v: 0.5555, fmt: percent },
+          A4: { v: 0.29, fmt: percent },
+          A5: { v: -0.5, fmt: percent },
+          A6: { v: "-0.555", fmt: percent },
+          A7: { v: 0.5, f: "=0.555", fmt: percent },
+          A8: { v: "", f: "=1/2", fmt: percent },
+          A9: { v: "0.555", f: "=0.5555", fmt: percent },
+          A10: { v: 0.5, f: '=\"not a number\"', fmt: percent },
+          A11: { v: 0.5, f: "=1/0", fmt: percent },
+          A12: { v: "not a number", fmt: percent },
+          A13: { v: "#DIV/0!", fmt: percent },
+          A14: { v: "1e400", fmt: percent },
+        },
+      }],
+    };
+
+    const output = await renderArtifactExport({ workbook }, "xlsx");
+    const reloaded = new ExcelJS.Workbook();
+    const buffer = Buffer.from(output.bytes);
+    const bytes = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
+    await reloaded.xlsx.load(bytes as unknown as Parameters<typeof reloaded.xlsx.load>[0]);
+
+    const sheet = reloaded.getWorksheet("Percents")!;
+    expect(sheet.getCell("A1").numFmt).toBe("0%");
+    expect(sheet.getCell("A2").numFmt).toBe("0.0%");
+    expect(sheet.getCell("A3").numFmt).toBe("0.00%");
+    expect(sheet.getCell("A4").numFmt).toBe("0%");
+    expect(sheet.getCell("A5").numFmt).toBe("0%");
+    expect(sheet.getCell("A6").value).toBe(-0.555);
+    expect(sheet.getCell("A6").numFmt).toBe("0.0%");
+    expect(sheet.getCell("A7").result).toBe(0.5);
+    expect(sheet.getCell("A7").numFmt).toBe("0.0%");
+    expect(sheet.getCell("A8").result).toBeUndefined();
+    expect(sheet.getCell("A8").numFmt).toBe("0%");
+    expect(sheet.getCell("A9").result).toBe(0.555);
+    expect(sheet.getCell("A9").numFmt).toBe("0.00%");
+    expect(sheet.getCell("A10").result).toBe(0.5);
+    expect(sheet.getCell("A10").numFmt).toBe("0.00%");
+    expect(sheet.getCell("A11").result).toBe(0.5);
+    expect(sheet.getCell("A11").numFmt).toBe("0.00%");
+    expect(sheet.getCell("A12").value).toBe("not a number");
+    expect(sheet.getCell("A12").numFmt).toBe("0.00%");
+    expect(sheet.getCell("A13").value).toBe("#DIV/0!");
+    expect(sheet.getCell("A13").numFmt).toBe("0.00%");
+    expect(sheet.getCell("A14").value).toBe("1e400");
+    expect(sheet.getCell("A14").numFmt).toBe("0.00%");
+  });
+
   test("keeps exported sheet names within 31 characters, unique and free of edge apostrophes", async () => {
     const long = "Quarterly revenue by region and channel";
     const names = [long, `${long} (draft)`, "'Notes'", "''", "History", "Sheet"];
