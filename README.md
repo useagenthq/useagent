@@ -1,112 +1,150 @@
-<h1 align="center">
-  <img src="docs-site/public/useagent-mark.svg" alt="" width="48" valign="middle"> UseAgent
-</h1>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/home-dark.webp">
+  <img alt="UseAgent's home: a request typed into the box that asks what you want done, recent tasks under it, and threads, bots and the library in the sidebar." src="docs/readme/home-light.webp">
+</picture>
+
+<h1 align="center">The open-source Devin alternative</h1>
 
 <p align="center">
-  <strong>The open-source Devin alternative.</strong><br>
-  Run Claude Code, Codex, OpenCode or Pi in isolated cloud workspaces you can self-host.<br>
-  Hand off work from Slack, the web or the API, and get pull requests and files back.
+  UseAgent gives Claude Code, Codex, OpenCode and Pi a computer of their own.<br>
+  Hand off a fix, a website, a spreadsheet or research from the web, Slack or the API,<br>
+  watch the work as it happens, and get pull requests and files back.<br>
+  Use it at app.useagent.org, or run all of it on your own server.
 </p>
 
 <p align="center">
-  <a href="https://github.com/useagenthq/useagent/releases"><img src="https://img.shields.io/badge/status-alpha-orange.svg" alt="Status: alpha"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-purple.svg" alt="License: AGPL-3.0"></a>
-  <a href="https://github.com/useagenthq/useagent/stargazers"><img src="https://img.shields.io/github/stars/useagenthq/useagent?style=flat" alt="GitHub stars"></a>
-  <a href="https://useagent.org/docs/"><img src="https://img.shields.io/badge/docs-useagent.org-blue.svg" alt="Documentation"></a>
+  <a href="LICENSE"><img alt="License: AGPL-3.0" src="https://img.shields.io/badge/license-AGPL--3.0-blue"></a>
+  <a href="https://github.com/useagenthq/useagent/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/useagenthq/useagent?sort=semver"></a>
+  <a href="https://github.com/useagenthq/useagent/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/useagenthq/useagent/actions/workflows/ci.yml/badge.svg?branch=main"></a>
 </p>
 
 <p align="center">
-  <a href="#use-the-hosted-app"><b>Try the hosted app</b></a> ·
-  <a href="#self-hosting"><b>Self-host</b></a> ·
-  <a href="https://useagent.org/#demo"><b>Watch the demo</b></a> ·
-  <a href="https://useagent.org/docs/"><b>Docs</b></a> ·
-  <a href="#contributing"><b>Contribute</b></a>
-</p>
-
-UseAgent gives Claude Code, Codex, OpenCode and Pi a shared workspace with
-repositories, a terminal, a browser and your team's tools. Ask for research, a
-website, a spreadsheet or a code change from the web app, Slack or the API.
-Follow the work live, step in when you need to, and keep the files it makes.
-
-<!-- Excerpts from https://useagent.org/demos/: research 5.8-21.5s and routine 23.5-41.5s of
-     main-demo-neutral-4k60.mp4; app from card1, card3 and card4.mp4; bot 24.7-41s and
-     workspace 48.8-63s of product-tour.mp4. Sped up 1.2-1.5x. The research GIF is 960px
-     at 10fps; the rest are 800px at 8fps with JPEG fallbacks. Edited footage, not a speed benchmark. -->
-
-<p align="center">
-  <a href="https://useagent.org/#demo">
-    <picture>
-      <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/app-session.png">
-      <source srcset="docs/media/demo-research.gif" type="image/gif">
-      <img src="docs/media/app-session.png" alt="A research question goes into UseAgent, the agent reads primary sources in its own browser, and a brief with a dated source list lands in the thread" width="960">
-    </picture>
-  </a>
+  <a href="https://app.useagent.org"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/button-try-dark.png"><img alt="Try it free at app.useagent.org" src="docs/readme/button-try-light.png" height="44"></picture></a>&nbsp;
+  <a href="#run-it-with-docker-compose"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/button-selfhost-dark.png"><img alt="Self-host with Docker Compose" src="docs/readme/button-selfhost-light.png" height="44"></picture></a>&nbsp;
+  <a href="https://useagent.org/#demo"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/readme/button-demo-dark.png"><img alt="Watch the demo" src="docs/readme/button-demo-light.png" height="44"></picture></a>
 </p>
 
 <p align="center">
-  <a href="https://useagent.org/#demo"><b>Watch the 63-second product tour →</b></a><br>
-  <sub>Real product footage. No sign-in required.</sub>
+  <a href="#quick-start">Quick start</a> ·
+  <a href="https://useagent.org/docs/">Docs</a> ·
+  <a href="#your-own-server">Self-hosting</a> ·
+  <a href="#how-it-fits-together">Architecture</a> ·
+  <a href="https://github.com/useagenthq/useagent/releases">Changelog</a>
 </p>
 
-## See it work
+<br>
 
-<table>
-<tr>
-<td width="50%" valign="top">
-  <picture>
-    <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/demo-app.jpg">
-    <source srcset="docs/media/demo-app.gif" type="image/gif">
-    <img src="docs/media/demo-app.jpg" alt="A one-line request for a habit tracker, the agent's report with its files and demo video, and the finished app running in the agent's browser" width="100%">
-  </picture>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/thread-dark.webp">
+  <img alt="A thread: the request to fix a sign-up bug, the agent's answer with the cause, the fix, the new test and the pull request it opened, and the terminal beside it with every command it ran and its output." src="docs/readme/thread-light.webp">
+</picture>
 
-**Build an app.** Asked for a habit tracker and a demo of it working, the
-agent wrote the app, ran it in its own browser and saved a demo video.
+### A computer for every thread
 
-</td>
-<td width="50%" valign="top">
-  <picture>
-    <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/demo-routine.jpg">
-    <source srcset="docs/media/demo-routine.gif" type="image/gif">
-    <img src="docs/media/demo-routine.jpg" alt="Creating a support bot with standing rules, running it on this week's cases, and putting the handoff on a Monday routine" width="100%">
-  </picture>
+Each thread gets an isolated Linux computer with a terminal, a browser and your
+repositories. Watch every command as it runs, open the desktop or terminal to
+take over, and get a pull request back.
 
-**Hand off a weekly job.** A support bot reads the week's cases, drafts
-Monday's handoff with a case ID beside every claim, then runs every Monday at 9.
+<br>
 
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-  <picture>
-    <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/demo-bot.jpg">
-    <source srcset="docs/media/demo-bot.gif" type="image/gif">
-    <img src="docs/media/demo-bot.jpg" alt="Messaging a finance bot in its own thread and getting a three-point answer back" width="100%">
-  </picture>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/bots-dark.webp">
+  <img alt="Bots: four bots, each with its latest outcome and engine, beside a short explanation and a Create bot button." src="docs/readme/bots-light.webp">
+</picture>
 
-**Ask a bot like a coworker.** Each bot keeps one thread with its own context.
-Message it and it answers in its own voice.
+### Bots
 
-</td>
-<td width="50%" valign="top">
-  <picture>
-    <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/demo-workspace.jpg">
-    <source srcset="docs/media/demo-workspace.gif" type="image/gif">
-    <img src="docs/media/demo-workspace.jpg" alt="The sidebar with threads, projects and bots, and the library of artifacts, tasks, memory and secrets" width="100%">
-  </picture>
+Give a bot a job, an engine and standing rules. Each bot keeps one thread with
+its own context, so you can message it like a coworker or put it on a routine.
 
-**Keep it all in one place.** Threads, projects and bots share one rail. The
-library holds artifacts, tasks, memory and secrets.
+<br>
 
-</td>
-</tr>
-</table>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/routines-dark.webp">
+  <img alt="Automations: three active routines with their schedules, time zones, engines and when each last ran." src="docs/readme/routines-light.webp">
+</picture>
+
+### Routines
+
+Put any prompt on a schedule with its own engine and time zone. Every run is
+recorded, and you can run one now, pause it or change it in place.
+
+<br>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/files-dark.webp">
+  <img alt="Artifacts: files the agents made, a spreadsheet, two Markdown documents and a zipped website, each linked to the run that made it." src="docs/readme/files-light.webp">
+</picture>
+
+### Files and artifacts
+
+Documents, spreadsheets, presentations, PDFs, images and videos the agents make
+are kept with the run that made them. Supported files keep revisioned edits and
+export in their own format.
+
+<br>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/skills-dark.webp">
+  <img alt="Skills: three team skills with tags, and a section to import skills from a GitHub repository." src="docs/readme/skills-light.webp">
+</picture>
+
+### Skills
+
+Import skills from GitHub, pin a playbook to a task and reuse the procedures
+that work. Skills are versioned, so each run records exactly what it used.
+
+<br>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/server-dark.svg">
+  <img alt="How UseAgent fits together: work from the web app, Slack, email, the API or a schedule enters the control plane on your server, where Postgres keeps every step. Each thread gets a sandbox with the agent and its own computer, and every tool call crosses a trusted gateway that keeps the keys." src="docs/readme/server-light.svg">
+</picture>
+
+### Your own server
+
+Run the control plane and its Postgres on any Linux host. Keys stay on your
+server and never enter the agent's computer, and sandboxes come from Daytona,
+CubeSandbox on your own hardware, or Box.
+
+## Features
+
+- **Four agents, one workspace.** Claude Code, Codex, OpenCode and Pi share one
+  event format, so threads, files and memory carry over when you switch.
+- **Start work where you are.** The web app, [Slack](https://useagent.org/docs/channels/slack/)
+  (mention UseAgent, send attachments, get files back in the thread), email,
+  the REST API, the CLI and MCP, and [routines](https://useagent.org/docs/product/automations/).
+- **Bring the plans you pay for.** Run Codex on your ChatGPT plan, or connect
+  API keys for any engine. Keys are write-only and never enter the sandbox.
+- **Every run on the record.** Postgres keeps each step, tool call and approval
+  as an append-only log, so runs survive restarts and replay exactly.
+- **[Approvals](https://useagent.org/docs/concepts/gateway-tools-and-approvals/).**
+  Gated tools pause for a decision and resume with a one-time capability bound
+  to the arguments you approved.
+- **[Context that carries forward](https://useagent.org/docs/concepts/knowledge-and-learning/).**
+  Knowledge, wiki pages and optional team memory sit beside the work. Inspect
+  what was recalled, correct it, and keep personal and team memory apart.
+- **GitHub.** GitHub App access, clones and pull requests.
+- **Connectors.** Gmail, Linear, Notion and HubSpot. OAuth runs through the
+  broker and tokens stay sealed on the server.
 
 ## Quick start
 
-**Use the hosted app.** Sign up at [app.useagent.org](https://app.useagent.org),
-start a thread and pick a free model. [Step by step →](#use-the-hosted-app)
+> UseAgent is alpha software. It runs real daily work, but APIs and schemas can
+> change between releases, so pin a tag if you need stability.
 
-**Run it yourself.** One machine with Docker:
+### Use the hosted app
+
+1. Sign up at [app.useagent.org](https://app.useagent.org) with your email. No
+   credit card.
+2. Start a thread and say what you want done: a website, a research report, a
+   spreadsheet, or a fix in one of your repositories.
+3. Pick a model. Free models are always in the Free list of the model menu.
+4. To use your own plan, open **Settings → Provider connections** and connect
+   ChatGPT to run Codex on it (in India the free ChatGPT Go plan works too), or
+   paste an API key.
+
+### Run it with Docker Compose
 
 ```bash
 git clone https://github.com/useagenthq/useagent.git && cd useagent
@@ -116,85 +154,51 @@ docker compose --env-file .env.compose -f compose.local.yaml up --build
 
 Then open http://localhost:3400. Before you start, set the secrets, a Daytona
 key, a gateway URL your sandboxes can reach and how people sign in. The
-[Compose guide](docs/operations/compose-releases.md) covers each setting;
-[Get started](#get-started) runs it from source and [Self-hosting](#self-hosting)
-puts it on a server.
+[Compose guide](docs/operations/compose-releases.md) covers each setting.
 
-## Why teams pick UseAgent
+### Put it on a server
 
-<table>
-<tr>
-<td width="50%" valign="top">
+UseAgent runs on any Linux host: AWS, Google Cloud, Azure or bare metal.
+[`infra/self-host/`](infra/self-host/README.md) has the full guide, a
+one-command reference host (Terraform) and the provider-agnostic
+[`deploy-app.sh`](infra/self-host/deploy-app.sh):
 
-**It runs on your server.** Self-host the whole thing on any Linux box. Your
-code, prompts and files stay where you put them, which is what compliance
-teams ask for first.
+```bash
+SERVER_IP=<host-ip> PG_PASSWORD=... OPENROUTER_API_KEY=... \
+  infra/self-host/deploy-app.sh /path/to/this/repo
+```
 
-</td>
-<td width="50%" valign="top">
+### Run it from source
 
-**Every run is on the record.** Postgres stores each step, tool call and
-approval as an append-only log. Replay any run, see who approved what, and
-survive a restart mid-task.
+You need [bun](https://bun.sh) and Postgres 16+ with
+[pgvector](https://github.com/pgvector/pgvector). No Postgres handy? One
+container does it:
 
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
+```bash
+git clone https://github.com/useagenthq/useagent.git && cd useagent
+docker run -d --name useagent-pg -p 127.0.0.1:5432:5432 \
+  -e POSTGRES_HOST_AUTH_METHOD=trust pgvector/pgvector:pg16
+export DATABASE_URL=postgres://postgres@localhost:5432/postgres
+for workspace in \
+  packages/agent-harness packages/artifact-workspace \
+  packages/agent-client packages/artifact-formats packages/sandbox-contract \
+  packages/conformance packages/cli \
+  backend frontend; do
+  (cd "$workspace" && bun install --frozen-lockfile)
+done
+bun run dev:backend    # API and orchestration on :3201
+bun run dev:frontend   # UI on :3400 (proxies /api/* to the backend)
+```
 
-**Use the accounts you already pay for.** Run Codex on your ChatGPT plan, or
-bring API keys for any engine. Keys live on your server and never enter the
-agent's sandbox.
-
-</td>
-<td width="50%" valign="top">
-
-**Swap the agent, keep everything else.** Claude Code, Codex, OpenCode and Pi
-share one event format, so threads, files and memory carry over when you
-change engines.
-
-</td>
-</tr>
-</table>
-
-> **Alpha software.** UseAgent runs real daily workloads, but APIs and schemas
-> can change between releases. Pin a tag if you need stability.
-
-## UseAgent and Devin
-
-| | Devin | UseAgent |
-|---|---|---|
-| Source code | Closed | Open source (AGPL) |
-| Where it runs | Cognition's cloud; enterprise plans can put the workspace in your VPC, the agent itself stays in Cognition's cloud | All of it on our cloud, your own servers, or your laptop |
-| Which agent | Devin's own | Claude Code, Codex, OpenCode or Pi, side by side |
-| Model bill | Paid through Devin | Your own keys, your ChatGPT plan for Codex, or free models |
-| Record of the work | In Devin's app | Every step in your own Postgres, replayable |
-
-UseAgent is not a new model, and not a proven replacement for every Devin workflow. It is the workspace around the agents you already use: a computer per task, your team's tools and context, and a full record of what happened.
-
-## Use the hosted app
-
-No install, no credit card. Start here:
-
-1. **Sign up** at [app.useagent.org](https://app.useagent.org) with your email.
-2. **Start a thread** from the home page and say what you want done: a website,
-   a research report, a spreadsheet, a fix in one of your repositories.
-3. **Pick a model.** Free models are always available. Choose one from the
-   Free list in the model menu and go.
-4. **Bring the plan you already have.** Open **Settings → Provider connections**
-   and connect your ChatGPT account to run Codex on your own plan. In India, the
-   free ChatGPT Go plan works too.
-5. **Add more models when you want them.** Paste an API key in the same place.
-   Keys are write-only and never enter the agent's sandbox.
-
-Watch the agent work in its browser and terminal, answer it when it asks, and
-open the files it makes.
+A real agent task also needs a sandbox provider key and a model key. The
+[setup guide](https://useagent.org/docs/getting-started/quickstart/) walks
+through both. `bun run typecheck` covers every package.
 
 ## Ideas to try
 
 Paste one into a new thread and change the details to fit your work.
 
-**Research a decision.** You get a brief in the thread with a dated source list.
+**Research a decision.** You get a brief with a dated source list.
 
 ```text
 Should a five-person startup use Postgres full-text search or a hosted search
@@ -211,8 +215,7 @@ with prices and a contact form. Run it, check it at phone width, and send me
 screenshots and the source files.
 ```
 
-**Make a spreadsheet from your data.** Attach a CSV first. You get a
-spreadsheet file to open or download.
+**Make a spreadsheet from your data.** Attach a CSV first.
 
 ```text
 Turn the attached CSV of last month's orders into a spreadsheet with revenue by
@@ -221,7 +224,7 @@ that look wrong.
 ```
 
 **Fix a bug and open a pull request.** Pick the repository under **Choose
-project** first. You get a pull request with the fix and a test.
+project** first.
 
 ```text
 The signup form accepts an empty email address. Find the cause, fix it, add a
@@ -229,179 +232,20 @@ test that fails without the fix, and open a pull request.
 ```
 
 **Run a job every week.** Make a bot for your repository, then use **Add
-routine** in its details with this prompt, set to Mondays at 9. Each run posts
-in the bot's thread.
+routine** in its details with this prompt, set to Mondays at 9 AM.
 
 ```text
 Read last week's merged pull requests and post a short changelog: what
 shipped, what changed for users, and who to thank.
 ```
 
-**Ask from Slack.** In a channel where UseAgent is installed, mention it. The
-answer comes back in the Slack thread.
+**Ask from Slack.** In a channel where UseAgent is installed, mention it.
 
 ```text
 @UseAgent what changed in the billing service this week? Link the pull requests.
 ```
 
-## Features
-
-<!-- Demo excerpts: https://useagent.org/demos/main-demo-63s.mp4
-     computer 11-17s; skills 51.4-55.4s; memory 56-60.5s.
-     800px, 8fps GIFs with JPEG fallbacks. Edited footage, not a speed benchmark. -->
-
-<table>
-<tr>
-<td width="45%" valign="middle">
-
-### A computer for every thread
-
-Watch an agent research in a real browser, run commands, and work with your
-repositories. Open its desktop or terminal and take control when you need to.
-Daytona and CubeSandbox provide isolated Linux workstations with screen recording.
-
-[Computer use and sandboxes →](https://useagent.org/docs/concepts/sandboxes-and-desktop/)
-
-</td>
-<td width="55%">
-  <a href="https://useagent.org/docs/concepts/sandboxes-and-desktop/">
-    <picture>
-      <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/demo-computer.jpg">
-      <source srcset="docs/media/demo-computer.gif" type="image/gif">
-      <img src="docs/media/demo-computer.jpg" alt="An agent reads browser sources while its tool activity and research stream into the thread" width="100%">
-    </picture>
-  </a>
-</td>
-</tr>
-<tr>
-<td width="45%" valign="middle">
-
-### Teach it how your team works
-
-Import skills from GitHub, pin a playbook to a task, and reuse the procedures
-that work. Skills are versioned, so a run records exactly what it used.
-
-[Skills and playbooks →](https://useagent.org/docs/product/skills-and-playbooks/)
-
-</td>
-<td width="55%">
-  <a href="https://useagent.org/docs/product/skills-and-playbooks/">
-    <picture>
-      <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/demo-skills.jpg">
-      <source srcset="docs/media/demo-skills.gif" type="image/gif">
-      <img src="docs/media/demo-skills.jpg" alt="Browse reusable skills and the team's knowledge from the shared workspace" width="100%">
-    </picture>
-  </a>
-</td>
-</tr>
-<tr>
-<td width="45%" valign="middle">
-
-### Context that carries forward
-
-Keep knowledge, wiki pages, and optional team memory beside the work. Inspect
-recalled facts, correct them, and keep personal and organization memory separate.
-
-[Knowledge and memory →](https://useagent.org/docs/concepts/knowledge-and-learning/)
-
-</td>
-<td width="55%">
-  <a href="https://useagent.org/docs/concepts/knowledge-and-learning/">
-    <picture>
-      <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/demo-memory.jpg">
-      <source srcset="docs/media/demo-memory.gif" type="image/gif">
-      <img src="docs/media/demo-memory.jpg" alt="The memory hub with separate organization and personal views, shown in dark and light themes" width="100%">
-    </picture>
-  </a>
-</td>
-</tr>
-</table>
-
-**Also in the workspace:**
-
-- **[Files you can use](https://useagent.org/docs/product/artifacts/)** - documents,
-  spreadsheets, presentations, PDFs, images, and videos. Supported workpieces
-  have revisioned edits and native exports.
-- **[Approval controls](https://useagent.org/docs/concepts/gateway-tools-and-approvals/)** -
-  gated tools pause for a decision and resume with a one-shot, argument-bound capability.
-
-
-## Supported agents
-
-<p>
-  <kbd>Claude Code</kbd> &nbsp; <kbd>Codex</kbd> &nbsp; <kbd>OpenCode</kbd> &nbsp; <kbd>Pi</kbd>
-</p>
-
-One session UI and event format across engines. Connect a provider account or
-API key; the models, login methods and tools you get depend on the engine and
-your configuration. See the [engine guide](https://useagent.org/docs/concepts/engines-and-adapters/).
-
-## Integrations
-
-| Surface | What's connected |
-|---|---|
-| **Where work starts** | Web app, [Slack](https://useagent.org/docs/channels/slack/) (mention an agent, send attachments, get files back in the thread), email, REST API, CLI and MCP, and [schedules](https://useagent.org/docs/product/automations/) you can inspect or run now. Every channel enters through the same run door |
-| **Code** | GitHub (App auth, clones, pull requests) |
-| **Via connectors** | Gmail, Linear, Notion, HubSpot. OAuth runs through the broker and tokens stay sealed on the server |
-| **Open for contributors** | [Discord, Telegram, Microsoft Teams, webhooks, a GitHub Action](https://github.com/useagenthq/useagent/issues?q=is%3Aopen+label%3A%22help+wanted%22) |
-
-## Get started
-
-**Hosted.** Follow [Use the hosted app](#use-the-hosted-app) above.
-
-**From source.** You need [bun](https://bun.sh) and Postgres 16+ with
-[pgvector](https://github.com/pgvector/pgvector). No Postgres handy? One container does it:
-
-```bash
-git clone https://github.com/useagenthq/useagent.git && cd useagent
-
-docker run -d --name useagent-pg -p 127.0.0.1:5432:5432 \
-  -e POSTGRES_HOST_AUTH_METHOD=trust pgvector/pgvector:pg16
-export DATABASE_URL=postgres://postgres@localhost:5432/postgres
-
-for workspace in \
-  packages/agent-harness packages/artifact-workspace \
-  packages/agent-client packages/artifact-formats packages/sandbox-contract \
-  packages/conformance packages/cli \
-  backend frontend; do
-  (cd "$workspace" && bun install --frozen-lockfile)
-done
-
-bun run dev:backend    # API and orchestration on :3201
-bun run dev:frontend   # UI on :3400 (proxies /api/* to the backend)
-```
-
-Running a real agent task also needs a sandbox provider key and a model key.
-The [setup guide](https://useagent.org/docs/getting-started/quickstart/) walks
-through both. `bun run typecheck` covers every package.
-
-## Self-hosting
-
-UseAgent runs on **any Linux host**: AWS, Google Cloud, Azure or bare metal.
-[`infra/self-host/`](infra/self-host/README.md) has the full guide, a
-one-command reference host (Terraform) and the provider-agnostic
-[`deploy-app.sh`](infra/self-host/deploy-app.sh):
-
-```bash
-SERVER_IP=<host-ip> PG_PASSWORD=... OPENROUTER_API_KEY=... \
-  infra/self-host/deploy-app.sh /path/to/this/repo
-```
-
-Sandboxes are plugins: **Daytona** (managed, the easiest start),
-**CubeSandbox** (runs on your own hardware for full data locality) or **Box**.
-Docker Compose for a single machine is in
-[`docs/operations/compose-releases.md`](docs/operations/compose-releases.md).
-
-## Architecture
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/media/architecture-dark.svg">
-    <img src="docs/media/architecture.svg" alt="UseAgent architecture: channels enter one run API on a self-hosted control plane with a Postgres event log and engine adapters for Claude Code, Codex, OpenCode and Pi; each thread gets an isolated sandbox with the agent and its own computer; every tool call crosses a trusted gateway that keeps credentials on your server; finished work comes back as pull requests, websites, documents and reports" width="100%">
-  </picture>
-</p>
-
-Three properties do the heavy lifting:
+## How it fits together
 
 1. **The engine is a plug.** Every engine speaks one event format through its
    adapter, so you can swap engines and keep your threads, files and memory.
@@ -414,8 +258,8 @@ Three properties do the heavy lifting:
 
 | Path | What it owns |
 |---|---|
-| [`frontend/`](frontend/README.md) | Product UI: chat, sessions, skills, playbooks, wiki, artifacts, automations, settings |
-| [`backend/`](backend/README.md) | Control plane: auth, runs, sandboxes, engines, knowledge, memory, artifacts, connectors |
+| [`frontend/`](frontend/README.md) | Product UI: threads, bots, skills, playbooks, wiki, files, routines, settings |
+| [`backend/`](backend/README.md) | Control plane: auth, runs, sandboxes, engines, knowledge, memory, files, connectors |
 | [`packages/`](packages/) | Shared contracts: thread events, engine events, sandbox providers, the CLI |
 | [`docs-site/`](docs-site/README.md) | Documentation site: concepts, architecture, API, operations |
 | [`infra/self-host/`](infra/self-host/README.md) | Self-hosting on any provider, with a reference Terraform host |
@@ -424,28 +268,54 @@ Three properties do the heavy lifting:
 More in the [documentation](https://useagent.org/docs/) and the interactive
 [request-flow diagram](docs/architecture/request-flow.html).
 
+## Connect an agent
+
+<p>
+  <kbd>Claude Code</kbd> &nbsp; <kbd>Codex</kbd> &nbsp; <kbd>OpenCode</kbd> &nbsp; <kbd>Pi</kbd>
+</p>
+
+Connect a provider account or an API key in **Settings → Provider
+connections**. The models, sign-in methods and tools you get depend on the
+engine and your configuration. The
+[engine guide](https://useagent.org/docs/concepts/engines-and-adapters/) has
+the details, and [sandboxes and the desktop](https://useagent.org/docs/concepts/sandboxes-and-desktop/)
+covers the computer each thread runs on.
+
+## UseAgent and Devin
+
+| | Devin | UseAgent |
+|---|---|---|
+| Source code | Closed | Open source (AGPL) |
+| Where it runs | Cognition's cloud; enterprise plans can put the workspace in your VPC, the agent itself stays in Cognition's cloud | All of it on our cloud, your own servers, or your laptop |
+| Which agent | Devin's own | Claude Code, Codex, OpenCode or Pi, side by side |
+| Model bill | Paid through Devin | Your own keys, your ChatGPT plan for Codex, or free models |
+| Record of the work | In Devin's app | Every step in your own Postgres, replayable |
+
+UseAgent is not a new model, and not a proven replacement for every Devin
+workflow. It is the workspace around the agents you already use: a computer per
+task, your team's tools and context, and a full record of what happened.
+
 ## Contributing
 
-Pull requests are welcome. Comment on an issue to take it, then open a pull request.
+Pull requests are welcome. Comment on an issue to take it, then open a pull
+request.
 
 - **New here?** Start with a [`good first issue`](https://github.com/useagenthq/useagent/issues?q=is%3Aopen+label%3A%22good+first+issue%22).
 - **Want something bigger?** Pick a [`help wanted`](https://github.com/useagenthq/useagent/issues?q=is%3Aopen+label%3A%22help+wanted%22)
-  issue. The new channels build on the connector framework, with the email connector as a worked example.
+  issue. New channels such as Discord, Telegram and Microsoft Teams build on the
+  connector framework, with the email connector as a worked example.
 - **Before your first pull request,** read [CONTRIBUTING.md](CONTRIBUTING.md).
-  Contributions are accepted under the [CLA](CLA.md), and every merged pull request gets a thank-you from the maintainers.
+  Contributions are accepted under the [CLA](CLA.md), and every merged pull
+  request gets a thank-you from the maintainers.
+- **Found a bug or want a feature?** [Open an issue](https://github.com/useagenthq/useagent/issues).
+  Release notes are on the [releases page](https://github.com/useagenthq/useagent/releases),
+  and our sister project [threads](https://github.com/useagenthq/threads) is an
+  agent framework for TypeScript and Python built on the same idea: every run is
+  a log you can replay.
 
 <a href="https://github.com/useagenthq/useagent/graphs/contributors">
   <img src="https://contrib.rocks/image?repo=useagenthq/useagent&amp;columns=24" width="720" alt="People who have contributed to UseAgent">
 </a>
-
-## Community
-
-- [Report a bug or request a feature](https://github.com/useagenthq/useagent/issues)
-- [Read the release notes](https://github.com/useagenthq/useagent/releases)
-- Our sister project [threads](https://github.com/useagenthq/threads) is an agent framework
-  for TypeScript and Python built on the same idea: every run is a log you can replay.
-
-[![Star history](https://api.star-history.com/svg?repos=useagenthq/useagent&type=Date)](https://star-history.com/#useagenthq/useagent&Date)
 
 ## License
 
