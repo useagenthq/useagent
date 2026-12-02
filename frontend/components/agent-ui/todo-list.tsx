@@ -23,11 +23,10 @@ import {
   useState,
 } from "react";
 
+import { EASE_OUT } from "@/lib/motion";
 import { cx } from "@/utils/cx";
 
 // -- motion tokens ---------------------------------------------------------
-const EASE_OUT = [0.16, 1, 0.3, 1] as const;
-const EASE_OUT_CSS = "cubic-bezier(0.16, 1, 0.3, 1)";
 const SPRING_SWAP = { type: "spring", stiffness: 460, damping: 30, mass: 0.55 } as const;
 const SPRING_LAYOUT = { type: "spring", stiffness: 360, damping: 32, mass: 0.6 } as const;
 
@@ -120,7 +119,7 @@ function ActionSwapRollText({
   return (
     <span
       className={cx("relative inline-block overflow-hidden whitespace-nowrap align-bottom", className)}
-      style={{ width, transition: reduce ? undefined : `width 220ms ${EASE_OUT_CSS}` }}
+      style={{ width, transition: reduce ? undefined : "width 220ms var(--ease-out)" }}
     >
       <span ref={measureRef} aria-hidden className="invisible inline-block whitespace-nowrap">
         {children}
