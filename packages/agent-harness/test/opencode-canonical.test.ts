@@ -59,6 +59,21 @@ describe("engine provenance on step-derived events (P1-final #2)", () => {
   });
 });
 
+test("accounts for a terminal done step without emitting a timeline event", () => {
+  const result = translateOpenCode([], { runId: "run_done", threadId: "thread_done" }, [
+    { id: "step_done", idx: 4, kind: "done", label: "Finished", code_json: null },
+  ]);
+
+  expect(result.events).toStrictEqual([]);
+  expect(result.accounting).toStrictEqual([{
+    sourceId: "step_done",
+    kind: "step:done",
+    provider: "opencode",
+    produced: [],
+    suppressed: "terminal done step (not a timeline node)",
+  }]);
+});
+
 describe("OpenCode -> canonical: accounting + losslessness (golden fixture)", () => {
   test("FULL accounting: one disposition per source frame, none silent", () => {
     expect(accounting.length).toBe(frames.length);
@@ -1694,5 +1709,667 @@ describe("run-timing diagnostics are suppressed, never timeline nodes (perf Phas
       expect(d.produced).toEqual([]);
       expect(d.suppressed).toBe("run-timing diagnostic (not a timeline node)");
     }
+  });
+});
+
+describe("branches the golden fixture does not reach", () => {
+  const context = { runId: "branch_run", threadId: "branch_thread" };
+  const native = {
+    sessionId: null,
+    parentSessionId: null,
+    messageId: null,
+    partId: null,
+    callId: null,
+  };
+
+  test("maps a versioned platform skill load to a context marker", () => {
+    const result = translateOpenCode([{
+      eventId: "marker",
+      seq: 1,
+      provider: "useagent",
+      eventType: "skill.loaded",
+      native,
+      payload: { kind: "skill", name: "lint", version: 2 },
+    }], context);
+
+    expect(result).toStrictEqual({
+      events: [{
+        schemaVersion: 1,
+        eventId: "branch_run:marker",
+        seq: 0,
+        runId: "branch_run",
+        threadId: "branch_thread",
+        ts: 0,
+        identity: {
+          provider: "useagent",
+          nativeEventId: "marker",
+          nativeSeq: 1,
+          nativeSessionId: undefined,
+          nativeParentSessionId: undefined,
+          nativeMessageId: undefined,
+          nativePartId: undefined,
+        },
+        kind: "context.marker",
+        markerType: "skill",
+        title: "lint",
+        detail: "v2",
+        sourceEventType: "skill.loaded",
+        sourcePayload: { kind: "skill", name: "lint", version: 2 },
+      }],
+      accounting: [{
+        sourceId: "marker",
+        kind: "skill.loaded",
+        provider: "useagent",
+        produced: ["context.marker"],
+      }],
+    });
+  });
+
+  test("maps a prefixed platform provider to a context marker", () => {
+    const result = translateOpenCode([{
+      eventId: "marker-prefix",
+      seq: 1,
+      provider: "skynet-worker",
+      eventType: "skill.loaded",
+      native,
+      payload: { kind: "skill", name: "review", version: 2 },
+    }], context);
+
+    expect(result).toStrictEqual({
+      events: [{
+        schemaVersion: 1,
+        eventId: "branch_run:marker-prefix",
+        seq: 0,
+        runId: "branch_run",
+        threadId: "branch_thread",
+        ts: 0,
+        identity: {
+          provider: "skynet-worker",
+          nativeEventId: "marker-prefix",
+          nativeSeq: 1,
+          nativeSessionId: undefined,
+          nativeParentSessionId: undefined,
+          nativeMessageId: undefined,
+          nativePartId: undefined,
+        },
+        kind: "context.marker",
+        markerType: "skill",
+        title: "review",
+        detail: "v2",
+        sourceEventType: "skill.loaded",
+        sourcePayload: { kind: "skill", name: "review", version: 2 },
+      }],
+      accounting: [{
+        sourceId: "marker-prefix",
+        kind: "skill.loaded",
+        provider: "skynet-worker",
+        produced: ["context.marker"],
+      }],
+    });
+  });
+
+  test("drops a malformed question option but preserves the request", () => {
+    const result = translateOpenCode([{
+      eventId: "question-option",
+      seq: 1,
+      provider: "opencode",
+      eventType: "question.asked",
+      native,
+      payload: {
+        id: "q1",
+        questions: [{ question: "Choose", options: [{ label: "A" }, {}] }],
+      },
+    }], context);
+
+    expect(result).toStrictEqual({
+      events: [{
+        schemaVersion: 1,
+        eventId: "branch_run:question-option",
+        seq: 0,
+        runId: "branch_run",
+        threadId: "branch_thread",
+        ts: 0,
+        identity: {
+          provider: "opencode",
+          nativeEventId: "question-option",
+          nativeSeq: 1,
+          nativeSessionId: undefined,
+          nativeParentSessionId: undefined,
+          nativeMessageId: undefined,
+          nativePartId: undefined,
+        },
+        kind: "question.requested",
+        questionId: "q1",
+        prompt: "Choose",
+        options: ["A"],
+        questions: [{
+          prompt: "Choose",
+          options: [{ label: "A" }],
+          multiple: false,
+          custom: true,
+        }],
+      }],
+      accounting: [{
+        sourceId: "question-option",
+        kind: "question.asked",
+        provider: "opencode",
+        produced: ["question.requested"],
+      }],
+    });
+  });
+
+  test("drops a malformed answer row but preserves the resolution", () => {
+    const result = translateOpenCode([{
+      eventId: "question-answer",
+      seq: 1,
+      provider: "opencode",
+      eventType: "question.replied",
+      native,
+      payload: { requestID: "q1", answers: [["yes"], "invalid"] },
+    }], context);
+
+    expect(result).toStrictEqual({
+      events: [{
+        schemaVersion: 1,
+        eventId: "branch_run:question-answer",
+        seq: 0,
+        runId: "branch_run",
+        threadId: "branch_thread",
+        ts: 0,
+        identity: {
+          provider: "opencode",
+          nativeEventId: "question-answer",
+          nativeSeq: 1,
+          nativeSessionId: undefined,
+          nativeParentSessionId: undefined,
+          nativeMessageId: undefined,
+          nativePartId: undefined,
+        },
+        kind: "question.resolved",
+        questionId: "q1",
+        answer: "yes",
+        answers: [["yes"]],
+        status: "answered",
+      }],
+      accounting: [{
+        sourceId: "question-answer",
+        kind: "question.replied",
+        provider: "opencode",
+        produced: ["question.resolved"],
+      }],
+    });
+  });
+
+  test.each([
+    ["missing sessionId", { ...native, messageId: "m1" }, { role: "assistant", turnId: "turn-1" }],
+    ["missing messageId", { ...native, sessionId: "s1" }, { role: "assistant", turnId: "turn-1" }],
+    ["non-string role", { ...native, sessionId: "s1", messageId: "m1" }, { role: 7, turnId: "turn-1" }],
+    ["missing turnId", { ...native, sessionId: "s1", messageId: "m1" }, { role: "assistant" }],
+  ])("suppresses a malformed T3 message anchor with %s", (_case, malformedNative, payload) => {
+    const result = translateOpenCode([{
+      eventId: "t3-anchor",
+      seq: 1,
+      provider: "t3",
+      eventType: "t3.message.started",
+      native: malformedNative,
+      payload,
+    }], context);
+
+    expect(result).toStrictEqual({
+      events: [],
+      accounting: [{
+        sourceId: "t3-anchor",
+        kind: "t3.message.started",
+        provider: "t3",
+        produced: [],
+        suppressed: "malformed t3 message anchor",
+      }],
+    });
+  });
+
+  test("maps a completed T3 child reasoning message", () => {
+    const result = translateOpenCode([
+      {
+        eventId: "reasoning-kind-completed",
+        seq: 1,
+        provider: "t3",
+        eventType: "t3.activity.child.message.completed",
+        native,
+        payload: {
+          kind: "child.message.completed",
+          payload: {
+            childSessionId: "child-1",
+            messageId: "message-1",
+            streamKind: "reasoning_text",
+            text: "Checking kind",
+          },
+        },
+      },
+      {
+        eventId: "reasoning-status-completed",
+        seq: 2,
+        provider: "t3",
+        eventType: "t3.activity.child.message.updated",
+        native,
+        payload: {
+          kind: "child.message.updated",
+          payload: {
+            childSessionId: "child-1",
+            messageId: "message-2",
+            streamKind: "reasoning_text",
+            text: "Checking status",
+            status: "completed",
+          },
+        },
+      },
+      {
+        eventId: "reasoning-incomplete",
+        seq: 3,
+        provider: "t3",
+        eventType: "t3.activity.child.message.updated",
+        native,
+        payload: {
+          kind: "child.message.updated",
+          payload: {
+            childSessionId: "child-1",
+            messageId: "message-3",
+            streamKind: "reasoning_text",
+            text: "Still checking",
+          },
+        },
+      },
+    ], context);
+
+    expect(result).toStrictEqual({
+      events: [
+        {
+          schemaVersion: 1,
+          eventId: "branch_run:reasoning-kind-completed#reasoning",
+          seq: 0,
+          runId: "branch_run",
+          threadId: "branch_thread",
+          ts: 0,
+          identity: {
+            provider: "t3",
+            nativeEventId: "reasoning-kind-completed",
+            nativeSeq: 1,
+            nativeSessionId: undefined,
+            nativeParentSessionId: undefined,
+            nativeMessageId: undefined,
+            nativePartId: undefined,
+          },
+          kind: "reasoning.delta",
+          messageId: "message-1",
+          text: "Checking kind",
+        },
+        {
+          schemaVersion: 1,
+          eventId: "branch_run:reasoning-kind-completed#reasoning-done",
+          seq: 1,
+          runId: "branch_run",
+          threadId: "branch_thread",
+          ts: 1,
+          identity: {
+            provider: "t3",
+            nativeEventId: "reasoning-kind-completed",
+            nativeSeq: 1,
+            nativeSessionId: undefined,
+            nativeParentSessionId: undefined,
+            nativeMessageId: undefined,
+            nativePartId: undefined,
+          },
+          kind: "reasoning.completed",
+          messageId: "message-1",
+        },
+        {
+          schemaVersion: 1,
+          eventId: "branch_run:reasoning-status-completed#reasoning",
+          seq: 2,
+          runId: "branch_run",
+          threadId: "branch_thread",
+          ts: 2,
+          identity: {
+            provider: "t3",
+            nativeEventId: "reasoning-status-completed",
+            nativeSeq: 2,
+            nativeSessionId: undefined,
+            nativeParentSessionId: undefined,
+            nativeMessageId: undefined,
+            nativePartId: undefined,
+          },
+          kind: "reasoning.delta",
+          messageId: "message-2",
+          text: "Checking status",
+        },
+        {
+          schemaVersion: 1,
+          eventId: "branch_run:reasoning-status-completed#reasoning-done",
+          seq: 3,
+          runId: "branch_run",
+          threadId: "branch_thread",
+          ts: 3,
+          identity: {
+            provider: "t3",
+            nativeEventId: "reasoning-status-completed",
+            nativeSeq: 2,
+            nativeSessionId: undefined,
+            nativeParentSessionId: undefined,
+            nativeMessageId: undefined,
+            nativePartId: undefined,
+          },
+          kind: "reasoning.completed",
+          messageId: "message-2",
+        },
+        {
+          schemaVersion: 1,
+          eventId: "branch_run:reasoning-incomplete#reasoning",
+          seq: 4,
+          runId: "branch_run",
+          threadId: "branch_thread",
+          ts: 4,
+          identity: {
+            provider: "t3",
+            nativeEventId: "reasoning-incomplete",
+            nativeSeq: 3,
+            nativeSessionId: undefined,
+            nativeParentSessionId: undefined,
+            nativeMessageId: undefined,
+            nativePartId: undefined,
+          },
+          kind: "reasoning.delta",
+          messageId: "message-3",
+          text: "Still checking",
+        },
+      ],
+      accounting: [
+        {
+          sourceId: "reasoning-kind-completed",
+          kind: "t3.activity.child.message.completed",
+          provider: "t3",
+          produced: ["reasoning.delta", "reasoning.completed"],
+        },
+        {
+          sourceId: "reasoning-status-completed",
+          kind: "t3.activity.child.message.updated",
+          provider: "t3",
+          produced: ["reasoning.delta", "reasoning.completed"],
+        },
+        {
+          sourceId: "reasoning-incomplete",
+          kind: "t3.activity.child.message.updated",
+          provider: "t3",
+          produced: ["reasoning.delta"],
+        },
+      ],
+    });
+  });
+
+  test("maps a non-agent T3 task as a tool", () => {
+    const result = translateOpenCode([{
+      eventId: "task",
+      seq: 1,
+      provider: "t3",
+      eventType: "t3.activity.task.started",
+      native,
+      payload: {
+        kind: "task.started",
+        payload: { taskId: "task-1", title: "Index files" },
+      },
+    }], context);
+
+    expect(result).toStrictEqual({
+      events: [{
+        schemaVersion: 1,
+        eventId: "branch_run:task#tool-start",
+        seq: 0,
+        runId: "branch_run",
+        threadId: "branch_thread",
+        ts: 0,
+        identity: {
+          provider: "t3",
+          nativeEventId: "task",
+          nativeSeq: 1,
+          nativeSessionId: undefined,
+          nativeParentSessionId: undefined,
+          nativeMessageId: undefined,
+          nativePartId: undefined,
+        },
+        kind: "tool.started",
+        toolCallId: "task-1",
+        name: "Index files",
+        title: "Index files",
+      }],
+      accounting: [{
+        sourceId: "task",
+        kind: "t3.activity.task.started",
+        provider: "t3",
+        produced: ["tool.started"],
+      }],
+    });
+  });
+
+  test("suppresses an ambiguous T3 collaboration wrapper", () => {
+    const result = translateOpenCode([{
+      eventId: "ambiguous",
+      seq: 1,
+      provider: "t3",
+      eventType: "t3.activity.tool.started",
+      native,
+      payload: {
+        kind: "tool.started",
+        payload: {
+          itemType: "collab_agent_tool_call",
+          childSessionId: "child-1",
+        },
+      },
+    }], context);
+
+    expect(result).toStrictEqual({
+      events: [],
+      accounting: [{
+        sourceId: "ambiguous",
+        kind: "t3.activity.tool.started",
+        provider: "t3",
+        produced: [],
+        suppressed: "ambiguous t3 collaboration wrapper without delegation kind",
+      }],
+    });
+  });
+
+  test("warns about an unmapped T3 activity", () => {
+    const result = translateOpenCode([{
+      eventId: "unmapped",
+      seq: 1,
+      provider: "t3",
+      eventType: "t3.activity.status.changed",
+      native,
+      payload: { kind: "status.changed", payload: { status: "waiting" } },
+    }], context);
+
+    expect(result).toStrictEqual({
+      events: [{
+        schemaVersion: 1,
+        eventId: "branch_run:unmapped",
+        seq: 0,
+        runId: "branch_run",
+        threadId: "branch_thread",
+        ts: 0,
+        identity: {
+          provider: "t3",
+          nativeEventId: "unmapped",
+          nativeSeq: 1,
+          nativeSessionId: undefined,
+          nativeParentSessionId: undefined,
+          nativeMessageId: undefined,
+          nativePartId: undefined,
+        },
+        kind: "harness.warning",
+        message: "unmapped t3 activity",
+        rawEventType: "t3.activity.status.changed",
+        rawPayload: { kind: "status.changed", payload: { status: "waiting" } },
+      }],
+      accounting: [{
+        sourceId: "unmapped",
+        kind: "t3.activity.status.changed",
+        provider: "t3",
+        produced: ["harness.warning"],
+      }],
+    });
+  });
+
+  test("maps an identity-free tool update to progress", () => {
+    const result = translateOpenCode([{
+      eventId: "progress",
+      seq: 1,
+      provider: "opencode",
+      eventType: "part.tool.updated",
+      native,
+      payload: { tool: "read" },
+    }], context);
+
+    expect(result).toStrictEqual({
+      events: [{
+        schemaVersion: 1,
+        eventId: "branch_run:progress#tool-prog",
+        seq: 0,
+        runId: "branch_run",
+        threadId: "branch_thread",
+        ts: 0,
+        identity: {
+          provider: "opencode",
+          nativeEventId: "progress",
+          nativeSeq: 1,
+          nativeSessionId: undefined,
+          nativeParentSessionId: undefined,
+          nativeMessageId: undefined,
+          nativePartId: undefined,
+        },
+        kind: "tool.progress",
+        toolCallId: "progress",
+      }],
+      accounting: [{
+        sourceId: "progress",
+        kind: "part.tool.updated",
+        provider: "opencode",
+        produced: ["tool.progress"],
+      }],
+    });
+  });
+
+  test("maps a Pi turn start", () => {
+    const result = translateOpenCode([{
+      eventId: "pi-start",
+      seq: 1,
+      provider: "pi",
+      eventType: "pi.turn.started",
+      native,
+      payload: {},
+    }], context);
+
+    expect(result).toStrictEqual({
+      events: [{
+        schemaVersion: 1,
+        eventId: "branch_run:pi-start",
+        seq: 0,
+        runId: "branch_run",
+        threadId: "branch_thread",
+        ts: 0,
+        identity: {
+          provider: "pi",
+          nativeEventId: "pi-start",
+          nativeSeq: 1,
+          nativeSessionId: undefined,
+          nativeParentSessionId: undefined,
+          nativeMessageId: undefined,
+          nativePartId: undefined,
+        },
+        kind: "turn.started",
+      }],
+      accounting: [{
+        sourceId: "pi-start",
+        kind: "pi.turn.started",
+        provider: "pi",
+        produced: ["turn.started"],
+      }],
+    });
+  });
+
+  test("preserves a Pi turn stop reason", () => {
+    const result = translateOpenCode([{
+      eventId: "pi-done",
+      seq: 1,
+      provider: "pi",
+      eventType: "pi.turn.completed",
+      native,
+      payload: { stopReason: "end_turn" },
+    }], context);
+
+    expect(result).toStrictEqual({
+      events: [{
+        schemaVersion: 1,
+        eventId: "branch_run:pi-done",
+        seq: 0,
+        runId: "branch_run",
+        threadId: "branch_thread",
+        ts: 0,
+        identity: {
+          provider: "pi",
+          nativeEventId: "pi-done",
+          nativeSeq: 1,
+          nativeSessionId: undefined,
+          nativeParentSessionId: undefined,
+          nativeMessageId: undefined,
+          nativePartId: undefined,
+        },
+        kind: "turn.completed",
+        stopReason: "end_turn",
+      }],
+      accounting: [{
+        sourceId: "pi-done",
+        kind: "pi.turn.completed",
+        provider: "pi",
+        produced: ["turn.completed"],
+      }],
+    });
+  });
+
+  test("uses the default fatal message for a Pi turn failure", () => {
+    const result = translateOpenCode([{
+      eventId: "pi-fail",
+      seq: 1,
+      provider: "pi",
+      eventType: "pi.turn.failed",
+      native,
+      payload: {},
+    }], context);
+
+    expect(result).toStrictEqual({
+      events: [{
+        schemaVersion: 1,
+        eventId: "branch_run:pi-fail",
+        seq: 0,
+        runId: "branch_run",
+        threadId: "branch_thread",
+        ts: 0,
+        identity: {
+          provider: "pi",
+          nativeEventId: "pi-fail",
+          nativeSeq: 1,
+          nativeSessionId: undefined,
+          nativeParentSessionId: undefined,
+          nativeMessageId: undefined,
+          nativePartId: undefined,
+        },
+        kind: "harness.error",
+        message: "Pi turn failed",
+        fatal: true,
+      }],
+      accounting: [{
+        sourceId: "pi-fail",
+        kind: "pi.turn.failed",
+        provider: "pi",
+        produced: ["harness.error"],
+      }],
+    });
   });
 });
