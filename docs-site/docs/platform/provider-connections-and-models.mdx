@@ -16,7 +16,7 @@ gateway capability needed for that turn.
 | --- | --- | --- |
 | Managed account | Codex through ChatGPT/Codex OAuth | The signed-in actor's native Codex session and native model catalog |
 | Model API key | OpenAI, Anthropic, OpenRouter, Cerebras | Which paid model routes the actor can use through the provider gateway |
-| Computer API key | Box, Daytona | Where that actor's thread sandboxes run when personal computers are enabled |
+| Computer API key | Box, Daytona | Where that actor's thread sandboxes run when personal computers are enabled (operator accounts only) |
 
 Cube is a deployment-selected sandbox plugin rather than a personal connection
 in the current provider-connection API.
@@ -27,7 +27,7 @@ not enough.
 
 ## Connect an API key
 
-1. Open **Settings → Connections**.
+1. Open **Settings → Providers** for a model provider. Operators use **Settings → Infrastructure** for a computer provider.
 2. Choose the model or computer provider.
 3. Paste the key and any required computer metadata, such as a snapshot name.
 4. Save, then wait for the status to report **Connected**.
