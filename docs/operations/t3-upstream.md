@@ -8,9 +8,9 @@ changes, and how to take the next upstream release. Update the log table on ever
 
 | Item | Value |
 |---|---|
-| Upstream base | nightly `v0.1.1-nightly.20261018.3315` (`9c161462c9`, on upstream main), with a fork commit that reports that version (orchestrator V2) |
-| Fork head | `c3a1dd480534` (branch `useagent-v2`; bundle and patch attached to the release) |
-| Runtime release | `native-runtime-c3a1dd480534` (pro and public `useagenthq/useagent`) |
+| Upstream base | release `v0.1.13` (`bc0f04da94`, on upstream main), with a fork commit that reports that version (orchestrator V2) |
+| Fork head | `861d522db4eb` (branch `useagent-v2`; bundle and patch attached to the release) |
+| Runtime release | `native-runtime-861d522db4eb` (pro and public `useagenthq/useagent`) |
 | Pins in `third_party/t3code-fork.lock` and `backend/runtime-assets/manifest.json` | contract `orchestrator-v2-hosted-codex-host-switches-v7` |
 | Engines | Codex `0.162.1`, Claude Code `2.1.296`, OpenCode `@opencode/cli 2.2.5` (installed with `--trust`), Pi (bypasses T3) |
 | Runtime generation | `useagent-runtime-v9`, the image default (compose blanks any host env pin, so each image brings its own) |
@@ -42,9 +42,8 @@ move the code they touch.
    releases it and the next turn dials again. Because hosted thread calls carry no `config`,
    upstream's 10 s MCP startup grace (v0.1.0) is not sent; the required-MCP wait covers the gateway.
 6. OpenCode 2 model loader waits up to 20 s for a cold catalog (upstream gave up after 5 s).
-7. Version string: upstream stamps a nightly's version only when it publishes it, so the tree
-   still says 0.1.0; the fork's last commit sets `0.1.1-nightly.20261018.3315`, so the runtime
-   reports `t3 v0.1.1-nightly.20261018.3315` and its npx hints keep `@nightly`.
+7. Version string: upstream stamps a version only when it publishes it, so the v0.1.13 tag's
+   manifests still say 0.1.12; a fork commit sets `0.1.13`, so the runtime reports `t3 v0.1.13`.
 8. Telemetry: `T3CODE_TELEMETRY_ENABLED=false` is set by our launch env, not a fork change.
 9. Self-started continuations after a restart: v0.1.0 turns `continueThreadsAfterServerUpdate` on
    by default; our launch pins it (and `autoResumeLimitedThreads`) off in `settings.json` before
@@ -67,11 +66,10 @@ move the code they touch.
     redacted whole before it is cut (`runtime-v2-view.ts`). Claude Bash items carry the exit
     code Claude Code reports, and an item's exit code, not words in its output, decides whether
     the wire marks it failed.
-12. A Codex file change item lists every file of its patch in `changes` (operation and path, a
-    move's old path as `oldPath`); `fileName` and `diffStr` stay the first file's, which is what
-    the plane reads.
-13. OpenCode 2.1+ on the bundled 2.0.28 client: upstream's compaction history decode (t3code
-    #22661, cherry-picked; drop it when a rebase brings it), and the event stream fills the
+12. Codex app-server bindings are generated from Codex 0.162.1 (upstream still pins an older
+    Codex), with upstream's own generator; regenerate them on every Codex bump.
+13. OpenCode 2.1+ on the bundled 2.0.28 client: upstream decodes compaction history (#22661,
+    in v0.1.13); the fork's event stream fills the
     `recent` OpenCode 2.1 dropped from `session.compaction.started` and
     `session.compaction.ended` before decoding them (upstream still skips both).
 
@@ -133,3 +131,4 @@ and the model manifest.
 | 2026-10-19 | nightly 20261018.3315 (`9c161462c9`) | `7a5654cc7499` | `native-runtime-7a5654cc7499` | `e69y4jc119uv2tlpryt9` | 499 upstream commits (live command output on its own RPC, which the plane does not use; restart wakes for subagents' cut background work; follow-ups queued while a thread compacts; one resolver for project and worktree folders; Claude subagent fixes); our 22 commits carried, upstream's two v0.1.0 release-branch commits left out (main has them); engines unchanged |
 | 2026-10-19 | nightly 20261018.3315 (`9c161462c9`) | `42ef3397fa38` | `native-runtime-42ef3397fa38` | `ofm96owqkopgr9uzp5e5` | follow-up on `7a5654cc7499`: with continuations off the runtime refuses at dispatch any message a person did not send, and OpenCode steers wait behind the freeze gate (then go out, never dropped); reviewed by gpt-5.6-sol (astra out of quota) |
 | 2026-11-06 | nightly 20261018.3315 (`9c161462c9`) | `c3a1dd480534` | `native-runtime-c3a1dd480534` | see host env | OpenCode 2.0.26 -> 2.2.5 (2.1.4+ never stops a location's runs while one waits on a person); upstream #22661 cherry-picked and compaction events decoded without `recent` |
+| 2026-12-02 | v0.1.13 (`bc0f04da94`) | `861d522db4eb` | `native-runtime-861d522db4eb` | not cut over | 7,999 upstream commits; upstream now covers four fork commits (Codex server requests answered, partial answers, every file of a Codex patch, OpenCode 2.1 compaction decode); a fork commit reports 0.1.13 (the tag still says 0.1.12); Codex bindings regenerated from 0.162.1; engines unchanged |
