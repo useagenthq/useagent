@@ -337,6 +337,8 @@ export interface SandboxLink {
   /** When the link was established; the plane's view of "connected since". */
   readonly enrolledAt: string;
   readonly online: boolean;
+  /** Connected and still getting the sandbox image ready; `online` stays false meanwhile. */
+  readonly preparing?: boolean;
   /** The image name the machine was told to pull, with its digest; a sandbox is
    *  created under the same name, which may differ from the deployment's own
    *  when the plane serves the image. Absent for a link that reported none. */

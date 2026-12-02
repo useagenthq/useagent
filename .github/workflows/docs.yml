@@ -4,10 +4,12 @@ on:
   push:
     paths:
       - "docs-site/**"
+      - "scripts/agent-docs.test.ts"
       - ".github/workflows/docs.yml"
   pull_request:
     paths:
       - "docs-site/**"
+      - "scripts/agent-docs.test.ts"
       - ".github/workflows/docs.yml"
 
 concurrency:
@@ -37,6 +39,7 @@ jobs:
           restore-keys: bun-store-${{ runner.os }}-docs-
       - run: bun install --frozen-lockfile
         working-directory: docs-site
+      - run: bun test scripts/agent-docs.test.ts
       - run: bun run build
         working-directory: docs-site
       - run: bunx blume validate

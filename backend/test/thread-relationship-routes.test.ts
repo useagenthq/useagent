@@ -135,6 +135,42 @@ describe("thread relationship routes", () => {
     expect((await json(`/api/threads/${childA.child.threadId}/continue-native-child`, {
       method: "POST",
       cookies: owner.cookies,
+      body: { executionId: "nope", title: "Invalid execution", idempotencyKey: "continue-invalid-execution" },
+    }))).toEqual({
+      status: 400,
+      body: { error: "invalid_body", field: "executionId", message: "executionId must be the id of a native child execution." },
+    });
+    expect((await json(`/api/threads/${childA.child.threadId}/continue-native-child`, {
+      method: "POST",
+      cookies: owner.cookies,
+      body: { executionId: execution!.id, title: "", idempotencyKey: "continue-empty-title" },
+    }))).toEqual({
+      status: 400,
+      body: { error: "invalid_body", field: "title", message: "title is required." },
+    });
+    expect((await json(`/api/threads/${childA.child.threadId}/continue-native-child`, {
+      method: "POST",
+      cookies: owner.cookies,
+      body: { executionId: execution!.id, title: "x".repeat(161), idempotencyKey: "continue-long-title" },
+    }))).toEqual({
+      status: 400,
+      body: { error: "invalid_body", field: "title", message: "title can be up to 160 characters." },
+    });
+    expect((await json(`/api/threads/${childA.child.threadId}/continue-native-child`, {
+      method: "POST",
+      cookies: owner.cookies,
+      body: { executionId: execution!.id, title: "Missing key" },
+    }))).toEqual({
+      status: 400,
+      body: {
+        error: "invalid_body",
+        field: "idempotencyKey",
+        message: "Send an idempotencyKey field or Idempotency-Key header of 1 to 240 characters.",
+      },
+    });
+    expect((await json(`/api/threads/${childA.child.threadId}/continue-native-child`, {
+      method: "POST",
+      cookies: owner.cookies,
       body: { executionId: rootExecution!.id, title: "Invalid root", idempotencyKey: "continue-root" },
     })).status).toBe(404);
     await db.insert(agentExecutions).values({
@@ -286,7 +322,13 @@ describe("thread relationship routes", () => {
       headers: { "Idempotency-Key": forgedHandoffKey },
       body: { text: "Forge a parent receipt" },
     });
-    expect(forged).toEqual({ status: 400, body: { error: "reserved_idempotency_key" } });
+    expect(forged).toEqual({
+      status: 400,
+      body: {
+        error: "reserved_idempotency_key",
+        message: "Idempotency keys that start with bot-handoff:, bot-handoff-followup: or cancel: are reserved. Use a different key.",
+      },
+    });
     expect(await db.select({ id: commands.id }).from(commands).where(and(
       eq(commands.orgId, owner.orgId),
       eq(commands.idempotencyKey, forgedHandoffKey),
@@ -299,7 +341,96 @@ describe("thread relationship routes", () => {
         text: "Forge server metadata",
         botHandoff: { sourceRunId: root.body.id },
       },
-    })).toEqual({ status: 400, body: { error: "invalid_body" } });
+    })).toEqual({
+      status: 400,
+      body: {
+        error: "invalid_body",
+        field: "botHandoff",
+        message: "Unknown field \"botHandoff\". Send only text, attachments and permission_mode.",
+      },
+    });
+    expect(await json(`/api/threads/${childB.child.threadId}/messages`, {
+      method: "POST",
+      cookies: owner.cookies,
+      headers: { "Idempotency-Key": uid("empty-unknown-field") },
+      body: { "": "x", text: "hello" },
+    })).toEqual({
+      status: 400,
+      body: {
+        error: "invalid_body",
+        field: "",
+        message: "Unknown field \"\". Send only text, attachments and permission_mode.",
+      },
+    });
+    const longUnknownField = "x".repeat(100);
+    expect(await json(`/api/threads/${childB.child.threadId}/messages`, {
+      method: "POST",
+      cookies: owner.cookies,
+      headers: { "Idempotency-Key": uid("long-unknown-field") },
+      body: { [longUnknownField]: "x", text: "hello" },
+    })).toEqual({
+      status: 400,
+      body: {
+        error: "invalid_body",
+        field: `${"x".repeat(64)}...`,
+        message: `Unknown field \"${"x".repeat(64)}...\". Send only text, attachments and permission_mode.`,
+      },
+    });
+    expect(await json(`/api/threads/${childB.child.threadId}/messages`, {
+      method: "POST",
+      cookies: owner.cookies,
+      headers: { "Idempotency-Key": uid("empty-text") },
+      body: { text: "" },
+    })).toEqual({ status: 400, body: { error: "invalid_body", field: "text", message: "text is required." } });
+    expect(await json(`/api/threads/${childB.child.threadId}/messages`, {
+      method: "POST",
+      cookies: owner.cookies,
+      headers: { "Idempotency-Key": uid("too-many-attachments") },
+      body: { text: "Attach files", attachments: Array.from({ length: 11 }, () => crypto.randomUUID()) },
+    })).toEqual({
+      status: 400,
+      body: { error: "invalid_body", field: "attachments", message: "Send at most 10 attachments." },
+    });
+    expect(await json(`/api/threads/${childB.child.threadId}/messages`, {
+      method: "POST",
+      cookies: owner.cookies,
+      headers: { "Idempotency-Key": uid("attachments-not-list") },
+      body: { text: "Attach files", attachments: "x" },
+    })).toEqual({
+      status: 400,
+      body: { error: "invalid_body", field: "attachments", message: "attachments must be a list of upload ids." },
+    });
+    expect(await json(`/api/threads/${childB.child.threadId}/messages`, {
+      method: "POST",
+      cookies: owner.cookies,
+      headers: { "Idempotency-Key": uid("attachment-not-uuid") },
+      body: { text: "Attach files", attachments: ["not-a-uuid"] },
+    })).toEqual({
+      status: 400,
+      body: { error: "invalid_body", field: "attachments", message: "Each attachment must be an upload id." },
+    });
+    expect(await json(`/api/threads/${childB.child.threadId}/messages`, {
+      method: "POST",
+      cookies: owner.cookies,
+      headers: { "Idempotency-Key": uid("bad-permission-mode") },
+      body: { text: "Use a mode", permission_mode: "bogus" },
+    })).toEqual({
+      status: 400,
+      body: {
+        error: "invalid_body",
+        field: "permission_mode",
+        message: "permission_mode must be one of: read-only, approval-required, auto-accept-edits, auto, full-access.",
+      },
+    });
+    expect(await json(`/api/threads/${childB.child.threadId}/messages`, {
+      method: "POST",
+      cookies: owner.cookies,
+      headers: { "Idempotency-Key": uid("array-body") },
+      body: [],
+    })).toEqual({
+      status: 400,
+      body: { error: "invalid_body", field: "body", message: "Send a JSON object." },
+    });
     const ordinary = await json<{ id: string }>("/api/runs", {
       method: "POST",
       cookies: owner.cookies,

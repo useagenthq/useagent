@@ -260,7 +260,7 @@ export async function reconcileFleetOnce(): Promise<FleetReconcileSummary> {
       continue;
     }
     await reconcileExpiredLease(lease).catch((err) =>
-      console.error(`[fleet] reconcile expired lease ${lease.id} failed:`, err),
+      console.error(`[fleet] reconcile expired lease ${lease.id} failed:`, err, `run=${lease.runId} thread=${lease.threadId}`),
     );
   }
 

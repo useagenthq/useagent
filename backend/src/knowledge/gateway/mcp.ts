@@ -14,6 +14,7 @@ import {
 import { resolveToolRunIdentity } from "./run-authorization";
 import { TOOL_GATEWAY_SERVER_NAME } from "./descriptor";
 import { type ToolTokenClaims, verifyToolToken } from "./token";
+import { createSecretRedactor } from "../../secrets/redact";
 
 // ---------------------------------------------------------------------------
 // Trusted capability MCP gateway (mem_op.md 0.2).
@@ -43,6 +44,7 @@ const DEFAULT_PROTOCOL_VERSION = "2025-06-18";
 const SERVER_INFO = { name: TOOL_GATEWAY_SERVER_NAME, version: "1.0.0" } as const;
 const MAX_REQUEST_BYTES = 1024 * 1024;
 const MAX_BATCH_MESSAGES = 16;
+const logRedactor = createSecretRedactor([]);
 
 interface RpcRequest {
   jsonrpc: "2.0";
@@ -117,13 +119,31 @@ export async function handleMcpMessage(
         return err(msg.id, ErrorCode.InvalidParams, "Invalid params for tools/call");
       const name = parsed.data.params.name;
       const args = (parsed.data.params.arguments ?? {}) as Record<string, unknown>;
-      const execution = await executeRegisteredGatewayTool(
-        claims,
-        name,
-        args,
-        isGatewayMetaToolName(name) ? await listOptions() : undefined,
-        { requestId: msg.id },
-      );
+      let execution;
+      try {
+        const options = isGatewayMetaToolName(name) ? await listOptions() : undefined;
+        execution = await executeRegisteredGatewayTool(
+          claims,
+          name,
+          args,
+          options,
+          { requestId: msg.id },
+        );
+      } catch (error) {
+        const messageAndStack = error instanceof Error
+          ? error.stack ?? error.message
+          : String(error);
+        console.error(
+          `[gateway] tool ${JSON.stringify(name)} failed: ${logRedactor.text(messageAndStack)}`,
+        );
+        return ok(msg.id, {
+          content: [{
+            type: "text",
+            text: `${name} hit an unexpected server error, so its result is unknown. Check the current state before trying again.`,
+          }],
+          isError: true,
+        });
+      }
       if (execution.matched) return ok(msg.id, execution.result);
       return err(msg.id, ErrorCode.InvalidParams, `Unknown tool: ${name}`);
     }

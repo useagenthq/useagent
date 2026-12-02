@@ -20,6 +20,7 @@ work, and the map of core seams. Read the area guide before touching an area:
 
 No workspace: run `bun install --frozen-lockfile` in `frontend/`, `backend/` and
 every `packages/*/` (file: links copy a package and skip its deps).
+To install one package and the packages it links: `bun scripts/install-package.ts <name>`.
 
 ## Hard rules
 
@@ -105,7 +106,8 @@ baseline to land a change.
   changes; CI must be green. Commit subjects in the imperative, plain words, no
   `type(scope):` prefix.
 - Update an agent doc in the same pull request when a path, script or rule it
-  cites changes; `scripts/agent-docs.test.ts` fails on a dead citation.
+  cites changes; `scripts/agent-docs.test.ts` checks agent docs and docs-site
+  pages for dead citations.
 
 ## Before you say done
 

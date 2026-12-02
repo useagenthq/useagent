@@ -3,7 +3,7 @@
 // Browser auth helpers. The backend owns the local user identity and active
 // organization returned by `/api/auth/get-session`.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { invalidateCapabilityCatalog } from "@/hooks/use-capability-catalog";
 import { backendFetch } from "./backend-fetch";
 import { type CachedRequest, cachedRequest } from "./cached-request";
@@ -203,6 +203,8 @@ export interface AuthConfig {
   /** Open sign-up: whether an invite code is asked for and which email domains
    *  are admitted (empty: any). Null when the deployment creates no accounts. */
   signup: { inviteCode: boolean; domains: string[] } | null;
+  /** True when the provider config could not be read (a network error or a non-OK answer); absent in hand-built configs. */
+  unreachable?: boolean;
 }
 
 const FALLBACK_CONFIG: AuthConfig = {
@@ -212,6 +214,7 @@ const FALLBACK_CONFIG: AuthConfig = {
   allowDevOrg: false,
   invitationEmail: null,
   signup: null,
+  unreachable: true,
 };
 
 /** Public auth config. It never carries any secret. */
@@ -220,7 +223,7 @@ export async function getAuthConfig(
 ): Promise<AuthConfig> {
   try {
     const res = await fetcher("/api/auth/provider-config");
-    if (!res.ok) return FALLBACK_CONFIG;
+    if (!res.ok) return { ...FALLBACK_CONFIG };
     const data = (await res.json()) as Partial<AuthConfig>;
     const signup = data.signup && typeof data.signup === "object" ? data.signup : null;
     const oidcLabel = data.oidc && typeof data.oidc === "object" ? data.oidc.label : null;
@@ -236,9 +239,10 @@ export async function getAuthConfig(
             domains: Array.isArray(signup.domains) ? signup.domains.filter((domain): domain is string => typeof domain === "string") : [],
           }
         : null,
+      unreachable: false,
     };
   } catch {
-    return FALLBACK_CONFIG;
+    return { ...FALLBACK_CONFIG };
   }
 }
 
@@ -287,17 +291,45 @@ export function useSession(): SessionState {
   return useBackendSession();
 }
 
-/** The public auth config, fetched once on mount. Null until it resolves. */
-export function useAuthConfig(): AuthConfig | null {
+/** The public auth config and an in-place way to read it again. */
+export function useAuthConfigState(
+  skipInitialRead = false,
+): { config: AuthConfig | null; retry: () => void; pending: boolean; retried: boolean } {
   const [config, setConfig] = useState<AuthConfig | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const [pending, setPending] = useState(!skipInitialRead);
+  const pendingRef = useRef(!skipInitialRead);
+  const retry = useCallback(() => {
+    if (pendingRef.current) return;
+    pendingRef.current = true;
+    setPending(true);
+    setAttempt((current) => current + 1);
+  }, []);
+
   useEffect(() => {
+    if (skipInitialRead && attempt === 0) {
+      pendingRef.current = false;
+      setPending(false);
+      return;
+    }
     let cancelled = false;
+    pendingRef.current = true;
+    setPending(true);
     getAuthConfig().then((c) => {
-      if (!cancelled) setConfig(c);
+      if (cancelled) return;
+      setConfig(c);
+      pendingRef.current = false;
+      setPending(false);
     });
     return () => {
       cancelled = true;
     };
-  }, []);
-  return config;
+  }, [attempt, skipInitialRead]);
+
+  return { config, retry, pending, retried: attempt > 0 };
+}
+
+/** The public auth config, fetched once on mount. Null until it resolves. */
+export function useAuthConfig(): AuthConfig | null {
+  return useAuthConfigState().config;
 }

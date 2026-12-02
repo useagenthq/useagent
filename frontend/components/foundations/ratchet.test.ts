@@ -146,7 +146,7 @@ function lineCount(text: string): number {
 // number here may only SHRINK; new files get no baseline and are capped at 800.
 const FRONTEND_SIZE_BASELINE: Record<string, number> = {
   "app/(library)/agent/artifacts/[id]/artifact-editor-surfaces.tsx": 1054,
-  "components/agent-ui/rich-approval-card.tsx": 880,
+  "components/agent-ui/rich-approval-card.tsx": 879,
   "components/chat/session-view.tsx": 990,
 };
 

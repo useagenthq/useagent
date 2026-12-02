@@ -4,7 +4,9 @@
  * no longer exists in the tracked tree, a cited identifier is not declared
  * where the doc says it is, or a documented `bun run` names no script, so a
  * rename or a move cannot leave the docs pointing at nothing. Fix the doc in
- * the same commit as the code.
+ * the same commit as the code. The docs-site pages (every .mdx file under
+ * docs-site/docs) get the path check only: their example symbols and
+ * package-local commands are not agent contracts.
  *
  * A doc is read in scopes: a table cell, a list item, a paragraph, a fenced
  * line. Paths: words of inline code spans, relative link targets and `@file`
@@ -15,7 +17,9 @@
  * to their area). A bare file name must exist there, sit beside a file cited in
  * the same scope, or (in an area doc) name a file under the doc's directory.
  * Gitignored paths (CLAUDE.local.md, progress/) and absolute or home paths are
- * skipped.
+ * skipped. Docs-site page citations resolve only from the repository root;
+ * bare names, ./ or ../ package subpaths, Markdown links, and JSX attributes
+ * are not checked. Site routes are validated by the docs-site build.
  *
  * Symbols: a code span that is one camelCase or PascalCase (two humps or more)
  * identifier must be declared or exported in a file or directory cited in the
@@ -47,6 +51,9 @@ const dirs = new Set(tracked.flatMap((p) => p.split("/").slice(0, -1).map((_, i,
 const exists = (p: string) => files.has(p) || dirs.has(p);
 
 const DOCS = tracked.filter((p) => /(^|\/)(CLAUDE|AGENTS|DESIGN-RAMP)\.md$/.test(p) && !p.includes("/sources/"));
+/** A docs-site page, by its path, so an unstaged page is still read as one. */
+const isPage = (doc: string) => /^docs-site\/docs\/.+\.mdx$/.test(doc);
+const PAGES = tracked.filter(isPage);
 const EXTENSION = /\.(ts|tsx|js|mjs|cjs|json|md|mdx|yml|yaml|sh|css|sql|toml|txt|lock|tf|html|svg)$/;
 const dirOf = (doc: string) => (posix.dirname(doc) === "." ? "" : posix.dirname(doc));
 const read = (path: string) => readFileSync(resolve(ROOT, path), "utf8");
@@ -112,7 +119,8 @@ function commandWords(line: string): string[] {
 /** A word as a path: `bare` when it is a file name alone. */
 function pathOf(token: string): { path: string; bare: boolean } | null {
   const t = token.replace(/:\d+(-\d+)?$/, "");
-  if (/[\s<>{}$=|'"(),\\]/.test(t) || t.includes("://") || /^[@~/-]/.test(t) || /^(node|bun):/.test(t)) return null;
+  if (/[\s<>{}$=|'",\\]/.test(t) || t.includes("://") || /^[@~/-]/.test(t) || /^(node|bun):/.test(t)) return null;
+  if (t.split("/").some((segment) => /[()]/.test(segment) && !/^\([^()]+\)$/.test(segment))) return null;
   const glob = t.indexOf("*");
   const path = (glob === -1 ? t : t.slice(0, glob).replace(/\/?[^/]*$/, "")).replace(/\/+$/, "");
   if (!path) return null;
@@ -124,7 +132,8 @@ function pathOf(token: string): { path: string; bare: boolean } | null {
 function resolveCited(doc: string, word: string, siblings: readonly string[]): string | null {
   const cited = pathOf(word);
   if (!cited) return null;
-  const hit = bases(doc).map((b) => join(b, cited.path)).find((p) => !p.startsWith("..") && (exists(p) || ABSENT_ON_PURPOSE.has(p)));
+  const searchBases = isPage(doc) ? [""] : bases(doc);
+  const hit = searchBases.map((b) => join(b, cited.path)).find((p) => !p.startsWith("..") && (exists(p) || ABSENT_ON_PURPOSE.has(p)));
   if (hit) return hit;
   if (!cited.bare) return null;
   const sibling = siblings.map((s) => join(posix.dirname(s), cited.path)).find((p) => files.has(p));
@@ -137,6 +146,10 @@ function resolveCited(doc: string, word: string, siblings: readonly string[]): s
 function mustResolve(doc: string, word: string): boolean {
   const cited = pathOf(word);
   if (!cited) return false;
+  if (isPage(doc)) {
+    if (cited.bare || word.startsWith("./") || word.startsWith("../")) return false;
+    return EXTENSION.test(cited.path) || exists(cited.path.split("/")[0]!);
+  }
   if (cited.bare || EXTENSION.test(cited.path)) return true;
   return bases(doc).some((b) => exists(join(b, cited.path.split("/")[0]!)));
 }
@@ -165,10 +178,16 @@ function scopeTargets(doc: string, scope: Scope): string[] {
   return [...new Set([...qualified, ...words.map((w) => resolveCited(doc, w, qualified)).filter((p): p is string => p !== null)])];
 }
 
-function missingPaths(): string[] {
-  const misses: { doc: string; token: string; candidates: string[] }[] = [];
-  for (const doc of DOCS) {
-    const markdown = read(doc);
+interface MissingPath {
+  readonly doc: string;
+  readonly token: string;
+  readonly candidates: string[];
+}
+
+/** Missing path citations in one document, before gitignore filtering. */
+function missingPathsInDoc(doc: string, markdown: string): MissingPath[] {
+  const misses: MissingPath[] = [];
+  if (!isPage(doc)) {
     const dir = dirOf(doc);
     const links = [...markdown.replace(/^(```|~~~)[^\n]*\n[\s\S]*?^\1[ \t]*$/gm, "").matchAll(/\]\(([^)\s]+)\)/g)].map((m) => m[1]!);
     const imports = [...markdown.matchAll(/^@(\S+)\s*$/gm)].map((m) => m[1]!);
@@ -178,15 +197,21 @@ function missingPaths(): string[] {
       const path = join(dir, rel);
       if (!exists(path) && !ABSENT_ON_PURPOSE.has(path)) misses.push({ doc, token: target, candidates: [path] });
     }
-    for (const scope of scopesOf(markdown)) {
-      const siblings = scopeTargets(doc, scope);
-      for (const word of scopeWords(scope)) {
-        if (!mustResolve(doc, word) || resolveCited(doc, word, siblings)) continue;
-        const path = pathOf(word)!.path;
-        misses.push({ doc, token: word, candidates: bases(doc).map((b) => join(b, path)).filter((p) => !p.startsWith("..")) });
-      }
+  }
+  for (const scope of scopesOf(markdown)) {
+    const siblings = scopeTargets(doc, scope);
+    for (const word of scopeWords(scope)) {
+      if (!mustResolve(doc, word) || resolveCited(doc, word, siblings)) continue;
+      const path = pathOf(word)!.path;
+      const searchBases = isPage(doc) ? [""] : bases(doc);
+      misses.push({ doc, token: word, candidates: searchBases.map((b) => join(b, path)).filter((p) => !p.startsWith("..")) });
     }
   }
+  return misses;
+}
+
+function missingPaths(): string[] {
+  const misses = [...DOCS, ...PAGES].flatMap((doc) => missingPathsInDoc(doc, read(doc)));
   const skip = ignored(misses.flatMap((m) => m.candidates));
   return [
     ...new Set(
@@ -312,6 +337,8 @@ function missingScripts(): string[] {
 test("the agent docs are found", () => {
   expect(DOCS).toContain("AGENTS.md");
   expect(DOCS).toContain("CLAUDE.md");
+  expect(PAGES.length).toBeGreaterThan(0);
+  expect(PAGES).toContain("docs-site/docs/getting-started/repository-map.mdx");
 });
 
 test("the checks catch what they promise", () => {
@@ -320,9 +347,23 @@ test("the checks catch what they promise", () => {
   expect(declares("// settleRunTx used to live here", "settleRunTx")).toBe(false);
   expect(commandWords("TEST_DATABASE_URL=x bun test test/a.test.ts")).toEqual(["bun", "test", "test/a.test.ts"]);
   expect(scopesOf("| a `x` | b `y` |").map((s) => s.text.trim())).toEqual(["", "a `x`", "b `y`", ""]);
+  expect(pathOf("frontend/app/(workspace)/agent/new/page.tsx")?.path).toBe("frontend/app/(workspace)/agent/new/page.tsx");
+  expect(pathOf("foo()")).toBeNull();
+  expect(pathOf("backend/src/run(x).ts")).toBeNull();
+
+  const page = "docs-site/docs/getting-started/repository-map.mdx";
+  expect(missingPathsInDoc(page, "`backend/src/nope.ts`")).toEqual([{ doc: page, token: "backend/src/nope.ts", candidates: ["backend/src/nope.ts"] }]);
+  expect(missingPathsInDoc(page, "`backend/not-real`").map((m) => m.token)).toEqual(["backend/not-real"]);
+  expect(missingPathsInDoc(page, "`backend/src/gateway.ts`")).toEqual([]);
+  expect(missingPathsInDoc(page, "`runs/routes.ts`").map((m) => m.token)).toEqual(["runs/routes.ts"]);
+  expect(missingPathsInDoc(page, "`docs/api/index.mdx`").map((m) => m.token)).toEqual(["docs/api/index.mdx"]);
+  expect(missingPathsInDoc(page, "[x](/product/artifacts)")).toEqual([]);
+  expect(missingPathsInDoc("docs-site/docs/not-staged-yet.mdx", "[x](/product/artifacts)")).toEqual([]);
+  expect(missingPathsInDoc(page, "`SKILL.md`, `./opencode`, `./missing.ts` and `../missing.ts`")).toEqual([]);
+  expect(missingPathsInDoc("backend/AGENTS.md", "`src/gateway.ts`")).toEqual([]);
 });
 
-test("every path an agent doc cites exists", () => {
+test("every path an agent doc or docs-site page cites exists", () => {
   const misses = missingPaths();
   if (misses.length) console.log(`[agent-docs] fix the doc or the path:\n${misses.join("\n")}`);
   expect(misses).toEqual([]);

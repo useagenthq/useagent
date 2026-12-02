@@ -5,6 +5,7 @@
 
 import { createHash } from "node:crypto";
 import {
+  DEFAULT_COMMAND_SECONDS,
   type LocalSandboxCreateParams,
   type LocalSandboxInfo,
   type LocalSessionCommand,
@@ -35,6 +36,8 @@ import {
 
 export const LOCAL_HOME = "/home/user";
 export const LOCAL_WORKDIR = "/home/user/work";
+export const MACHINE_NOT_CONNECTED_MESSAGE = "Your machine is not connected. Open the desktop app to connect it.";
+export const RUNNER_PREPARING_MESSAGE = "Your machine is connected and still getting its sandbox image ready. Try again in a few minutes.";
 
 export interface LocalImage {
   readonly ref: string;
@@ -53,10 +56,26 @@ export interface LocalProviderConfig {
 }
 
 export class RunnerOfflineError extends Error {
-  constructor(runnerId: string) {
-    super(`the machine behind runner ${runnerId} is not connected`);
+  constructor(readonly runnerId: string) {
+    super(MACHINE_NOT_CONNECTED_MESSAGE);
     this.name = "RunnerOfflineError";
   }
+}
+
+export class RunnerPreparingError extends Error {
+  constructor(readonly runnerId: string) {
+    super(RUNNER_PREPARING_MESSAGE);
+    this.name = "RunnerPreparingError";
+  }
+}
+
+function requireOnlineLink(link: SandboxLink | null, runnerId: string): SandboxLink {
+  if (!link) throw new RunnerOfflineError(runnerId);
+  if (!link.online) {
+    if (link.preparing) throw new RunnerPreparingError(runnerId);
+    throw new RunnerOfflineError(runnerId);
+  }
+  return link;
 }
 
 /** The machine could not make the deployment's sandbox image present for a create; the message leads with what the person should do. */
@@ -78,7 +97,6 @@ function rpcCode(error: unknown): string | null {
 
 /** Extra wait beyond a command's own timeout, for the runner to collect output and answer. */
 const ANSWER_GRACE_MS = 5000;
-const DEFAULT_COMMAND_SECONDS = 600;
 const CREATE_TIMEOUT_MS = 600_000;
 const START_TIMEOUT_MS = 180_000;
 const DELETE_TIMEOUT_MS = 120_000;
@@ -326,9 +344,7 @@ export class LocalProvider implements SandboxProvider {
   }
 
   private onlineLink(runnerId: string): SandboxLink {
-    const link = this.directory.get(runnerId);
-    if (!link || !link.online) throw new RunnerOfflineError(runnerId);
-    return link;
+    return requireOnlineLink(this.directory.get(runnerId), runnerId);
   }
 
   async create(options: SandboxCreateOptions = {}): Promise<SandboxHandle> {
@@ -388,9 +404,9 @@ export class LocalProvider implements SandboxProvider {
   async *list(): AsyncIterable<SandboxHandle> {
     const links = this.config.runnerId ? [this.onlineLink(this.config.runnerId)] : this.directory.list();
     for (const link of links) {
-      if (!link.online) throw new RunnerOfflineError(link.id);
-      const infos = await call(link, "sandbox.list", {});
-      for (const info of infos) yield new LocalHandle(link, info.id, info, this.ports.labels);
+      const online = requireOnlineLink(link, link.id);
+      const infos = await call(online, "sandbox.list", {});
+      for (const info of infos) yield new LocalHandle(online, info.id, info, this.ports.labels);
     }
   }
 }

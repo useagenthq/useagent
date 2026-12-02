@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/base/buttons/button";
 import { Input } from "@/components/base/input/input";
 import * as Modal from "@/components/base/modal/modal";
-import { createSkill, updateSkill } from "@/app/(library)/skills/skills-api";
+import { createSkill, SkillSaveError, updateSkill } from "@/app/(library)/skills/skills-api";
 import type { Skill } from "@/app/(library)/skills/skills-data";
 import { SectionTextarea } from "@/components/foundations/form-recipes";
 
@@ -49,6 +49,7 @@ export function PlaybookEditor({
   const [procedure, setProcedure] = useState("");
   const [verify, setVerify] = useState("");
   const [status, setStatus] = useState<SaveStatus>("idle");
+  const [nameConflict, setNameConflict] = useState(false);
 
   const busy = status === "saving";
   const isEdit = editing !== null;
@@ -58,6 +59,7 @@ export function PlaybookEditor({
   useEffect(() => {
     if (!open) return;
     setStatus("idle");
+    setNameConflict(false);
     setName(editing?.name ?? "");
     setDescription(editing?.description ?? "");
     setTags(editing?.tags.join(", ") ?? "");
@@ -68,6 +70,7 @@ export function PlaybookEditor({
 
   const onSave = async () => {
     setStatus("saving");
+    setNameConflict(false);
     const payload = {
       name: name.trim(),
       description: description.trim(),
@@ -89,8 +92,13 @@ export function PlaybookEditor({
       }
       await onSaved();
       onOpenChange(false);
-    } catch {
-      setStatus("error");
+    } catch (error) {
+      if (error instanceof SkillSaveError && error.status === 409) {
+        setNameConflict(true);
+        setStatus("idle");
+      } else {
+        setStatus("error");
+      }
     }
   };
 
@@ -121,7 +129,12 @@ export function PlaybookEditor({
               placeholder="e.g. Triage a customer escalation"
               value={name}
               isDisabled={busy}
-              onChange={setName}
+              isInvalid={nameConflict}
+              hint={nameConflict ? "A skill or playbook with this name already exists." : undefined}
+              onChange={(value) => {
+                setName(value);
+                setNameConflict(false);
+              }}
             />
 
             <Input
@@ -170,7 +183,7 @@ export function PlaybookEditor({
 
           {status === "error" && (
             <p className="rounded-xl bg-background-tertiary-error px-3 py-2 text-caption-1-regular text-text-error-primary">
-              Couldn&rsquo;t save. Check the backend and try again.
+              Couldn&rsquo;t save the playbook. Try again.
             </p>
           )}
 

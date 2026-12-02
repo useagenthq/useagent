@@ -42,7 +42,7 @@ async function failedRunWithAttachment(): Promise<string> {
 }
 
 function resend(runId: string, key: string | null, session: OrgSession = owner) {
-  return json<{ id?: string; error?: string; reason?: string }>(`/api/runs/${runId}/resend`, {
+  return json<{ id?: string; error?: string; message?: string; reason?: string }>(`/api/runs/${runId}/resend`, {
     method: "POST",
     cookies: session.cookies,
     headers: key ? { "Idempotency-Key": key } : {},
@@ -60,6 +60,17 @@ afterAll(() => {
 });
 
 describe("POST /api/runs/:id/resend", () => {
+  test("refuses a reserved idempotency key", async () => {
+    const failedId = await failedRunWithAttachment();
+    expect(await resend(failedId, "cancel:x")).toEqual({
+      status: 400,
+      body: {
+        error: "reserved_idempotency_key",
+        message: "Idempotency keys that start with bot-handoff:, bot-handoff-followup: or cancel: are reserved. Use a different key.",
+      },
+    });
+  });
+
   test("sends the failed prompt again as a follow-up with the same settings and files", async () => {
     const failedId = await failedRunWithAttachment();
     const failed = await runRow(failedId);

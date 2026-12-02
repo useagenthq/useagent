@@ -1,4 +1,3 @@
-import { EventEmitter } from "node:events";
 import type { OrgChange as ClientOrgChange } from "@useagent/agent-client/org-changes";
 import type {
   ProviderConnectionAuthMethod,
@@ -9,6 +8,7 @@ import type {
 import type {
   IntegrationConnectionChangeAction,
 } from "@useagent/agent-client/integrations";
+import { keyedPubSub } from "../util/keyed-pubsub";
 import { publishThreadChange, type ThreadChangeKind } from "./thread-signals";
 
 /** Internal invalidation events for ambient product surfaces. */
@@ -38,31 +38,15 @@ export type { ClientOrgChange };
 
 export type OrgChangeListener = (change: OrgChange) => void;
 
-const orgBus = new EventEmitter();
-orgBus.setMaxListeners(0);
-
-const orgChannel = (orgId: string): string => `org:${orgId}`;
+const orgBus = keyedPubSub<OrgChange>("org-signals", "org");
 
 export function subscribeOrg(orgId: string, listener: OrgChangeListener): () => void {
-  const channel = orgChannel(orgId);
-  const guarded: OrgChangeListener = (change) => {
-    try {
-      listener(change);
-    } catch (error) {
-      console.error(`[org-signals] listener threw for org ${orgId}:`, error);
-    }
-  };
-  orgBus.on(channel, guarded);
-  return () => orgBus.off(channel, guarded);
+  return orgBus.subscribe(orgId, listener);
 }
 
 /** Publish only after the durable state change commits. Never throws into callers. */
 export function publishOrgChange(orgId: string, change: OrgChange): void {
-  try {
-    orgBus.emit(orgChannel(orgId), change);
-  } catch (error) {
-    console.error(`[org-signals] publish failed for org ${orgId}:`, error);
-  }
+  orgBus.publish(orgId, change);
 }
 
 export function clientOrgChangeForUser(

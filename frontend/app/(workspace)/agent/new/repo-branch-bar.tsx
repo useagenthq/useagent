@@ -31,9 +31,16 @@ export function RepoBranchBar({
   // One fetch attempt per repo, ever — a failed/empty probe leaves the picker
   // default-only rather than retrying on every render.
   const attempted = useRef<Set<string>>(new Set());
+  const mounted = useRef(false);
 
   useEffect(() => {
-    let cancelled = false;
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
     for (const repo of repos) {
       if (attempted.current.has(repo.full_name)) continue;
       attempted.current.add(repo.full_name);
@@ -42,16 +49,13 @@ export function RepoBranchBar({
           const res = await backendFetch(`/api/repos/${repo.full_name}/branches`);
           if (!res.ok) return;
           const data = (await res.json()) as { branches?: string[] };
-          if (cancelled || !Array.isArray(data.branches)) return;
+          if (!mounted.current || !Array.isArray(data.branches)) return;
           setBranchesByRepo((prev) => ({ ...prev, [repo.full_name]: data.branches ?? [] }));
         } catch {
           // network/backend down — the picker stays default-branch only
         }
       })();
     }
-    return () => {
-      cancelled = true;
-    };
   }, [repos]);
 
   if (repos.length === 0) return null;

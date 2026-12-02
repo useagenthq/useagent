@@ -34,10 +34,6 @@ export function ProviderConnectionsCard() {
       !isActiveConnection(view.chatGptOAuth),
   ).length;
 
-  if (error && connections.length === 0) {
-    return <BackendUnreachable onRetry={() => void load()} />;
-  }
-
   // A provider connection changed (an API key saved or revoked, a ChatGPT login
   // completed or logged out): the capability catalog carries these per actor,
   // so the next reader must ask again.
@@ -45,6 +41,10 @@ export function ProviderConnectionsCard() {
     invalidateCapabilityCatalog();
     await load();
   }, [load]);
+
+  if (error && connections.length === 0) {
+    return <BackendUnreachable onRetry={() => void load()} />;
+  }
 
   return (
     <div className="flex flex-col gap-5">

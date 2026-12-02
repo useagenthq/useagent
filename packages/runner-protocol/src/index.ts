@@ -1,4 +1,5 @@
 export { PROTOCOL_VERSION } from "./version";
+export { CLOSE_NOT_CONFIGURED, CLOSE_RUNNER_TOO_OLD, CLOSE_TOKEN_REJECTED, DEFAULT_COMMAND_SECONDS } from "./constants";
 export {
   type ControlFrame,
   type EventFrame,

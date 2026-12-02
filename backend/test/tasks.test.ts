@@ -110,7 +110,110 @@ describe("tasks CRUD (org-scoped) + project filter", () => {
     expect(badStatus.status).toBe(400);
   });
 
+  test("POST rejects a fractional priority", async () => {
+    const response = await json("/api/tasks", {
+      method: "POST",
+      body: { title: "Fractional priority", priority: 1.5 },
+    });
+    expect({ status: response.status, body: response.body }).toEqual({
+      status: 400,
+      body: { error: "priority must be a whole number from -2147483648 to 2147483647" },
+    });
+  });
+
+  test("POST rejects a priority above the Postgres integer range", async () => {
+    const response = await json("/api/tasks", {
+      method: "POST",
+      body: { title: "Large priority", priority: 2147483648 },
+    });
+    expect({ status: response.status, body: response.body }).toEqual({
+      status: 400,
+      body: { error: "priority must be a whole number from -2147483648 to 2147483647" },
+    });
+  });
+
+  test("PATCH rejects a fractional priority", async () => {
+    const created = await json<any>("/api/tasks", {
+      method: "POST",
+      body: { title: "Fractional priority" },
+    });
+    const response = await json(`/api/tasks/${created.body.id}`, {
+      method: "PATCH",
+      body: { priority: 1.5 },
+    });
+    expect({ status: response.status, body: response.body }).toEqual({
+      status: 400,
+      body: { error: "priority must be a whole number from -2147483648 to 2147483647" },
+    });
+  });
+
+  test("PATCH rejects a priority above the Postgres integer range", async () => {
+    const created = await json<any>("/api/tasks", {
+      method: "POST",
+      body: { title: "Large priority" },
+    });
+    const response = await json(`/api/tasks/${created.body.id}`, {
+      method: "PATCH",
+      body: { priority: 2_147_483_648 },
+    });
+    expect({ status: response.status, body: response.body }).toEqual({
+      status: 400,
+      body: { error: "priority must be a whole number from -2147483648 to 2147483647" },
+    });
+  });
+
+  test("PATCH ignores a null priority while applying another change", async () => {
+    const created = await json<any>("/api/tasks", {
+      method: "POST",
+      body: { title: "Nullable priority" },
+    });
+    const response = await json<any>(`/api/tasks/${created.body.id}`, {
+      method: "PATCH",
+      body: { status: "done", priority: null },
+    });
+    expect(response.status).toBe(200);
+    expect(response.body.status).toBe("done");
+    expect(response.body.priority).toBe(0);
+  });
+
+  test("PATCH rejects a whitespace-only title", async () => {
+    const created = await json<any>("/api/tasks", {
+      method: "POST",
+      body: { title: "Keep this title" },
+    });
+    const response = await json(`/api/tasks/${created.body.id}`, {
+      method: "PATCH",
+      body: { title: "  " },
+    });
+    expect({ status: response.status, body: response.body }).toEqual({
+      status: 400,
+      body: { error: "title cannot be empty" },
+    });
+  });
+
+  test("PATCH accepts a valid integer priority", async () => {
+    const created = await json<any>("/api/tasks", {
+      method: "POST",
+      body: { title: "Integer priority" },
+    });
+    const response = await json<any>(`/api/tasks/${created.body.id}`, {
+      method: "PATCH",
+      body: { priority: 7 },
+    });
+    expect(response.status).toBe(200);
+    expect(response.body.priority).toBe(7);
+  });
+
   test("PATCH/DELETE unknown id -> 404", async () => {
+    const malformed = await json("/api/tasks/TASK-1", {
+      method: "PATCH",
+      body: { status: "done" },
+    });
+    expect({ status: malformed.status, body: malformed.body }).toEqual({
+      status: 404,
+      body: { error: "task not found" },
+    });
+
     const missing = crypto.randomUUID();
     const patch = await json(`/api/tasks/${missing}`, {
       method: "PATCH",

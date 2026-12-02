@@ -222,6 +222,21 @@ export function normalizeWorkbook(value: unknown): Workbook | null {
 
 // --- Deterministic migration (v1 <-> v2) -----------------------------------
 
+const PLAIN_CSV_DECIMAL = /^-?\d+(?:\.\d+)?$/;
+
+/** Convert plain decimals to numbers. Keep leading-zero integers, values with more than
+ * 15 significant digits, and values with more than 10 fraction digits as text. */
+function csvCellValue(raw: string): string | number {
+  if (!PLAIN_CSV_DECIMAL.test(raw)) return raw;
+  const unsigned = raw.startsWith("-") ? raw.slice(1) : raw;
+  const [integer = "", fraction = ""] = unsigned.split(".");
+  if (integer.length > 1 && integer.startsWith("0")) return raw;
+  if (fraction.length > 10) return raw;
+  const significantDigits = `${integer}${fraction}`.replace(/^0+/, "");
+  if (significantDigits.length > 15) return raw;
+  return Number(raw);
+}
+
 /** Deterministically upgrade a v1 CSV state into a single-sheet v2 workbook.
  * Pure: the same CSV always produces the same workbook (fixed sheet id/name,
  * cell values only). */
@@ -235,7 +250,7 @@ export function csvToWorkbook(csv: string, name = "Sheet 1"): Workbook {
     for (let c = 0; c < row.length; c += 1) {
       const raw = row[c] ?? "";
       if (raw.length === 0) continue;
-      cells[formatA1(r, c)] = { v: raw };
+      cells[formatA1(r, c)] = { v: csvCellValue(raw) };
     }
   }
   const sheet: Worksheet = {

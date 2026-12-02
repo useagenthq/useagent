@@ -54,7 +54,13 @@ describe("durable commands / idempotency", () => {
       { prompt: "forge a handoff receipt", engine: "mock" },
       { "Idempotency-Key": key },
       s.cookies,
-    )).toEqual({ status: 400, body: { error: "reserved_idempotency_key" } });
+    )).toEqual({
+      status: 400,
+      body: {
+        error: "reserved_idempotency_key",
+        message: "Idempotency keys that start with bot-handoff:, bot-handoff-followup: or cancel: are reserved. Use a different key. You can also leave the Idempotency-Key header out.",
+      },
+    });
   });
 
   test("an accepted PR request replays before unavailable GitHub preflight", async () => {

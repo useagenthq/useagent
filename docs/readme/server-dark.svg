@@ -1,4 +1,13 @@
-<svg viewBox="0 0 1600 820" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" role="img" aria-label="UseAgent architecture">
+<svg xmlns="http://www.w3.org/2000/svg" width="1760" height="1120" viewBox="0 0 1760 1120">
+<defs>
+<linearGradient id="frame-bg" x1="0.3" y1="0" x2="0.7" y2="1"><stop offset="0" stop-color="#0e131c"/><stop offset="0.55" stop-color="#0b0f16"/><stop offset="1" stop-color="#0f161b"/></linearGradient>
+<filter id="frame-shadow" x="-10%" y="-10%" width="120%" height="130%"><feDropShadow dx="0" dy="24" stdDeviation="30" flood-color="#000000" flood-opacity="0.55"/></filter>
+<clipPath id="frame-card"><rect x="63" y="49" width="1634" height="1022" rx="18"/></clipPath>
+</defs>
+<rect width="1760" height="1120" fill="url(#frame-bg)"/>
+<rect x="63" y="49" width="1634" height="1022" rx="18" fill="#0d1117" filter="url(#frame-shadow)"/>
+<g clip-path="url(#frame-card)">
+<svg x="90" y="155.13" width="1580" height="809.75" viewBox="0 0 1600 820" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" role="img" aria-label="UseAgent architecture">
 <defs>
 <marker id="a" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#9198a1"/></marker>
 <marker id="ab" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#4493f8"/></marker>
@@ -125,4 +134,7 @@
 <text x="1450.0" y="667.0" fill="#f0f6fc" font-size="15" text-anchor="middle">Reports · video</text>
 <path d="M 1302 650 C 1320 650, 1320 506, 1337 506" fill="none" stroke="#9198a1" stroke-width="1.5" marker-end="url(#a)"/>
 <text x="40" y="790" fill="#9198a1" font-size="13.5" font-weight="400" letter-spacing="0" text-anchor="start">Swap the agent any time. The log, the computer, the gateway and your files are not tied to it.</text>
+</svg>
+</g>
+<rect x="63.5" y="49.5" width="1633" height="1021" rx="18" fill="none" stroke="#2a303b"/>
 </svg>

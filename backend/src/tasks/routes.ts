@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { TASK_STATUSES, type TaskStatus } from "../db/schema";
 import type { AppEnv } from "../http";
 import { orgScope } from "../middleware/org";
+import { isPgInteger } from "../util/pg-integer";
 import {
   createTask,
   deleteTask,
@@ -89,6 +90,12 @@ tasksRoutes.post("/", async (c) => {
     }
     status = body.status;
   }
+  if (body.priority !== undefined && body.priority !== null && !isPgInteger(body.priority)) {
+    return c.json(
+      { error: "priority must be a whole number from -2147483648 to 2147483647" },
+      400,
+    );
+  }
 
   let row: TaskRecord;
   try {
@@ -99,7 +106,7 @@ tasksRoutes.post("/", async (c) => {
       title,
       body: typeof body.body === "string" ? body.body : null,
       status,
-      priority: typeof body.priority === "number" ? body.priority : undefined,
+      priority: isPgInteger(body.priority) ? body.priority : undefined,
       createdByUserId: c.get("userId") ?? null,
     });
   } catch (cause) {
@@ -128,7 +135,11 @@ tasksRoutes.patch("/:id", async (c) => {
     priority?: number;
     order?: number;
   } = {};
-  if (typeof body.title === "string" && body.title.trim()) patch.title = body.title.trim();
+  if (typeof body.title === "string") {
+    const title = body.title.trim();
+    if (!title) return c.json({ error: "title cannot be empty" }, 400);
+    patch.title = title;
+  }
   if (body.body !== undefined) patch.body = typeof body.body === "string" ? body.body : null;
   if (body.status !== undefined) {
     if (!isTaskStatus(body.status)) {
@@ -136,7 +147,15 @@ tasksRoutes.patch("/:id", async (c) => {
     }
     patch.status = body.status;
   }
-  if (typeof body.priority === "number") patch.priority = body.priority;
+  if (body.priority !== undefined && body.priority !== null) {
+    if (!isPgInteger(body.priority)) {
+      return c.json(
+        { error: "priority must be a whole number from -2147483648 to 2147483647" },
+        400,
+      );
+    }
+    patch.priority = body.priority;
+  }
   if (typeof body.order === "number") patch.order = body.order;
 
   const row = await updateTask(c.get("orgId"), id, patch);

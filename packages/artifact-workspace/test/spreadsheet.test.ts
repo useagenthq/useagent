@@ -7,6 +7,7 @@ import {
   columnLabel,
   columnWidth,
   csvToWorkbook,
+  evaluateWorkbook,
   formatA1,
   isArtifactWorkpieceState,
   normalizeWorkbook,
@@ -53,7 +54,7 @@ describe("csv <-> workbook migration", () => {
     expect(a.activeSheetId).toBe("sheet-1");
     expect(a.sheets[0]!.cells.A1).toEqual({ v: "Region" });
     expect(a.sheets[0]!.cells.A2).toEqual({ v: "APAC" });
-    expect(a.sheets[0]!.cells.B3).toEqual({ v: "980000" });
+    expect(a.sheets[0]!.cells.B3).toEqual({ v: 980000 });
     expect(a.sheets[0]!.rowCount).toBe(3);
     expect(a.sheets[0]!.colCount).toBe(2);
     // The canonical `{ workbook }` state passes the shared type guard.
@@ -84,6 +85,107 @@ describe("csv <-> workbook migration", () => {
 
   test("csv -> workbook -> csv round-trips the value grid", () => {
     expect(workbookToCsv(csvToWorkbook(csv))).toBe(csv);
+  });
+
+  test("plain integer cells become numbers", () => {
+    const cells = csvToWorkbook("10,9").sheets[0]!.cells;
+    expect(cells.A1?.v).toBe(10);
+    expect(cells.B1?.v).toBe(9);
+  });
+
+  test("leading-zero integers stay text", () => {
+    expect(csvToWorkbook("00123,007").sheets[0]!.cells).toEqual({
+      A1: { v: "00123" },
+      B1: { v: "007" },
+    });
+  });
+
+  test("16-digit IDs stay text", () => {
+    expect(csvToWorkbook("1234567890123456").sheets[0]!.cells.A1?.v).toBe(
+      "1234567890123456",
+    );
+  });
+
+  test("negative integers become numbers", () => {
+    expect(csvToWorkbook("-3").sheets[0]!.cells.A1?.v).toBe(-3);
+  });
+
+  test("zero becomes a number", () => {
+    expect(csvToWorkbook("0").sheets[0]!.cells.A1?.v).toBe(0);
+  });
+
+  test("plain fractions become numbers", () => {
+    expect(csvToWorkbook("2.5,0.5").sheets[0]!.cells).toEqual({
+      A1: { v: 2.5 },
+      B1: { v: 0.5 },
+    });
+  });
+
+  test("plain decimals with trailing zeros become numbers", () => {
+    expect(csvToWorkbook("2.50,1.0,10.00,0.10").sheets[0]!.cells).toEqual({
+      A1: { v: 2.5 },
+      B1: { v: 1 },
+      C1: { v: 10 },
+      D1: { v: 0.1 },
+    });
+  });
+
+  test("negative zero becomes a number and displays as zero", () => {
+    const parsed = csvToWorkbook("-0");
+    const value = parsed.sheets[0]!.cells.A1?.v;
+    expect(typeof value).toBe("number");
+    expect(value == 0).toBe(true);
+    expect(evaluateWorkbook(parsed).cell("sheet-1", "A1").display).toBe("0");
+  });
+
+  test("more than 10 fraction digits stay text", () => {
+    expect(csvToWorkbook("0.12345678901").sheets[0]!.cells.A1?.v).toBe("0.12345678901");
+  });
+
+  test("10 fraction digits become a number", () => {
+    expect(csvToWorkbook("0.1234567890").sheets[0]!.cells.A1?.v).toBe(0.123456789);
+  });
+
+  test("surrounding spaces stay text", () => {
+    expect(csvToWorkbook(" 7,7 ").sheets[0]!.cells).toEqual({
+      A1: { v: " 7" },
+      B1: { v: "7 " },
+    });
+  });
+
+  test("thousands separators stay text", () => {
+    expect(csvToWorkbook('"1,000"').sheets[0]!.cells.A1?.v).toBe("1,000");
+  });
+
+  test("leading plus signs stay text", () => {
+    expect(csvToWorkbook("+5").sheets[0]!.cells.A1?.v).toBe("+5");
+  });
+
+  test("empty fields stay blank", () => {
+    expect(csvToWorkbook(",").sheets[0]!.cells).toEqual({});
+  });
+
+  test("scientific notation stays text", () => {
+    expect(csvToWorkbook("1e3").sheets[0]!.cells.A1?.v).toBe("1e3");
+  });
+
+  test("non-finite number words stay text", () => {
+    expect(csvToWorkbook("NaN,Infinity").sheets[0]!.cells).toEqual({
+      A1: { v: "NaN" },
+      B1: { v: "Infinity" },
+    });
+  });
+
+  test("hex notation stays text", () => {
+    expect(csvToWorkbook("0x10").sheets[0]!.cells.A1?.v).toBe("0x10");
+  });
+
+  test("currency stays text", () => {
+    expect(csvToWorkbook("$5").sheets[0]!.cells.A1?.v).toBe("$5");
+  });
+
+  test("percentages stay text", () => {
+    expect(csvToWorkbook("5%").sheets[0]!.cells.A1?.v).toBe("5%");
   });
 });
 

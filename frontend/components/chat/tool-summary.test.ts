@@ -50,6 +50,26 @@ describe("unwrapToolOutput", () => {
     expect(unwrapToolOutput(null)).toBeNull();
   });
 
+  test("plain text that starts with a bracket passes through", () => {
+    const commit = "[main 1a2b3c4] Show bracket lines\n 1 file changed, 2 insertions(+)";
+    expect(unwrapToolOutput(commit)).toBe(commit);
+    expect(unwrapToolOutput("[INFO] Starting server\n[INFO] Ready on :3000")).toBe(
+      "[INFO] Starting server\n[INFO] Ready on :3000",
+    );
+    expect(unwrapToolOutput("[1/4] Resolving packages...")).toBe("[1/4] Resolving packages...");
+    expect(unwrapToolOutput("{ build: ok }")).toBe("{ build: ok }");
+  });
+
+  test("text carrying ANSI color sequences passes through untouched", () => {
+    const colored = "\u001b[31merror\u001b[0m: build failed";
+    expect(unwrapToolOutput(colored)).toBe(colored);
+  });
+
+  test("a cut-off JSON payload with no readable text still shows nothing", () => {
+    expect(unwrapToolOutput('[{"type":"image","data":"iVBORw0KGgo')).toBeNull();
+    expect(unwrapToolOutput('{"count": 3, "items": [1, 2')).toBeNull();
+  });
+
   test("a result cut off mid-JSON by the engine's length cap still yields its text", () => {
     const truncated = MCP_RESULT.slice(0, 94);
     expect(truncated.endsWith("}")).toBe(false);

@@ -1,0 +1,42 @@
+---
+title: Tasks board
+description: Track project work in To do, In progress, and Done, and let agents keep the board current with durable task tools.
+sidebar:
+  order: 11
+---
+
+`/tasks` is the shared board where people and agents track work for each
+project.
+
+## What you see
+
+| Column | What it holds |
+| --- | --- |
+| To do | Work that has not started. |
+| In progress | Work that is underway. |
+| Done | Work that is finished. |
+
+Archived tasks leave the board instead of appearing in another column.
+
+Type a title in **Add a task...** and choose **Add** to create a task in To do,
+filed under the project you are viewing (with **All projects**, it has no
+project). Each card's status menu moves it to another column or to Archived.
+Its delete button removes the task for good, with no confirmation; choose
+Archived to take a task off the board and keep it.
+
+## Filter by project
+
+The project filter shows **All projects** or one project. The choice is kept in
+the URL, so `/tasks?project=owner/name` links straight to that project's board.
+
+## How agents use it
+
+Agents use durable task tools that keep work available after a run ends:
+
+| Tool | What it does |
+| --- | --- |
+| `task_create` | Creates a task from a title, with optional notes, status and priority. It goes to the run's repository unless the agent names another project; with no repository, or an empty project, it has no project. |
+| `task_list` | Lists up to 100 tasks (50 by default) for the run's project, another project, tasks with no project, or every project. Archived tasks are included. The optional status filter applies only to the tasks fetched within that limit. |
+| `task_update` | Updates a task's status, title, notes, or priority by task ID. |
+
+For HTTP routes and fields, see the [Skills, tasks and projects API](/api/skills).
