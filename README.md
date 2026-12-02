@@ -435,7 +435,7 @@ Pull requests are welcome. Comment on an issue to take it, then open a pull requ
   Contributions are accepted under the [CLA](CLA.md), and every merged pull request gets a thank-you from the maintainers.
 
 <a href="https://github.com/useagenthq/useagent/graphs/contributors">
-  <img src="https://contrib.rocks/image?repo=useagenthq/useagent" alt="People who have contributed to UseAgent">
+  <img src="https://contrib.rocks/image?repo=useagenthq/useagent&amp;columns=24" width="720" alt="People who have contributed to UseAgent">
 </a>
 
 ## Community
