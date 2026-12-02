@@ -9,8 +9,8 @@ changes, and how to take the next upstream release. Update the log table on ever
 | Item | Value |
 |---|---|
 | Upstream base | release `v0.1.13` (`bc0f04da94`, on upstream main), with a fork commit that reports that version (orchestrator V2) |
-| Fork head | `861d522db4eb` (branch `useagent-v2`; bundle and patch attached to the release) |
-| Runtime release | `native-runtime-861d522db4eb` (pro and public `useagenthq/useagent`) |
+| Fork head | `0e8ed5c84d1f` (branch `useagent-v2`; bundle and patch attached to the release) |
+| Runtime release | `native-runtime-0e8ed5c84d1f` (pro and public `useagenthq/useagent`) |
 | Pins in `third_party/t3code-fork.lock` and `backend/runtime-assets/manifest.json` | contract `orchestrator-v2-hosted-codex-host-switches-v7` |
 | Engines | Codex `0.162.1`, Claude Code `2.1.296`, OpenCode `@opencode/cli 2.2.5` (installed with `--trust`), Pi (bypasses T3) |
 | Runtime generation | `useagent-runtime-v9`, the image default (compose blanks any host env pin, so each image brings its own) |
@@ -32,7 +32,8 @@ move the code they touch.
    spend checks. At dispatch, the runtime also refuses any message a person did not send (pull
    request watch wakes, delegated questions and completions, an agent's request through T3's
    own tools), whatever path made it. The host also turns Codex's `goals` feature off on every
-   Codex it configures.
+   Codex it configures. An active OpenCode goal (2.2.5+) is paused; a missing one is left alone, since
+   OpenCode refuses to pause it.
 4. `T3_PROVIDER_INSTRUCTIONS=off`: no "you are running in T3 Code" or PR-linking text in agent
    instructions; our backend writes the preamble.
 5. Hosted Codex through our relay: WebSocket transport in `CodexAppServerClientFactory.open`, no
@@ -72,6 +73,10 @@ move the code they touch.
     in v0.1.13); the fork's event stream fills the
     `recent` OpenCode 2.1 dropped from `session.compaction.started` and
     `session.compaction.ended` before decoding them (upstream still skips both).
+14. Claude Code keeps its own entrypoint: upstream labels its Claude processes
+    `CLAUDE_CODE_ENTRYPOINT=t3-code` (t3code #28410), and Anthropic refused an API key's calls under
+    that label as out of credit while serving the same key's `sdk-ts` calls. The fork drops the
+    label and any inherited one; an instance or settings override still applies.
 
 The relay still fills in the run's environment when a turn arrives without one
 (`codex-subscription-protocol.ts`), and answers the runtime's known thread methods it does not carry
@@ -131,4 +136,4 @@ and the model manifest.
 | 2026-10-19 | nightly 20261018.3315 (`9c161462c9`) | `7a5654cc7499` | `native-runtime-7a5654cc7499` | `e69y4jc119uv2tlpryt9` | 499 upstream commits (live command output on its own RPC, which the plane does not use; restart wakes for subagents' cut background work; follow-ups queued while a thread compacts; one resolver for project and worktree folders; Claude subagent fixes); our 22 commits carried, upstream's two v0.1.0 release-branch commits left out (main has them); engines unchanged |
 | 2026-10-19 | nightly 20261018.3315 (`9c161462c9`) | `42ef3397fa38` | `native-runtime-42ef3397fa38` | `ofm96owqkopgr9uzp5e5` | follow-up on `7a5654cc7499`: with continuations off the runtime refuses at dispatch any message a person did not send, and OpenCode steers wait behind the freeze gate (then go out, never dropped); reviewed by gpt-5.6-sol (astra out of quota) |
 | 2026-11-06 | nightly 20261018.3315 (`9c161462c9`) | `c3a1dd480534` | `native-runtime-c3a1dd480534` | see host env | OpenCode 2.0.26 -> 2.2.5 (2.1.4+ never stops a location's runs while one waits on a person); upstream #22661 cherry-picked and compaction events decoded without `recent` |
-| 2026-12-02 | v0.1.13 (`bc0f04da94`) | `861d522db4eb` | `native-runtime-861d522db4eb` | not cut over | 7,999 upstream commits; upstream now covers four fork commits (Codex server requests answered, partial answers, every file of a Codex patch, OpenCode 2.1 compaction decode); a fork commit reports 0.1.13 (the tag still says 0.1.12); Codex bindings regenerated from 0.162.1; engines unchanged |
+| 2026-12-02 | v0.1.13 (`bc0f04da94`) | `0e8ed5c84d1f` | `native-runtime-0e8ed5c84d1f` | not cut over | 7,999 upstream commits; upstream now covers four fork commits (Codex server requests answered, partial answers, every file of a Codex patch, OpenCode 2.1 compaction decode); a fork commit reports 0.1.13 (the tag still says 0.1.12); Codex bindings regenerated from 0.162.1; Claude Code keeps its own entrypoint (upstream's t3-code label got a key's calls refused as out of credit); OpenCode goals paused only when active (2.2.5 refuses to pause a missing one); engines unchanged |
