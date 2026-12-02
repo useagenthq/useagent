@@ -39,7 +39,9 @@ import {
   enabledSchedulesPinningSkill,
   getSkillForOrg,
   resolveSkillSelection,
+  selectSkillList,
   updateSkillWithRevision,
+  type SkillListRecord,
   type SkillRecord,
 } from "./repo";
 
@@ -47,7 +49,7 @@ export const skillsRoutes = new Hono<AppEnv>();
 
 skillsRoutes.use("*", orgScope);
 
-function toSkill(s: SkillRecord) {
+function toSkillSummary(s: SkillListRecord) {
   return {
     id: s.id,
     org_id: s.orgId,
@@ -56,7 +58,6 @@ function toSkill(s: SkillRecord) {
     kind: s.kind,
     description: s.description,
     tags: s.tags,
-    sections: s.sections,
     // The skill's current immutable revision — the version a new run pins.
     current_version: s.currentVersion,
     // GitHub import provenance (null for hand-authored skills) — lets the UI
@@ -69,6 +70,10 @@ function toSkill(s: SkillRecord) {
     created_at: s.createdAt.toISOString(),
     updated_at: s.updatedAt.toISOString(),
   };
+}
+
+function toSkill(s: SkillRecord) {
+  return { ...toSkillSummary(s), sections: s.sections };
 }
 
 function coerceStringArray(v: unknown): string[] {
@@ -89,9 +94,9 @@ function coerceSections(v: unknown): SkillSections {
 // List skills for the active org (newest first). An optional `?kind=` filter
 // splits the shared substrate into its two product surfaces (Skills vs
 // Playbooks pages); omitted → every kind. An unknown kind yields an empty list.
-// `?view=library` drops the instruction `sections` from each row: an org with
-// hundreds of imported skills carries megabytes of section content the library
-// list never renders (the detail view fetches one skill by id instead).
+// `?view=library` does not read the instruction `sections`: an org with hundreds
+// of imported skills carries megabytes of section content the library list never
+// renders (the detail view fetches one skill by id instead).
 skillsRoutes.get("/", async (c) => {
   const kindParam = c.req.query("kind");
   const kindFilter =
@@ -131,19 +136,15 @@ skillsRoutes.get("/", async (c) => {
       })),
     });
   }
+  if (c.req.query("view") === "library") {
+    const rows = await selectSkillList(where);
+    return c.json({ skills: rows.map(toSkillSummary) });
+  }
   const rows = await db
     .select()
     .from(skills)
     .where(where)
     .orderBy(desc(skills.createdAt), desc(skills.id));
-  if (c.req.query("view") === "library") {
-    return c.json({
-      skills: rows.map((row) => {
-        const { sections: _sections, ...slim } = toSkill(row);
-        return slim;
-      }),
-    });
-  }
   return c.json({ skills: rows.map(toSkill) });
 });
 

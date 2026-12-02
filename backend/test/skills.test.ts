@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
-import { db } from "../src/db/client";
+import { client, db } from "../src/db/client";
 import { schedules, skillRevisions } from "../src/db/schema";
 import { createOrgSession, json, uid } from "./helpers";
 
@@ -200,7 +200,22 @@ describe("skills CRUD + run", () => {
     expect(created.body.source_repo).toBeNull();
     expect(created.body.source_path).toBeNull();
 
-    const library = await json<{ skills: any[] }>("/api/skills?view=library");
+    const capturedSql: string[] = [];
+    const previousDebug = client.options.debug;
+    const library = await (async () => {
+      client.options.debug = (_connectionId, sql) => capturedSql.push(sql);
+      try {
+        return await json<{ skills: any[] }>("/api/skills?view=library");
+      } finally {
+        client.options.debug = previousDebug;
+      }
+    })();
+    const skillSelects = capturedSql.filter(
+      (sql) => sql.startsWith("select ") && sql.includes(' from "skills"'),
+    );
+    expect(skillSelects.length).toBeGreaterThan(0);
+    for (const sql of skillSelects) expect(sql).not.toContain('"sections"');
+
     const slim = library.body.skills.find((s) => s.id === id);
     expect(slim).toBeTruthy();
     expect("sections" in slim).toBe(false);
@@ -209,6 +224,24 @@ describe("skills CRUD + run", () => {
     const full = await json<any>(`/api/skills/${id}`);
     expect(full.status).toBe(200);
     expect(full.body.sections.overview).toEqual(["a step"]);
+    const { sections: _sections, ...withoutSections } = full.body;
+    expect(slim).toEqual(withoutSections);
+    expect(Object.keys(slim)).toEqual([
+      "id",
+      "org_id",
+      "name",
+      "kind",
+      "description",
+      "tags",
+      "current_version",
+      "source_repo",
+      "source_path",
+      "source_sha",
+      "usage_count",
+      "last_run_at",
+      "created_at",
+      "updated_at",
+    ]);
 
     const missing = await json<any>(`/api/skills/${crypto.randomUUID()}`);
     expect(missing.status).toBe(404);

@@ -1,4 +1,4 @@
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, getTableColumns, sql, type SQL } from "drizzle-orm";
 import { db, type Executor } from "../db/client";
 import { bots, schedules, skillRevisions, skills, type SkillKind, type SkillSections } from "../db/schema";
 import { syncSkillToContextIndex } from "../context/projector";
@@ -14,7 +14,19 @@ import { formatSkillMarkdown, hashSkillContent, type SkillContent } from "./form
 // ---------------------------------------------------------------------------
 
 export type SkillRecord = typeof skills.$inferSelect;
+export type SkillListRecord = Omit<SkillRecord, "sections">;
 export type SkillRevisionRecord = typeof skillRevisions.$inferSelect;
+
+const { sections: _sections, ...skillListColumns } = getTableColumns(skills);
+
+/** List views that never render instructions use this so Postgres does not read the sections column. */
+export function selectSkillList(where: SQL | undefined) {
+  return db
+    .select(skillListColumns)
+    .from(skills)
+    .where(where)
+    .orderBy(desc(skills.createdAt), desc(skills.id));
+}
 
 export interface SkillCatalogEntry {
   id: string;
