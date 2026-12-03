@@ -29,9 +29,7 @@ import {
 } from "../skills/pins";
 import { resolveSkillSelection } from "../skills/repo";
 import { RunIntakeError } from "../resources/run-intake";
-import { RunAdmissionClosedError } from "../commands";
-import { SpendAllowanceExceededError } from "../runs/spend";
-import { SandboxMinutesExceededError } from "../runs/sandbox-minutes";
+import { runStartRefusalResponse } from "../runs/start-refusal";
 import { BotsDisabledError } from "../bots/rollout";
 import { RoutineOwnerError } from "../bots/owner";
 import { asOrgAdmin } from "../provider-connections/repo";
@@ -97,11 +95,15 @@ function publishAutomationChange(orgId: string, change: AutomationChange): void 
 }
 
 export class ScheduleServiceError extends Error {
-  readonly status: 400 | 402 | 403 | 404 | 409 | 413 | 503;
+  readonly status: 400 | 402 | 403 | 404 | 409 | 413 | 429 | 503;
   readonly body: Record<string, unknown>;
 
-  constructor(status: 400 | 402 | 403 | 404 | 409 | 413 | 503, body: Record<string, unknown>) {
-    super(String(body.error ?? "schedule_error"));
+  constructor(
+    status: 400 | 402 | 403 | 404 | 409 | 413 | 429 | 503,
+    body: Record<string, unknown>,
+    cause?: unknown,
+  ) {
+    super(String(body.error ?? "schedule_error"), { cause });
     this.status = status;
     this.body = body;
   }
@@ -617,11 +619,8 @@ async function fireSchedule(
         { error: error.code, ...error.diagnostic },
       );
     }
-    if (error instanceof RunAdmissionClosedError) {
-      throw new ScheduleServiceError(503, error.body);
-    }
-    if (error instanceof SpendAllowanceExceededError) throw new ScheduleServiceError(402, error.body);
-    if (error instanceof SandboxMinutesExceededError) throw new ScheduleServiceError(402, error.body);
+    const refusal = runStartRefusalResponse(error);
+    if (refusal) throw new ScheduleServiceError(refusal.status, refusal.body, error);
     throw error;
   }
   const { runId, firingRecorded } = fired;

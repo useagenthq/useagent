@@ -20,12 +20,8 @@ import {
   BotHomeThreadTakenError,
   acceptRunCommand,
   preflightRunCommandReplay,
-  RunAdmissionClosedError,
-  RunPromptTooLargeError,
   type RunCommandIntent,
 } from "../commands";
-import { FleetQueueLimitError } from "../fleet/intake";
-import { SandboxMinutesExceededError } from "./sandbox-minutes";
 import { runQueueView } from "../fleet/view";
 import {
   acceptInternalRunCommand,
@@ -73,7 +69,6 @@ import { resolveEngineForUser, sandboxLoginOffered } from "../engines/sandbox-lo
 import { registerRunCancelRoute } from "./cancel-route";
 import { registerSandboxReleaseRoute } from "./sandbox-release";
 import { parseProviderSessionBinding } from "@useagent/agent-harness/canonical";
-import { UploadClaimError } from "../uploads/repo";
 import { registerRunReadRoutes } from "./read-routes.js";
 import { registerExecutionGraphRoutes } from "./execution-graph-routes.js";
 import { registerProviderSessionRoutes } from "./provider-session-routes.js";
@@ -83,7 +78,7 @@ import { boundedRunPrompt, runAttachmentIds, runCreateBodyLimit, runMemoryScope,
 import { reasoningEffortSupportForRun, resolveReasoningEffort } from "./reasoning-effort";
 import { acceptExistingThreadFollowup, ThreadFollowupTargetError } from "./thread-followups";
 import { machineUnavailable, runLocationChoice } from "./run-location";
-import { SpendAllowanceExceededError } from "./spend";
+import { runStartRefusalResponse } from "./start-refusal";
 import { MAX_QUEUE, startRunEventStream } from "./run-events-stream";
 export type { RunCreateBody } from "./run-create-policy";
 export const runsRoutes = new Hono<AppEnv>();
@@ -289,9 +284,8 @@ export async function handleRunCreate(
           intent,
         });
   } catch (error) {
-    if (error instanceof RunAdmissionClosedError) {
-      return c.json(error.body, 503);
-    }
+    const refusal = runStartRefusalResponse(error);
+    if (refusal) return c.json(refusal.body, refusal.status);
     if (error instanceof ExpectedSandboxMismatchError) return c.json({ error: error.code }, 409);
     throw error;
   }
@@ -405,11 +399,9 @@ export async function handleRunCreate(
         ? await acceptInternalRunCommand({ ...commandInput, origin: options.origin })
         : await acceptRunCommand(commandInput);
   } catch (error) {
-    if (error instanceof RunPromptTooLargeError) {
-      return c.json({ error: error.code }, 413);
-    }
+    const refusal = runStartRefusalResponse(error);
+    if (refusal) return c.json(refusal.body, refusal.status);
     if (error instanceof PermissionModeUnsupportedError) return c.json({ error: error.code, engine: error.engine }, 400);
-    if (error instanceof UploadClaimError) return c.json({ error: "upload_unavailable" }, 409);
     if (error instanceof ThreadFollowupTargetError) return c.json({ error: error.code }, error.status);
     if (error instanceof ExpectedSandboxMismatchError) return c.json({ error: error.code }, 409);
     if (error instanceof BotHomeThreadTakenError) {
@@ -418,11 +410,6 @@ export async function handleRunCreate(
         409,
       );
     }
-    if (error instanceof RunAdmissionClosedError) return c.json(error.body, 503);
-    if (error instanceof SpendAllowanceExceededError || error instanceof SandboxMinutesExceededError) return c.json(error.body, 402);
-    // Durable per-org queue ceiling exceeded — the server-side fan-out authority.
-    if (error instanceof FleetQueueLimitError)
-      return c.json({ error: error.code, retryable: true, limit: error.limit }, 429);
     throw error;
   }
 

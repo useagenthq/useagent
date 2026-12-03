@@ -346,6 +346,40 @@ describe("schedules API", () => {
     expect(mine?.last_run_at).toBe(firing.fired_at);
   });
 
+  test("automation run-now answers 429 when the workspace queue is full", async () => {
+    const previousGlobal = process.env.FLEET_GLOBAL_MAX_ACTIVE_SANDBOXES;
+    const previousDepth = process.env.FLEET_ORG_MAX_QUEUE_DEPTH;
+    process.env.FLEET_GLOBAL_MAX_ACTIVE_SANDBOXES = "0";
+    process.env.FLEET_ORG_MAX_QUEUE_DEPTH = "1";
+    try {
+      const s = await createOrgSession("automation-full-queue");
+      const created = await createSchedule(s.cookies, {
+        name: "Queue-limited automation",
+        cron: "0 3 * * *",
+        prompt: "stay queued",
+        engine: "mock",
+      });
+      expect((await json(`/api/automations/${created.id}/run-now`, {
+        method: "POST",
+        cookies: s.cookies,
+      })).status).toBe(201);
+
+      const refused = await json<{ error: string; retryable: boolean; limit: number }>(
+        `/api/automations/${created.id}/run-now`,
+        { method: "POST", cookies: s.cookies },
+      );
+      expect(refused).toEqual({
+        status: 429,
+        body: { error: "fleet_queue_full", retryable: true, limit: 1 },
+      });
+    } finally {
+      if (previousGlobal === undefined) delete process.env.FLEET_GLOBAL_MAX_ACTIVE_SANDBOXES;
+      else process.env.FLEET_GLOBAL_MAX_ACTIVE_SANDBOXES = previousGlobal;
+      if (previousDepth === undefined) delete process.env.FLEET_ORG_MAX_QUEUE_DEPTH;
+      else process.env.FLEET_ORG_MAX_QUEUE_DEPTH = previousDepth;
+    }
+  });
+
   test("run-now fails before persistence when a linked resource is unavailable", async () => {
     const s = await createOrgSession("sched-resource-gate");
     const marker = crypto.randomUUID();

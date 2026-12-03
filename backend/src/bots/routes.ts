@@ -42,6 +42,7 @@ import {
   updateScheduleForOrg,
 } from "../schedules/service";
 import { isUuid } from "../util/uuid";
+import { runStartRefusalResponse } from "../runs/start-refusal";
 
 const MESSAGE_MAX = 20_000;
 // Every gateway-capable turn lists the org's bots for its prompt and the roster
@@ -387,6 +388,8 @@ function routineView(row: {
 }
 
 function scheduleError(error: unknown): Response | null {
+  const refusal = runStartRefusalResponse(error);
+  if (refusal) return Response.json(refusal.body, { status: refusal.status });
   return error instanceof ScheduleServiceError ? Response.json(error.body, { status: error.status }) : null;
 }
 
