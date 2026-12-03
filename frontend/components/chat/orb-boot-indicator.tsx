@@ -24,12 +24,7 @@ export function OrbBootIndicator({
 }) {
   const provisioning = engine === "daytona";
   const state: OrbState = status === "running" && provisioning ? "shaping" : "working";
-  const label =
-    status === "queued"
-      ? "Queued"
-      : provisioning
-        ? "Provisioning sandbox"
-        : `Booting ${engineLabel(engine)}`;
+  const label = bootIndicatorLabel(engine, status);
 
   // When this stage has not advanced for more than 2s during startup, tail the
   // label with whole-second elapsed time ("Booting OpenCode 4s") so a stalled
@@ -45,6 +40,11 @@ export function OrbBootIndicator({
       ariaLabel={`${label} - ${engineLabel(engine)}`}
     />
   );
+}
+
+export function bootIndicatorLabel(engine: EngineId, status: RunStatus): string {
+  if (status === "queued") return "Queued";
+  return engine === "daytona" ? "Starting the computer" : `Booting ${engineLabel(engine)}`;
 }
 
 /** Milliseconds the given stage has been the current one, ticked once a second.

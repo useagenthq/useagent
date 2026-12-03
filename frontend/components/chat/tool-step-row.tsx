@@ -30,7 +30,7 @@ type RowState = "running" | "done";
 
 /**
  * A single worklog step, rendered in the beautiful-ui trace grammar: a bold
- * leading verb (Read / Edit / Write / Run / Search / Subagent / Sandbox …), a
+ * leading verb (Read / Edit / Write / Run / Search / Subagent / Starting up), a
  * monospace target (basename or command), an optional derived `+adds -dels`, and
  * — when the step carries output or a prompt — a click-to-expand mono block.
  * Everything is re-derived from `code_json` on each render, so an in-place step

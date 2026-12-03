@@ -53,7 +53,7 @@ test("execution start is durable across delayed queue dispatch and replay", () =
   // Synthetic execution start; settled duration_ms can use a later worker timing origin.
   const accepted = { created_at: "2026-09-13T22:31:24.701Z" };
   const start = {
-    ...step(0, "task", "Preparing context and runtime", { phase: "preparing" }, "boot"),
+    ...step(0, "task", "Getting ready", { phase: "preparing" }, "boot"),
     created_at: "2026-09-13T22:34:48.724Z",
   };
   const running = { run: accepted, steps: [start, bash(1, "pwd", "call-1")] };

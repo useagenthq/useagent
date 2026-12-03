@@ -234,7 +234,7 @@ function knownToolCard(
 
 /** One task card for a tool call, or null for what a coworker would not
  *  mention: the boot and runtime chatter (`task` rows that are not subagents,
- *  such as "Preparing context", "Waiting for provider activity", "Context
+ *  such as "Getting ready", "Waiting for provider activity", "Context
  *  window updated") and the done marker. Pure and re-derived from the step on
  *  every revision, so the SAME id updates the card in place: in_progress while
  *  the call runs, complete or error once it settles. */
