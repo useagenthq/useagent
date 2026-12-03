@@ -25,8 +25,6 @@ export function ProviderConnectionsCard() {
   const connectedCount = views.filter(
     (view) => isActiveConnection(view.apiKey) || isActiveConnection(view.chatGptOAuth),
   ).length;
-  // Providers the server keys serve on the org's behalf; shown honestly next to
-  // the org's own connections so "0 connected" never reads as "nothing works".
   const deploymentCount = views.filter(
     (view) =>
       deploymentProviders?.[view.provider] === true &&
@@ -49,17 +47,19 @@ export function ProviderConnectionsCard() {
   return (
     <div className="flex flex-col gap-5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-2 text-body-2-regular text-text-secondary">
-          {connectedCount + deploymentCount > 0 ? (
-            <RiCheckboxCircleLine aria-hidden className="size-4 text-status-lime-text" />
-          ) : (
-            <RiCloseCircleLine aria-hidden className="size-4 text-foreground-icon-tertiary" />
-          )}
-          <span>
-            {connectedCount} of {views.length} providers connected
-            {deploymentCount > 0 ? `, ${deploymentCount} provided by this deployment` : ""}
-          </span>
-        </div>
+        {loading ? null : (
+          <div className="flex items-center gap-2 text-body-2-regular text-text-secondary">
+            {connectedCount + deploymentCount > 0 ? (
+              <RiCheckboxCircleLine aria-hidden className="size-4 text-status-lime-text" />
+            ) : (
+              <RiCloseCircleLine aria-hidden className="size-4 text-foreground-icon-tertiary" />
+            )}
+            <span>
+              {connectedCount} of {views.length} set up
+              {deploymentCount > 0 ? `, ${deploymentCount} included` : ""}.
+            </span>
+          </div>
+        )}
         <Button
           variant="secondary"
           size="xs"
@@ -80,7 +80,7 @@ export function ProviderConnectionsCard() {
       {loading ? (
         <div className="flex items-center gap-2 py-6 text-body-2-regular text-text-secondary">
           <RiLoader4Line aria-hidden className="size-4 animate-spin" />
-          Loading provider connections...
+          Loading model keys.
         </div>
       ) : (
         views.map((view) => (
@@ -98,7 +98,7 @@ export function ProviderConnectionsCard() {
 
       {error && connections.length > 0 ? (
         <p className="text-caption-1-regular text-status-yellow-text">
-          Refresh failed. Showing the last provider-connection snapshot.
+          Couldn't refresh. Showing the last loaded details.
         </p>
       ) : null}
     </div>

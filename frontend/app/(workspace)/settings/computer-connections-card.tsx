@@ -122,7 +122,7 @@ function ComputerSection({
       setApiKey("");
       await load();
     } catch {
-      setRevokeError(`Couldn't revoke the ${copy.name} connection.`);
+      setRevokeError(`Couldn't remove the ${copy.name} key.`);
     } finally {
       setRevoking(false);
     }
@@ -228,7 +228,7 @@ function ComputerSection({
                   disabled={revoking}
                   onClick={() => void revoke()}
                 >
-                  Revoke
+                  Remove key
                 </Button>
               ) : null}
               <Button

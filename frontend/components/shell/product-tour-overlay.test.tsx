@@ -17,7 +17,9 @@ test("the invitation can be declined and explains how to reopen the tour", () =>
 test("the introduction has four steps and uses plain words", () => {
   expect(TOUR_STEPS).toHaveLength(4);
   for (const step of TOUR_STEPS) {
-    expect(`${step.title} ${step.body}`).not.toMatch(/engine|artifacts|sandbox|write-only|—/i);
+    expect(`${step.title} ${step.body}`).not.toMatch(
+      /engine|artifacts|deployment|provider connection|sandbox|write-only|—/i,
+    );
   }
 });
 
@@ -37,5 +39,6 @@ test("Back appears after the first step and settings is offered only at the end"
   expect(last).toContain(">Back<");
   expect(last).toContain(">Done<");
   expect(last).toContain("Open settings");
-  expect(last).toContain("Provided by this deployment");
+  expect(last).toContain("marked &quot;Included, no key needed&quot;");
+  expect(last).toContain("is ready to use");
 });
