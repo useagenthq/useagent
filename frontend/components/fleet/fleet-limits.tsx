@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useOrgChanges } from "@/hooks/use-org-changes";
 import { backendFetch } from "@/lib/backend-fetch";
 import {
@@ -13,6 +13,19 @@ import { LimitsRow } from "./limits-row";
 
 const POLL_MS = 15_000;
 
+async function readSnapshot<T>(
+  request: Promise<Response>,
+  extract: (data: unknown) => T | null,
+): Promise<T | null> {
+  try {
+    const response = await request;
+    if (!response.ok) return null;
+    return extract(await response.json());
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Client wrapper for the Limits card (per-model token/cost burn + Daytona
  * footprint + fleet capacity / durable queue). The GET routes have no SSR seed,
@@ -22,24 +35,33 @@ const POLL_MS = 15_000;
 export function FleetLimits() {
   const [fleet, setFleet] = useState<FleetData | null>(null);
   const [capacity, setCapacity] = useState<CapacityData | null>(null);
+  const [fleetFailed, setFleetFailed] = useState(false);
+  const requestSequence = useRef(0);
+  const lastAppliedRequest = useRef(0);
 
   const loadFleet = useCallback(async (signal?: AbortSignal) => {
-    try {
-      const [fleetRes, capRes] = await Promise.all([
-        backendFetch("/api/fleet", { signal, cache: "no-store" }),
+    const request = ++requestSequence.current;
+    const [nextFleet, nextCapacity] = await Promise.all([
+      readSnapshot(backendFetch("/api/fleet", { signal, cache: "no-store" }), extractFleet),
+      readSnapshot(
         backendFetch("/api/fleet/capacity", { signal, cache: "no-store" }),
-      ]);
-      if (fleetRes.ok) {
-        const parsed = extractFleet(await fleetRes.json());
-        if (parsed) setFleet(parsed);
-      }
-      if (capRes.ok) {
-        const parsed = extractCapacity(await capRes.json());
-        if (parsed) setCapacity(parsed);
-      }
-    } catch {
-      // Transient failure — keep the last good snapshot.
+        extractCapacity,
+      ),
+    ]);
+
+    // Responses may land while newer reads are still pending. Apply each newer
+    // result once, but never let an older response replace one already applied.
+    if (request <= lastAppliedRequest.current) return;
+    lastAppliedRequest.current = request;
+
+    if (nextFleet) {
+      setFleet(nextFleet);
+      setFleetFailed(false);
+    } else {
+      setFleetFailed(true);
     }
+
+    if (nextCapacity) setCapacity(nextCapacity);
   }, []);
 
   useOrgChanges((change) => {
@@ -56,5 +78,12 @@ export function FleetLimits() {
     };
   }, [loadFleet]);
 
-  return <LimitsRow fleet={fleet} capacity={capacity} />;
+  return (
+    <LimitsRow
+      fleet={fleet}
+      capacity={capacity}
+      loadFailed={fleetFailed}
+      onRetry={() => void loadFleet()}
+    />
+  );
 }

@@ -12,6 +12,16 @@ import { envelope, primaryRepo, toRunStatus, type RunStatus } from '@/lib/runs';
 
 export type { RunStatus };
 
+/** Only the two list shapes accepted by extractRuns are successful reads. */
+export function runsReadFailed(data: unknown): boolean {
+  if (Array.isArray(data)) return false;
+  return !(
+    data != null &&
+    typeof data === "object" &&
+    Array.isArray((data as Record<string, unknown>).runs)
+  );
+}
+
 /** The slim run shape the dashboard needs (steps/trace are irrelevant here). */
 export interface DashRun {
   id: string;

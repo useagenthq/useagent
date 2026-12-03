@@ -5,6 +5,7 @@ import {
   extractDashboardSummary,
   extractRuns,
   recentRuns,
+  runsReadFailed,
 } from "@/components/dashboard/dashboard-data";
 import { DashboardLiveRefresh } from "@/components/dashboard/dashboard-live-refresh";
 import {
@@ -22,6 +23,7 @@ import {
   groupIntoLanes,
 } from "@/components/fleet/fleet-lanes-data";
 import { FleetLimits } from "@/components/fleet/fleet-limits";
+import { BackendUnreachable } from "@/components/shared/backend-unreachable";
 import { backendFetch } from "@/lib/backend-fetch";
 import { compactNumber } from "@/utils/format";
 
@@ -95,6 +97,7 @@ async function DashboardSummary() {
 
 export default async function DashboardPage() {
   const runsData = await getJson("/api/runs?view=summary&all=1&limit=1000&include_active=1");
+  const runsFailed = runsReadFailed(runsData);
 
   const runs = extractRuns(runsData);
 
@@ -127,13 +130,19 @@ export default async function DashboardPage() {
           <FleetLimits />
         </section>
 
-        <RecentRunsTable runs={recent} />
+        {runsFailed ? (
+          <BackendUnreachable />
+        ) : (
+          <>
+            <RecentRunsTable runs={recent} />
 
-        {/* Tallest section last so the day-to-day cards stay above the fold. */}
-        <section className="flex flex-col gap-3">
-          <h2 className="text-headline-medium text-text-primary">Fleet by project</h2>
-          <Fleet lanes={lanes} stats={fleetStats} />
-        </section>
+            {/* Tallest section last so the day-to-day cards stay above the fold. */}
+            <section className="flex flex-col gap-3">
+              <h2 className="text-headline-medium text-text-primary">Fleet by project</h2>
+              <Fleet lanes={lanes} stats={fleetStats} />
+            </section>
+          </>
+        )}
       </div>
     </>
   );

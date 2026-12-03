@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { extractDashboardSummary, recentRuns, type DashRun } from "./dashboard-data";
+import {
+  extractDashboardSummary,
+  recentRuns,
+  runsReadFailed,
+  type DashRun,
+} from "./dashboard-data";
 
 function run(id: string, createdAt: string): DashRun {
   return {
@@ -15,6 +20,16 @@ function run(id: string, createdAt: string): DashRun {
 }
 
 describe("recent dashboard runs", () => {
+  test("distinguishes a failed read from successful empty and populated snapshots", () => {
+    expect(runsReadFailed(null)).toBe(true);
+    expect(runsReadFailed({ error: "x" })).toBe(true);
+    expect(runsReadFailed({ items: [] })).toBe(true);
+    expect(runsReadFailed("not a runs response")).toBe(true);
+    expect(runsReadFailed({ runs: [] })).toBe(false);
+    expect(runsReadFailed([])).toBe(false);
+    expect(runsReadFailed({ runs: [run("run-1", "2026-08-22T00:00:00Z")] })).toBe(false);
+  });
+
   test("sorts newest first and bounds the client payload", () => {
     expect(
       recentRuns(
