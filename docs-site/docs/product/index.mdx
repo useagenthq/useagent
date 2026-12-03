@@ -11,8 +11,9 @@ power a product with real screens. Those screens fall into three tiers.
 
 <CardGroup cols={3}>
   <Card title="Start a task" icon="square-pen">
-    The composer at `/agent/new`. Pick an engine, model, memory scope, and
-    repositories, attach files, and start a run or a direct conversation.
+    The composer at `/agent/new`. Pick an engine, model, and repositories,
+    attach files, and start a run. Chat is one of the engine choices. New
+    threads send `memory_scope: "org"`; replies inherit their thread's scope.
   </Card>
   <Card title="Watch it run" icon="activity">
     The session view at `/session/:id`. A live timeline plus a side rail of
@@ -29,7 +30,7 @@ power a product with real screens. Those screens fall into three tiers.
 
 | Route | What it is |
 | --- | --- |
-| `/agent/new` | The task composer. Start a run or a direct conversation. |
+| `/agent/new` | The New thread composer. Choose Chat or a sandbox-backed engine to start a run. |
 | `/session/:id` | The thread view for a live or settled run. |
 | `/dashboard` | The workspace hub: recent runs, activity, fleet lanes, usage limits. |
 | `/bots`, `/bots/:id` | Named agent presets, home threads, routines, and handoff history. |

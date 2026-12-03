@@ -62,10 +62,9 @@ Every arrow is a real `file:` dependency in a `package.json`; the dashed arrows 
 
 ## Notable product surfaces
 
-- `frontend/app/page.tsx` is the lightweight chat surface. It streams answers over
-  SSE with read-only knowledge, wiki, and memory retrieval cited inline, and can
-  promote a chat into a full agent run.
-- `frontend/app/(workspace)/agent/new/page.tsx` is the task composer that starts agent runs.
+- `frontend/app/page.tsx` redirects `/` to New thread at `/agent/new`.
+- `frontend/app/(workspace)/agent/new/new-task-composer.tsx` is the composer that
+  starts runs. Chat is one of its engine choices and runs without a sandbox.
 - `frontend/app/session/(thread)/[id]/page.tsx` is the thread view for a live or
   settled run, rendering the canonical event log through one vendored session
   grammar.

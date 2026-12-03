@@ -94,7 +94,7 @@ streaming](/concepts/events-and-streaming).
 | GET | `/api/runs/changes` | Org-change invalidations (IDs only, no payloads). |
 | GET | `/api/runs/:rootRunId/thread-events` | Thread-scoped aggregate of every run in a conversation. |
 | GET | `/api/runs/:id/events` | Per-run trace (legacy rollback path). |
-| POST | `/api/chat` | Chat completion tokens. |
+| POST | `/api/chat` | Chat completion tokens. A rollback fallback: the app sends Chat turns through `POST /api/runs`. |
 | WS | `/api/runs/:id/terminal` | Sandbox PTY (xterm bridge). |
 | WS | `/api/desktop-proxy/:threadId/websockify` | noVNC desktop RFB stream. |
 
