@@ -187,13 +187,141 @@ function importSlideDimension(value: string | undefined): number | null {
   return Number.isSafeInteger(parsed) && parsed >= 914_400 && parsed <= 51_206_400 ? parsed : null;
 }
 
-function importXfrm(
-  spXml: string,
-): { readonly x: number; readonly y: number; readonly cx: number; readonly cy: number } | null {
+interface ImportXfrm {
+  readonly x: number;
+  readonly y: number;
+  readonly cx: number;
+  readonly cy: number;
+}
+
+function importXfrmParts(spXml: string): {
+  readonly off: Pick<ImportXfrm, "x" | "y"> | null;
+  readonly ext: Pick<ImportXfrm, "cx" | "cy"> | null;
+} {
   const off = /<a:off x="(-?\d+)" y="(-?\d+)"\s*\/>/.exec(spXml);
   const ext = /<a:ext cx="(\d+)" cy="(\d+)"\s*\/>/.exec(spXml);
-  if (!off || !ext) return null;
-  return { x: Number(off[1]), y: Number(off[2]), cx: Number(ext[1]), cy: Number(ext[2]) };
+  return {
+    off: off ? { x: Number(off[1]), y: Number(off[2]) } : null,
+    ext: ext ? { cx: Number(ext[1]), cy: Number(ext[2]) } : null,
+  };
+}
+
+function importXfrm(spXml: string): ImportXfrm | null {
+  const { off, ext } = importXfrmParts(spXml);
+  return off && ext ? { ...off, ...ext } : null;
+}
+
+interface ImportPlaceholder {
+  readonly xml: string;
+  readonly idx?: string;
+  readonly type?: string;
+}
+
+function importPlaceholder(spXml: string): ImportPlaceholder | null {
+  const ph = /<p:ph\b([^>]*)\/?\s*>/.exec(spXml)?.[1];
+  if (ph === undefined) return null;
+  const idx = /\bidx="([^"]+)"/.exec(ph)?.[1];
+  const type = /\btype="([^"]+)"/.exec(ph)?.[1];
+  return {
+    xml: spXml,
+    ...(idx !== undefined ? { idx } : {}),
+    ...(type !== undefined ? { type } : {}),
+  };
+}
+
+function importPlaceholderType(type: string | undefined): string {
+  return type ?? "obj";
+}
+
+function importPlaceholderShapes(xml: string): ImportPlaceholder[] {
+  return [...xml.matchAll(/<p:sp>([\s\S]*?)<\/p:sp>/g)]
+    .map((match) => importPlaceholder(match[1] ?? ""))
+    .filter((placeholder): placeholder is ImportPlaceholder => placeholder !== null);
+}
+
+function importPlaceholderTypesMatch(
+  left: string | undefined,
+  right: string | undefined,
+): boolean {
+  const leftType = importPlaceholderType(left);
+  const rightType = importPlaceholderType(right);
+  const leftIsTitle = leftType === "title" || leftType === "ctrTitle";
+  const rightIsTitle = rightType === "title" || rightType === "ctrTitle";
+  return leftIsTitle || rightIsTitle ? leftIsTitle && rightIsTitle : leftType === rightType;
+}
+
+function matchSlidePlaceholder(
+  placeholder: ImportPlaceholder,
+  candidates: readonly ImportPlaceholder[],
+): ImportPlaceholder | undefined {
+  if (placeholder.idx !== undefined) {
+    const byIdx = candidates.find((candidate) => candidate.idx === placeholder.idx);
+    if (byIdx) return byIdx;
+  }
+  const byType = candidates.filter((candidate) =>
+    importPlaceholderTypesMatch(placeholder.type, candidate.type)
+  );
+  return byType.length === 1 ? byType[0] : undefined;
+}
+
+function masterPlaceholderGroup(type: string | undefined): string {
+  const placeholderType = importPlaceholderType(type);
+  if (placeholderType === "title" || placeholderType === "ctrTitle") return "title";
+  if (["dt", "ftr", "sldNum", "hdr"].includes(placeholderType)) return placeholderType;
+  return "body";
+}
+
+function matchMasterPlaceholder(
+  layoutPlaceholder: ImportPlaceholder,
+  candidates: readonly ImportPlaceholder[],
+): ImportPlaceholder | undefined {
+  const group = masterPlaceholderGroup(layoutPlaceholder.type);
+  return candidates.find((candidate) => masterPlaceholderGroup(candidate.type) === group);
+}
+
+function importsOnlyWithOwnXfrm(type: string | undefined): boolean {
+  return ["dt", "ftr", "sldNum", "hdr"].includes(importPlaceholderType(type));
+}
+
+function defaultPlaceholderXfrm(
+  type: string | undefined,
+  slideWidth: number,
+  slideHeight: number,
+): ImportXfrm {
+  const placeholderType = importPlaceholderType(type);
+  const title = placeholderType === "title" || placeholderType === "ctrTitle";
+  const subtitle = placeholderType === "subTitle";
+  const x = title ? 0.05 : 0.1;
+  const y = title ? 0.05 : subtitle ? 0.25 : 0.3;
+  const w = title ? 0.9 : 0.8;
+  const h = title ? 0.2 : subtitle ? 0.2 : 0.55;
+  return {
+    x: Math.round(slideWidth * x),
+    y: Math.round(slideHeight * y),
+    cx: Math.round(slideWidth * w),
+    cy: Math.round(slideHeight * h),
+  };
+}
+
+function importPlaceholderXfrm(
+  slidePlaceholder: ImportPlaceholder,
+  layoutPlaceholder: ImportPlaceholder | undefined,
+  masterPlaceholder: ImportPlaceholder | undefined,
+  slideWidth: number,
+  slideHeight: number,
+): ImportXfrm {
+  const fallback = defaultPlaceholderXfrm(slidePlaceholder.type, slideWidth, slideHeight);
+  const slide = importXfrmParts(slidePlaceholder.xml);
+  const layout = importXfrmParts(layoutPlaceholder?.xml ?? "");
+  const master = importXfrmParts(masterPlaceholder?.xml ?? "");
+  const off = slide.off ?? layout.off ?? master.off ?? fallback;
+  const ext = slide.ext ?? layout.ext ?? master.ext ?? fallback;
+  return {
+    x: off.x,
+    y: off.y,
+    cx: ext.cx,
+    cy: ext.cy,
+  };
 }
 
 /** Concatenate a text body's paragraphs into block text (one line per <a:p>). */
@@ -212,8 +340,9 @@ function importShapeBlock(
   id: string,
   slideWidth: number,
   slideHeight: number,
+  inheritedXfrm?: ImportXfrm,
 ): DeckBlock | null {
-  const xf = importXfrm(spXml);
+  const xf = importXfrm(spXml) ?? inheritedXfrm ?? null;
   if (!xf) return null;
   const geometry = {
     x: importClamp(importPercent(xf.x, slideWidth), -20, 120),
@@ -320,6 +449,85 @@ function resolveMediaPath(target: string): string {
   return cleaned.startsWith("../") ? `ppt/${cleaned.slice(3)}` : `ppt/slides/${cleaned}`;
 }
 
+function resolveRelatedPartPath(partPath: string, target: string): string {
+  const segments = target.startsWith("/") ? [] : partPath.split("/").slice(0, -1);
+  for (const segment of target.replace(/^\/+/, "").split("/")) {
+    if (!segment || segment === ".") continue;
+    if (segment === "..") segments.pop();
+    else segments.push(segment);
+  }
+  return segments.join("/");
+}
+
+async function relatedPartPath(
+  zip: JSZip,
+  partPath: string,
+  relationshipType: string,
+): Promise<string | undefined> {
+  const relsPath = partPath.replace(/([^/]+)$/, "_rels/$1.rels");
+  const xml = await zip.file(relsPath)?.async("string");
+  if (!xml) return undefined;
+  for (const rel of xml.matchAll(/<Relationship\b[^>]*?\/?\s*>/g)) {
+    const segment = rel[0];
+    const type = /\bType="([^"]+)"/.exec(segment)?.[1];
+    const target = /\bTarget="([^"]+)"/.exec(segment)?.[1];
+    if (target && type?.endsWith(`/${relationshipType}`)) {
+      return resolveRelatedPartPath(partPath, target);
+    }
+  }
+  return undefined;
+}
+
+async function importPlaceholderParents(
+  zip: JSZip,
+  slideFile: string,
+  cache: {
+    readonly layouts: Map<string, readonly ImportPlaceholder[] | null>;
+    readonly masters: Map<string, readonly ImportPlaceholder[] | null>;
+  },
+): Promise<{
+  readonly layout: readonly ImportPlaceholder[];
+  readonly master: readonly ImportPlaceholder[];
+}> {
+  let layoutPath: string | undefined;
+  try {
+    layoutPath = await relatedPartPath(zip, slideFile, "slideLayout");
+  } catch {
+    return { layout: [], master: [] };
+  }
+  if (!layoutPath) return { layout: [], master: [] };
+  let layout = cache.layouts.get(layoutPath);
+  if (layout === undefined) {
+    try {
+      const xml = await zip.file(layoutPath)?.async("string");
+      layout = xml ? importPlaceholderShapes(xml) : null;
+    } catch {
+      layout = null;
+    }
+    cache.layouts.set(layoutPath, layout);
+  }
+  if (layout === null) return { layout: [], master: [] };
+
+  let masterPath: string | undefined;
+  try {
+    masterPath = await relatedPartPath(zip, layoutPath, "slideMaster");
+  } catch {
+    return { layout, master: [] };
+  }
+  if (!masterPath) return { layout, master: [] };
+  let master = cache.masters.get(masterPath);
+  if (master === undefined) {
+    try {
+      const xml = await zip.file(masterPath)?.async("string");
+      master = xml ? importPlaceholderShapes(xml) : null;
+    } catch {
+      master = null;
+    }
+    cache.masters.set(masterPath, master);
+  }
+  return { layout, master: master ?? [] };
+}
+
 /** Map a slide's image relationship ids to their media zip paths. */
 async function slideImageRels(zip: JSZip, slideFile: string): Promise<Map<string, string>> {
   const relsPath = slideFile.replace(/([^/]+)$/, "_rels/$1.rels");
@@ -414,15 +622,45 @@ export async function extractPptxDeck(bytes: Uint8Array): Promise<PptxImportResu
   const slides: DeckSlide[] = [];
   const images: PptxImportImage[] = [];
   const imageBudget = { remaining: MAX_IMPORT_IMAGES };
+  const placeholderCache = {
+    layouts: new Map<string, readonly ImportPlaceholder[] | null>(),
+    masters: new Map<string, readonly ImportPlaceholder[] | null>(),
+  };
   let textBlockCount = 0;
   for (let index = 0; index < slideFiles.length; index += 1) {
     const slideFile = slideFiles[index]!;
     const xml = await zip.file(slideFile)?.async("string");
     if (!xml) continue;
+    const placeholderParents = xml.includes("<p:ph")
+      ? await importPlaceholderParents(zip, slideFile, placeholderCache)
+      : { layout: [], master: [] };
     const shapes = [...xml.matchAll(/<p:sp>([\s\S]*?)<\/p:sp>/g)];
     const blocks: DeckBlock[] = [];
     for (let s = 0; s < shapes.length; s += 1) {
-      const block = importShapeBlock(shapes[s]![1] ?? "", `slide-${index + 1}-block-${s + 1}`, slideWidth, slideHeight);
+      const shapeXml = shapes[s]![1] ?? "";
+      const slidePlaceholder = importPlaceholder(shapeXml);
+      const layoutPlaceholder = slidePlaceholder
+        ? matchSlidePlaceholder(slidePlaceholder, placeholderParents.layout)
+        : undefined;
+      const masterPlaceholder = layoutPlaceholder
+        ? matchMasterPlaceholder(layoutPlaceholder, placeholderParents.master)
+        : undefined;
+      const inheritedXfrm = slidePlaceholder && !importsOnlyWithOwnXfrm(slidePlaceholder.type)
+        ? importPlaceholderXfrm(
+          slidePlaceholder,
+          layoutPlaceholder,
+          masterPlaceholder,
+          slideWidth,
+          slideHeight,
+        )
+        : undefined;
+      const block = importShapeBlock(
+        shapeXml,
+        `slide-${index + 1}-block-${s + 1}`,
+        slideWidth,
+        slideHeight,
+        inheritedXfrm,
+      );
       if (!block) continue;
       blocks.push(block);
       if (block.type === "heading" || block.type === "text") textBlockCount += 1;
