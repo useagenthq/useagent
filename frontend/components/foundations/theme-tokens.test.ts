@@ -9,7 +9,29 @@ type TokenMap = Record<string, string>;
 const fixtureRoot = process.env.THEME_TOKENS_FIXTURE_ROOT;
 const fixtureUrl = (rel: string): URL =>
   fixtureRoot ? pathToFileURL(resolve(fixtureRoot, rel)) : new URL(`../../${rel}`, import.meta.url);
-const globals = readFileSync(fixtureUrl("app/globals.css"), "utf8");
+export const THEME_FILES = [
+  "light",
+  "dark",
+  "dusk",
+  "aura",
+  "harbor",
+  "phosphor",
+  "sakura",
+  "slate",
+  "ember",
+  "neobrutal",
+  "phosphor-light",
+  "sakura-night",
+] as const;
+const themeFiles = THEME_FILES.map((theme) => ({
+  theme,
+  source: readFileSync(fixtureUrl(`styles/themes/${theme}.css`), "utf8"),
+}));
+const globalsBase = readFileSync(fixtureUrl("app/globals.css"), "utf8");
+const globals = [
+  ...themeFiles.map(({ source }) => source),
+  globalsBase,
+].join("\n");
 const themeCss = readFileSync(fixtureUrl("styles/theme.css"), "utf8");
 const tailwindThemeCss = readFileSync(fixtureUrl("node_modules/tailwindcss/theme.css"), "utf8");
 const readSource = (rel: string): string => readFileSync(fixtureUrl(rel), "utf8");
@@ -157,6 +179,27 @@ const tokensForTheme = (selector: ":root" | string): TokenMap => {
 };
 
 describe("shared theme tokens", () => {
+  test("every theme token file exists and contributes its token blocks", () => {
+    expect(themeFiles).toHaveLength(THEME_FILES.length);
+    expect(THEME_FILES.toSorted()).toEqual(
+      THEME_OPTIONS.map(({ value }) => value).toSorted(),
+    );
+    expect(
+      [...globalsBase.matchAll(/@import '\.\.\/styles\/themes\/([\w-]+)\.css';/g)].map(
+        (match) => match[1],
+      ),
+    ).toEqual([...THEME_FILES]);
+    for (const { theme, source } of themeFiles) {
+      expect(source.length, `${theme}.css must not be empty`).toBeGreaterThan(0);
+      const selector = theme === "light" ? ":root" : `.${theme}`;
+      expect(source.match(new RegExp(`${selector.replace(".", "\\.")}\\s*[,\\{]`, "g"))?.length ?? 0, `${theme}.css blocks`).toBeGreaterThanOrEqual(1);
+      if (theme !== "light") {
+        expect(source.match(new RegExp(`\\.${theme}\\s*\\{`, "g"))?.length ?? 0, `${theme}.css ramp and overlay`).toBeGreaterThanOrEqual(2);
+      }
+    }
+    expect(themeFiles[0]?.source).toContain(":root,\n  .theme-light {");
+  });
+
   test("ghost buttons stay unfilled and readable in every theme", () => {
     const namedOverlays = namedOverlaySelectors();
     const ghostTokens = {

@@ -65,7 +65,7 @@ The app runs on a light-first token architecture:
 - **`:root` holds the light token set.** The `dark`, `dusk`, `aura`, `harbor`,
   `phosphor`, `phosphor-light`, `sakura`, `sakura-night`, `slate`, `ember`, and
   `neobrutal` theme classes override semantic slots, so a component never keys
-  on a theme name (`frontend/app/globals.css`). The picker label Dark uses
+  on a theme name (`frontend/styles/themes/<theme>.css`). The picker label Dark uses
   `harbor`, while Midnight uses `dark`.
 - **Primitives live in `frontend/styles/theme.css`.** An accent ramp
   (`--color-accent-50` through `-950`) defaults to the blue primitive at
