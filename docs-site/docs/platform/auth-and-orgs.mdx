@@ -13,13 +13,35 @@ backend, not trusted from the client.
 
 `/login` and `/signup` go through the better-auth surface mounted at
 `/api/auth/*` (`GET` and `POST`), which owns sessions, email/password sign-in,
-and the organization plugin. Google social sign-in is env-gated: it is offered
+and the organization plugin. The sign-in page reads its options from the public
+`GET /api/auth/provider-config` route instead of `/api/config`. `google` says
+whether to show Google sign-in and `emailPassword` is always `true`; `oidc` is
+`{label}` when an OpenID Connect button is available and `null` otherwise;
+`allowDevOrg` reports whether unauthenticated dev access is open;
+`invitationEmail` says whether invitations are mailed; and `signup` is
+`{inviteCode, domains}` when open sign-up is on (`SIGNUP_OPEN` with mail
+configured; an empty `domains` list admits any domain) and `null` otherwise. A
+non-production deployment in dev mode also allows sign-up while `signup` is
+`null`. Google social sign-in is offered
 only when both `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set. Sign-in
-through your own OpenID Connect provider is gated the same way (see
-[Single sign-on with OpenID Connect](#single-sign-on-with-openid-connect)).
-`GET /api/auth/provider-config` advertises which methods are enabled
-(`google`, `oidc: { label }` or `null`, `emailPassword`), so the UI renders the
-right affordances without probing.
+through your own OpenID Connect provider is gated the same way (see [Single
+sign-on with OpenID Connect](#single-sign-on-with-openid-connect)).
+
+For example, an open deployment limited to one email domain can answer:
+
+```json
+{
+  "google": true,
+  "oidc": null,
+  "emailPassword": true,
+  "allowDevOrg": false,
+  "invitationEmail": true,
+  "signup": {
+    "inviteCode": false,
+    "domains": ["example.com"]
+  }
+}
+```
 
 Self-service account creation is closed by default. Signup is refused for
 email/password, Google and OpenID Connect whenever verified dev mode is off,
