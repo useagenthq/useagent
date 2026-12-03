@@ -13,10 +13,6 @@ import { isPermissionMode, PermissionModeUnsupportedError } from "../engines/per
 import { productChildThreadsEnabled, threadRelationshipsEnabled } from "./thread-relationship-switch";
 import { pumpThread } from "../worker";
 import { runQueueView } from "../fleet/view";
-import { RunPromptTooLargeError } from "../commands/prompt-policy";
-import { RunAdmissionClosedError } from "../commands/admission";
-import { SandboxMinutesExceededError } from "./sandbox-minutes";
-import { FleetQueueLimitError } from "../fleet/intake";
 import { and, desc, eq } from "drizzle-orm";
 import { db } from "../db/client";
 import { agentExecutions, finishedWorkReceipts, runs } from "../db/schema";
@@ -27,11 +23,10 @@ import {
   CHILD_CONTEXT_MAX_CHARS,
   CHILD_TRANSCRIPT_EVENT_LIMIT,
 } from "./child-session-policy";
-import { UploadClaimError } from "../uploads/repo";
 import { loadCanonicalExecutionEvents } from "./canonical-events";
 import { strictOrgSecretRedactor } from "../secrets/store";
 import { listArtifactsForOrg } from "../artifacts/repo";
-import { SpendAllowanceExceededError } from "./spend";
+import { runStartRefusalResponse } from "./start-refusal";
 import { isUuid } from "../util/uuid";
 
 const CONTINUE_REFERENCE_LIMIT = 4;
@@ -261,8 +256,8 @@ routes.post("/:parentThreadId/continue-native-child", async (c) => {
       sourceExecutionId: source.execution.id,
     });
   } catch (error) {
-    if (error instanceof SpendAllowanceExceededError) return c.json(error.body, 402);
-    if (error instanceof SandboxMinutesExceededError) return c.json(error.body, 402);
+    const refusal = runStartRefusalResponse(error);
+    if (refusal) return c.json(refusal.body, refusal.status);
     throw error;
   }
   if (outcome.status === "conflict") return c.json({ error: "idempotency_key_reused" }, 409);
@@ -342,12 +337,8 @@ routes.post("/:threadId/messages", async (c) => {
     const queue = await runQueueView(accepted.runId);
     return c.json({ id: accepted.runId, status: queue?.state === "queued" ? "queued" : "running", queue }, 201);
   } catch (error) {
-    if (error instanceof RunPromptTooLargeError) return c.json({ error: error.code }, 413);
-    if (error instanceof UploadClaimError) return c.json({ error: "upload_unavailable" }, 409);
-    if (error instanceof RunAdmissionClosedError) return c.json(error.body, 503);
-    if (error instanceof SpendAllowanceExceededError) return c.json(error.body, 402);
-    if (error instanceof SandboxMinutesExceededError) return c.json(error.body, 402);
-    if (error instanceof FleetQueueLimitError) return c.json({ error: error.code, retryable: true, limit: error.limit }, 429);
+    const refusal = runStartRefusalResponse(error);
+    if (refusal) return c.json(refusal.body, refusal.status);
     if (error instanceof PermissionModeUnsupportedError) return c.json({ error: error.code, engine: error.engine }, 400);
     throw error;
   }

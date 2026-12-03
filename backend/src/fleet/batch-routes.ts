@@ -1,10 +1,7 @@
 import { idempotencyKeyRefusal, isReservedIdempotencyKey } from "../bots/handoff-keys";
 import { Hono } from "hono";
 import type { AppEnv } from "../http";
-import { RunAdmissionClosedError } from "../commands";
-import { SpendAllowanceExceededError } from "../runs/spend";
-import { SandboxMinutesExceededError } from "../runs/sandbox-minutes";
-import { FleetQueueLimitError } from "./intake";
+import { runStartRefusalResponse } from "../runs/start-refusal";
 import {
   FleetBatchIdempotencyConflictError,
   MAX_IDEMPOTENCY_KEY_LENGTH,
@@ -77,14 +74,8 @@ fleetBatchRoutes.post("/", async (c) => {
     if (error instanceof FleetBatchIdempotencyConflictError) {
       return c.json({ error: "idempotency_key_reused" }, 409);
     }
-    if (error instanceof FleetQueueLimitError) {
-      return c.json({ error: error.code, retryable: true, limit: error.limit }, 429);
-    }
-    if (error instanceof RunAdmissionClosedError) {
-      return c.json(error.body, 503);
-    }
-    if (error instanceof SpendAllowanceExceededError) return c.json(error.body, 402);
-    if (error instanceof SandboxMinutesExceededError) return c.json(error.body, 402);
+    const refusal = runStartRefusalResponse(error);
+    if (refusal) return c.json(refusal.body, refusal.status);
     if (error instanceof Error && error.message === "fleet_batch_idempotency_key_invalid") {
       return c.json(idempotencyKeyRefusal("idempotency_key_invalid", { maxLength: MAX_IDEMPOTENCY_KEY_LENGTH }), 400);
     }

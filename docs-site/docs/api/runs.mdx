@@ -56,9 +56,11 @@ to land on that turn.
 `reply_engine_mismatch`, `model_not_allowed`, or `invalid_command`; `404 parent
 run not found`; `401 authenticated user required for attachments`; `403
 engine_not_enabled` / `engine_not_ready` / `model_provider_not_ready` /
-`resource_unauthorized`; `409 idempotency_key_reused`
-/ `upload_unavailable`; `429` on the durable per-org queue ceiling; `503
-RunAdmissionClosedError` (`retryable: true`).
+`resource_unauthorized`; `402 spend_allowance_exceeded` (with `message`, `spent`,
+and `allowance`) or `402 sandbox_minutes_exceeded` (with `message`, `used`, and
+`cap`); `409 idempotency_key_reused` / `upload_unavailable`; `429` on the durable
+per-org queue ceiling; `503 run_admission_closed` (with `retryable: true` and
+`message`).
 
 ## Threads
 
@@ -108,6 +110,8 @@ invalid_body`, `400 reserved_idempotency_key`, `402 spend_allowance_exceeded`
 (with `message`, `spent`, and `allowance`), `402 sandbox_minutes_exceeded` (with
 `message`, `used`, and `cap`), `404 not_found`, `409
 idempotency_key_reused`, and `413 request_too_large`.
+`429 fleet_queue_full` includes `retryable: true` and `limit`. `503
+run_admission_closed` includes `retryable: true` and `message`.
 
 ## Realtime streams
 

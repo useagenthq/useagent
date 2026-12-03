@@ -14,15 +14,12 @@ import { orgScope } from "../middleware/org";
 import { isUuid } from "../util/uuid";
 import {
   acceptRunCommand,
-  RunPromptTooLargeError,
-  RunAdmissionClosedError,
   preflightRunCommandReplay,
   assertRunAdmissionOpen,
   type RunCommandIntent,
 } from "../commands";
 import { boundedRunPrompt, runCreateBodyLimit } from "../runs/run-create-policy";
-import { SpendAllowanceExceededError } from "../runs/spend";
-import { SandboxMinutesExceededError } from "../runs/sandbox-minutes";
+import { runStartRefusalResponse } from "../runs/start-refusal";
 import { defaultModelForEngine } from "../runs/model-policy";
 import {
   engineResolutionErrorBody,
@@ -280,9 +277,8 @@ skillsRoutes.post("/:id/run", runCreateBodyLimit, async (c) => {
     try {
       await assertRunAdmissionOpen();
     } catch (error) {
-      if (error instanceof RunAdmissionClosedError) {
-        return c.json(error.body, 503);
-      }
+      const refusal = runStartRefusalResponse(error);
+      if (refusal) return c.json(refusal.body, refusal.status);
       throw error;
     }
   }
@@ -347,13 +343,8 @@ skillsRoutes.post("/:id/run", runCreateBodyLimit, async (c) => {
       intent,
     });
   } catch (error) {
-    if (error instanceof RunPromptTooLargeError) {
-      return c.json({ error: error.code }, 413);
-    }
-    if (error instanceof RunAdmissionClosedError) {
-      return c.json(error.body, 503);
-    }
-    if (error instanceof SpendAllowanceExceededError) return c.json(error.body, 402);
+    const refusal = runStartRefusalResponse(error);
+    if (refusal) return c.json(refusal.body, refusal.status);
     throw error;
   }
   if (replay?.status === "conflict") {
@@ -420,14 +411,8 @@ skillsRoutes.post("/:id/run", runCreateBodyLimit, async (c) => {
       },
     });
   } catch (error) {
-    if (error instanceof RunPromptTooLargeError) {
-      return c.json({ error: error.code }, 413);
-    }
-    if (error instanceof RunAdmissionClosedError) {
-      return c.json(error.body, 503);
-    }
-    if (error instanceof SpendAllowanceExceededError) return c.json(error.body, 402);
-    if (error instanceof SandboxMinutesExceededError) return c.json(error.body, 402);
+    const refusal = runStartRefusalResponse(error);
+    if (refusal) return c.json(refusal.body, refusal.status);
     throw error;
   }
   if (accepted.status === "conflict") {

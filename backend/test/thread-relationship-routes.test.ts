@@ -8,6 +8,7 @@ import { CANONICAL_SCHEMA_VERSION } from "@useagent/agent-harness/canonical";
 import { persistCanonicalEvents } from "../src/runs/canonical-events";
 import { createArtifactRecord } from "../src/artifacts/repo";
 import { and, eq, sql } from "drizzle-orm";
+import { setRunAdmission } from "../src/commands/admission";
 
 const rolloutEnv = new Map<string, string | undefined>();
 beforeAll(() => {
@@ -208,6 +209,64 @@ describe("thread relationship routes", () => {
         text: "must not leak from another execution",
       },
     ]);
+
+    const previousGlobal = process.env.FLEET_GLOBAL_MAX_ACTIVE_SANDBOXES;
+    const previousDepth = process.env.FLEET_ORG_MAX_QUEUE_DEPTH;
+    process.env.FLEET_GLOBAL_MAX_ACTIVE_SANDBOXES = "0";
+    process.env.FLEET_ORG_MAX_QUEUE_DEPTH = "1";
+    try {
+      await json("/api/runs", {
+        method: "POST",
+        cookies: owner.cookies,
+        headers: { "Idempotency-Key": uid("continue-queue-filler") },
+        body: { prompt: "fill the queue", engine: "mock" },
+      });
+      const full = await json<{ error: string; retryable: boolean; limit: number }>(
+        `/api/threads/${childA.child.threadId}/continue-native-child`,
+        {
+          method: "POST",
+          cookies: owner.cookies,
+          body: { executionId: execution!.id, title: "Queue refusal", idempotencyKey: "continue-full-queue" },
+        },
+      );
+      expect(full).toEqual({
+        status: 429,
+        body: { error: "fleet_queue_full", retryable: true, limit: 1 },
+      });
+    } finally {
+      if (previousGlobal === undefined) delete process.env.FLEET_GLOBAL_MAX_ACTIVE_SANDBOXES;
+      else process.env.FLEET_GLOBAL_MAX_ACTIVE_SANDBOXES = previousGlobal;
+      if (previousDepth === undefined) delete process.env.FLEET_ORG_MAX_QUEUE_DEPTH;
+      else process.env.FLEET_ORG_MAX_QUEUE_DEPTH = previousDepth;
+    }
+
+    const admissionOperation = `continue-route:${crypto.randomUUID()}`;
+    await setRunAdmission({
+      open: false,
+      operationId: admissionOperation,
+      actor: "test",
+      reason: "route test",
+    });
+    try {
+      const closed = await json<{ error: string; retryable: boolean; message: string }>(
+        `/api/threads/${childA.child.threadId}/continue-native-child`,
+        {
+          method: "POST",
+          cookies: owner.cookies,
+          body: { executionId: execution!.id, title: "Admission refusal", idempotencyKey: "continue-admission-closed" },
+        },
+      );
+      expect(closed.status).toBe(503);
+      expect(closed.body).toMatchObject({ error: "run_admission_closed", retryable: true });
+    } finally {
+      await setRunAdmission({
+        open: true,
+        operationId: admissionOperation,
+        actor: "test",
+        reason: "route test cleanup",
+      });
+    }
+
     const continued = await json<{
       thread_id: string;
       replayed: boolean;
