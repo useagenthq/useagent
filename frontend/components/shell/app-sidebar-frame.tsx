@@ -70,7 +70,7 @@ function NavGroup({ route }: { route: Route }) {
     <Collapsible className="w-full" onOpenChange={setOpen} open={open}>
       <CollapsibleTrigger
         className={cn(
-          "flex w-full items-center gap-2 rounded-2lg px-2.5 py-1.5 text-body-2-medium transition-colors",
+          "flex w-full items-center gap-2 rounded-2lg px-2.5 py-1.5 text-body-2-medium outline-hidden transition-colors focus-visible:bg-background-secondary-hover focus-visible:text-text-primary focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-border-focus-ring",
           "text-text-secondary hover:bg-background-secondary-hover hover:text-text-primary",
         )}
       >
@@ -125,7 +125,7 @@ export function NavRoutes({ routes }: { routes: Route[] }) {
             ) : isCollapsed ? (
               <SidebarMenuButton
                 className={cn(
-                  "justify-center rounded-2lg",
+                  "justify-center rounded-2lg outline-hidden focus-visible:bg-background-secondary-hover focus-visible:text-text-primary focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-border-focus-ring",
                   route.active
                     ? "bg-background-secondary-hover text-text-primary"
                     : "text-text-secondary hover:bg-background-secondary-hover hover:text-text-primary",

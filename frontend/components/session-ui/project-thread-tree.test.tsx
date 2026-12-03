@@ -68,6 +68,14 @@ test("a project row toggles expansion while only its threads navigate", () => {
   expect(expanded).toContain('href="/session/r2"');
   expect(expanded).toContain('data-session-ui="thread-row"');
   expect(expanded).not.toContain('href="/agent'); // the row itself does not navigate
+  const folder = expanded.match(/<button[^>]*aria-expanded="true"[^>]*>/)?.[0] ?? "";
+  expect(folder).toContain("outline-hidden");
+  expect(folder).not.toContain("outline-none");
+  expect(folder).toContain("focus-visible:bg-background-secondary-hover");
+  expect(folder).toContain("focus-visible:text-text-primary");
+  expect(folder).toContain("focus-visible:ring-2");
+  expect(folder).toContain("focus-visible:ring-inset");
+  expect(folder).toContain("focus-visible:ring-border-focus-ring");
 
   const collapsed = renderTree([group()], { expanded: false });
   expect(collapsed).toContain('aria-expanded="false"');
@@ -111,6 +119,38 @@ test("product children render as nested accessible session links", () => {
   expect(html).toContain('aria-current="page"');
 });
 
+test("treeitem focus paints only that treeitem's direct rounded row", () => {
+  const html = renderTree([
+    group({
+      threads: [thread("root", "Parent", { children: [thread("child", "Child")] })],
+    }),
+  ]);
+  const treeitems = html.match(/<div role="treeitem"[^>]*>/g) ?? [];
+
+  expect(treeitems).toHaveLength(2);
+  for (const treeitem of treeitems) {
+    expect(treeitem).toContain("outline-hidden");
+    expect(treeitem).not.toContain("outline-none");
+    expect(treeitem).toContain(
+      "[&amp;:focus-visible&gt;*:first-child]:bg-background-secondary-hover",
+    );
+    expect(treeitem).toContain("[&amp;:focus-visible&gt;*:first-child]:text-text-primary");
+    expect(treeitem).toContain("[&amp;:focus-visible&gt;*:first-child]:ring-2");
+    expect(treeitem).toContain("[&amp;:focus-visible&gt;*:first-child]:ring-inset");
+    expect(treeitem).toContain("[&amp;:focus-visible&gt;*:first-child]:ring-border-focus-ring");
+    expect(treeitem).not.toContain(" focus-visible:bg-background-secondary-hover");
+    expect(treeitem).not.toContain(" focus-visible:text-text-primary");
+    expect(treeitem).not.toContain(" focus-visible:ring-2");
+    expect(treeitem).not.toContain(" focus-visible:ring-inset");
+  }
+  // Every focus surface and ring selector lands on each treeitem's first child:
+  // its own rounded thread row, never the expanded group that follows it.
+  const rowsRightAfterTreeitems =
+    html.match(/<div role="treeitem"[^>]*><div data-session-ui="thread-row"[^>]*>/g) ?? [];
+  expect(rowsRightAfterTreeitems).toHaveLength(2);
+  for (const row of rowsRightAfterTreeitems) expect(row).toContain("rounded-2lg");
+});
+
 test("live child insertion preserves roving focus on the existing selected row", () => {
   const before = [thread("root", "Root", { children: [thread("a", "A")] })];
   const after = [thread("root", "Root", { children: [thread("a", "A"), thread("b", "B")] })];
@@ -146,6 +186,14 @@ test("each project shows at most six threads until its own disclosure is expande
   expect(html.match(/data-session-ui="thread-row"/g) ?? []).toHaveLength(6);
   expect(html).toContain("Show 2 more");
   expect(html).not.toContain("Thread 6");
+  const showMore = html.match(/<button[^>]*>Show 2 more<\/button>/)?.[0] ?? "";
+  expect(showMore).toContain("outline-hidden");
+  expect(showMore).not.toContain("outline-none");
+  expect(showMore).toContain("focus-visible:bg-background-secondary-hover");
+  expect(showMore).toContain("focus-visible:text-text-primary");
+  expect(showMore).toContain("focus-visible:ring-2");
+  expect(showMore).toContain("focus-visible:ring-inset");
+  expect(showMore).toContain("focus-visible:ring-border-focus-ring");
 });
 
 test("native subagent rows nest under their parent thread as inspect-only links", () => {
