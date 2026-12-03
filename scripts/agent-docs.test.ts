@@ -32,6 +32,7 @@
  *
  * Diagram: the Repository map's package graph must draw every app and package
  * and every `file:` dependency between them (see packageGraphFacts).
+ * Configuration: the reference names every setting read in backend/src/env.ts and every sandbox provider src/plugin.ts (direct reads, reads through a named constant, credentialEnv and templateEnv).
  */
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -382,6 +383,58 @@ test("every `bun run` an agent doc names is a script of its package", () => {
   const misses = missingScripts();
   if (misses.length) console.log(`[agent-docs] fix the command or the script:\n${misses.join("\n")}`);
   expect(misses).toEqual([]);
+});
+
+/** Environment names read by the backend config file and sandbox plugins. */
+function configurationNames(): { envNames: string[]; pluginNames: string[]; plugins: string[] } {
+  const envPath = "backend/src/env.ts";
+  expect(files.has(envPath)).toBe(true);
+  const envSource = read(envPath);
+  const envNames = new Set<string>();
+  for (const pattern of [
+    /\bprocess\.env\.([A-Z][A-Z0-9_]*)/g,
+    /\bsource\.([A-Z][A-Z0-9_]*)/g,
+    /\benv\.([A-Z][A-Z0-9_]*)/g,
+    /\bfleetInt\("([A-Z][A-Z0-9_]*)"/g,
+  ]) {
+    for (const match of envSource.matchAll(pattern)) envNames.add(match[1]!);
+  }
+
+  const plugins = tracked
+    .filter((path) => /^packages\/sandbox-[^/]+\/src\/plugin\.ts$/.test(path))
+    .sort();
+  const pluginNames = new Set<string>();
+  for (const path of plugins) {
+    expect(files.has(path)).toBe(true);
+    const source = read(path);
+    for (const pattern of [
+      /\b(?:credentialEnv|templateEnv):\s*"([A-Z][A-Z0-9_]*)"/g,
+      /\b(?:env|process\.env)\.([A-Z][A-Z0-9_]*)/g,
+    ]) {
+      for (const match of source.matchAll(pattern)) pluginNames.add(match[1]!);
+    }
+    // Reads through a named constant: `const X_ENV = "NAME"` used as `env[X_ENV]`.
+    const constants = new Map(
+      [...source.matchAll(/\bconst ([A-Z][A-Z0-9_]*)\s*=\s*"([A-Z][A-Z0-9_]*)"/g)].map((m) => [m[1]!, m[2]!] as const),
+    );
+    for (const match of source.matchAll(/\benv\[([A-Z][A-Z0-9_]*)\]/g)) {
+      const name = constants.get(match[1]!);
+      if (name) pluginNames.add(name);
+    }
+  }
+  return { envNames: [...envNames].sort(), pluginNames: [...pluginNames].sort(), plugins };
+}
+
+test("the configuration reference names every backend and sandbox plugin setting", () => {
+  const pagePath = "docs-site/docs/getting-started/configuration.mdx";
+  const page = read(pagePath);
+  const found = configurationNames();
+  expect(found.envNames.length).toBeGreaterThanOrEqual(50);
+  expect(found.plugins.length).toBeGreaterThanOrEqual(4);
+  expect(found.pluginNames.length).toBeGreaterThanOrEqual(15);
+  const names = [...new Set([...found.envNames, ...found.pluginNames])].sort();
+  console.log(`[agent-docs] configuration settings (${names.length}): ${names.join(", ")}`);
+  for (const name of names) expect(page).toContain(`\`${name}\``);
 });
 
 /** The package graph on the Repository map page draws one box per app and

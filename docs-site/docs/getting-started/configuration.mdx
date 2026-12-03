@@ -1,0 +1,237 @@
+---
+title: Configuration reference
+description: Configure the UseAgent backend, gateway, sign-in, sandboxes, integrations, fleet limits, memory, and email.
+sidebar:
+  order: 3
+---
+
+This page lists every setting read in `backend/src/env.ts`, every setting read
+by the sandbox plugins, the gateway startup settings, and the named Cube,
+Slack OAuth, and GitHub connection settings described below. Most sandbox
+settings are read in each provider's plugin file; Cube reads most of its
+settings in `packages/sandbox-cube/src/provider.ts`.
+
+Some feature-specific settings read elsewhere are not listed yet, for example
+Redis or Valkey, artifact storage, upload scanning, runtime snapshots,
+OpenRouter, and the loopback operator bridge (`USEAGENT_OPERATOR_SECRET`, see
+Quickstart).
+
+The Gateway column says whether the gateway process can read the setting through
+the import tree that starts at `backend/src/gateway.ts` in
+`Dockerfile.gateway`. Yes can mean a value is read at process startup or only
+when a matching gateway route runs. No means that import tree does not reach the
+reader in the current code.
+
+Keep secrets in the deployment secret store or a private environment file. Do
+not put keys in source, logs, screenshots, docs, or shell history. Use obvious
+placeholders such as `{provider-api-key}` in examples, never text that looks like
+a real key. Give the backend and gateway only the secrets each process needs.
+
+## Database and auth
+
+| Variable | Default | What it changes | Gateway |
+| --- | --- | --- | --- |
+| `NODE_ENV` | `development` | Selects production fail-closed behavior when set to `production`. | Yes |
+| `USEAGENT_DEV_MODE` | On unless `NODE_ENV` is `production` | Enables development fallbacks. If it is set, only the exact string `true` turns it on. Every other explicit value, including `1`, turns it off. | Yes |
+| `ALLOW_DEV_ORG` | Follows dev mode | Allows requests without a session to use the seeded development organization. | Yes |
+| `DATABASE_URL` | `postgres://postgres@localhost:5432/useagent` | Selects the Postgres database used by the backend. The gateway uses `GATEWAY_DATABASE_URL` as its restricted `DATABASE_URL`. | Yes |
+| `PORT` | `3201` | Selects the backend HTTP port. The gateway listener uses `GATEWAY_PORT` instead. | Yes |
+| `FRONTEND_ORIGIN` | `http://localhost:3400` | Sets the browser origin and the base for links returned by trusted services. | Yes |
+| `BETTER_AUTH_URL` | `http://localhost:3201` | Sets the public Better Auth base URL and the backend origin used by runner links. | Yes |
+| `BETTER_AUTH_SECRET` | Insecure development value; required in production | Signs auth data. Use a strong, private value when dev mode is off. | Yes |
+| `SECRETS_ENCRYPTION_KEY` | Derived from the auth secret in development; required when dev mode is off | Encrypts stored organization secrets. It must contain at least 32 characters. | Yes |
+| `SECRETS_ENCRYPTION_PREVIOUS_KEYS` | none | Supplies a JSON string array of earlier encryption keys during rotation. Every key must contain at least 32 characters. | Yes |
+| `REQUIRE_SINGLE_BACKEND` | Off | Set to `1` or `true` to make a duplicate backend or an unavailable singleton guard stop startup. `0` and `false` turn strict enforcement off; another value stops with an error. | No |
+| `BETTER_AUTH_TRUSTED_ORIGINS` | none | Adds comma-separated HTTP or HTTPS browser origins accepted by Better Auth. | No |
+| `GOOGLE_CLIENT_ID` | none | Enables Google sign-in only when the matching client secret is also set. | No |
+| `GOOGLE_CLIENT_SECRET` | none | Completes Google sign-in configuration. Keep it secret. | No |
+| `OIDC_ISSUER` | none | Sets the HTTP or HTTPS OpenID Connect issuer. All three OIDC connection settings are needed. | No |
+| `OIDC_CLIENT_ID` | none | Sets the OpenID Connect client id. | No |
+| `OIDC_CLIENT_SECRET` | none | Sets the OpenID Connect client secret. Keep it secret. | No |
+| `OIDC_BUTTON_LABEL` | `SSO` | Changes the provider name shown on the sign-in button. | No |
+| `USEAGENT_PRIMARY_ORG_ID` | Falls back to `SLACK_DEFAULT_ORG_ID`, otherwise none | Names the organization that owns deployment-wide work and the shared GitHub connection. | Yes |
+
+`USEAGENT_DEV_MODE` is read by `backend/src/security/runtime-secrets.ts`. In
+production, leave development mode off, set a strong `BETTER_AUTH_SECRET` and
+an independent `SECRETS_ENCRYPTION_KEY`, keep any rotation keys in
+`SECRETS_ENCRYPTION_PREVIOUS_KEYS`, set `REQUIRE_SINGLE_BACKEND=true`, and do
+not enable `ALLOW_DEV_ORG`.
+
+## Gateway process
+
+The gateway checks these settings before it binds its port. Dedicated secrets
+must not match `BETTER_AUTH_SECRET` or one another. The Backend column says
+whether the full backend also needs or reads the setting.
+
+| Variable | Default | What it changes | Backend |
+| --- | --- | --- | --- |
+| `NODE_ENV` | `development` | Selects production gateway checks when it is `production`. | Yes |
+| `USEAGENT_DEV_MODE` | On unless `NODE_ENV` is `production` | If set, only the exact string `true` enables development behavior. | Yes |
+| `BETTER_AUTH_SECRET` | Insecure development value; required by the backend in production | The gateway compares its dedicated secrets with this value and rejects a match. | Yes |
+| `PROVIDER_GATEWAY_SECRET` | none | Signs provider gateway capabilities. It is required, must contain at least 32 characters, and must differ from the auth, tool, and encryption secrets. | Yes |
+| `TOOL_GATEWAY_SECRET` | none | Signs tool gateway capabilities. It is required, must contain at least 32 characters, and must differ from the auth, provider, and encryption secrets. | Yes |
+| `SECRETS_ENCRYPTION_KEY` | none for the gateway | Encrypts stored secrets. It is required, must contain at least 32 characters, and must differ from the auth and gateway signing secrets. | Yes |
+| `GATEWAY_DATABASE_URL` | none; required in production | Gives the gateway a restricted Postgres role and becomes its `DATABASE_URL`. | No; the backend uses `DATABASE_URL` |
+| `GATEWAY_PORT` | `3202` | Selects the gateway listener port. It must be a whole number from 1 through 65535. | No; the backend uses `PORT` |
+| `GATEWAY_PUBLIC_URL` | none | Sets the public tool gateway origin. If set, it must be an absolute, credential-free origin with no path, query, or fragment. HTTPS is required except for a local development address. | Yes |
+| `PROVIDER_GATEWAY_PUBLIC_URL` | none | Sets the public provider gateway origin under the same URL rules. If both public URL settings are set, they must resolve to the same origin. | Yes |
+| `USEAGENT_BIND_HOST` | `127.0.0.1` | Selects the network interface used by the gateway listener. | Yes; it also selects the backend listener interface |
+| `FRONTEND_ORIGIN` | `http://localhost:3400` | Sets the public link origin that the gateway reports at startup. | Yes |
+
+## Sign-up
+
+Open sign-up also needs account email delivery. The relevant code is in
+`backend/src/env.ts`.
+
+| Variable | Default | What it changes | Gateway |
+| --- | --- | --- | --- |
+| `SIGNUP_OPEN` | none | Set to `1` or `true` to allow self sign-up after email verification. Without working account email, the switch stays off. | No |
+| `SIGNUP_ALLOWED_DOMAINS` | Any domain | Limits open sign-up to a comma-separated list of email domains. | No |
+| `SIGNUP_INVITE_CODE` | none | Requires a shared code during open sign-up. Keep the code private. | No |
+
+## Engines and models
+
+| Variable | Default | What it changes | Gateway |
+| --- | --- | --- | --- |
+| `ENABLED_ENGINES` | Base engines `mock`, `opencode`, `daytona`, and `chat` | Adds comma-separated engine ids to the base set. Unknown ids are ignored. | Yes |
+
+Model credentials are normally managed through provider connections. This
+setting only controls which registered engines may run.
+
+## Fleet limits
+
+All fleet values are non-negative integers read by `fleetCapacityConfig` in
+`backend/src/env.ts`. Invalid values fall back to the stated default.
+
+| Variable | Default | What it changes | Gateway |
+| --- | --- | --- | --- |
+| `FLEET_GLOBAL_MAX_ACTIVE_SANDBOXES` | `5` | Caps active sandboxes across the deployment. | Yes |
+| `FLEET_ORG_MAX_ACTIVE_SANDBOXES` | `3` | Caps active sandboxes for one organization. | Yes |
+| `FLEET_ORG_MAX_QUEUE_DEPTH` | `40` | Caps queued work for one organization. | Yes |
+| `FLEET_MAX_DISPATCH_CONCURRENCY` | `4`, with a minimum of `1` | Caps concurrent dispatch attempts. | Yes |
+| `FLEET_SAFETY_MARGIN_PCT` | `15`, with a maximum of `90` | Reserves a percentage of declared host capacity. | Yes |
+| `FLEET_HOST_CPU_MILLICORES` | `12000` | Declares host CPU capacity for admission decisions. | Yes |
+| `FLEET_HOST_MEMORY_MIB` | `63488` | Declares host memory capacity in MiB. | Yes |
+| `FLEET_LEASE_TTL_MS` | `1200000` | Sets the sandbox capacity lease lifetime in milliseconds. | Yes |
+| `FLEET_SANDBOX_CPU_MILLICORES` | `2000` | Declares CPU reserved by a standard sandbox. | Yes |
+| `FLEET_SANDBOX_MEMORY_MIB` | `8192` | Declares memory reserved by a standard sandbox in MiB. | Yes |
+| `FLEET_DESKTOP_CPU_MILLICORES` | `4000` | Declares CPU reserved by a desktop sandbox. | Yes |
+| `FLEET_DESKTOP_MEMORY_MIB` | `16384` | Declares memory reserved by a desktop sandbox in MiB. | Yes |
+
+## Sandbox providers
+
+`SANDBOX_PROVIDER` selects a deployment provider. Per-run local machines use
+their enrolled runner instead of becoming the deployment default.
+
+| Variable | Default | What it changes | Gateway |
+| --- | --- | --- | --- |
+| `SANDBOX_PROVIDER` | `daytona` | Selects `daytona`, `cube`, or `box` as the deployment sandbox provider. | Yes |
+| `DAYTONA_API_KEY` | none; required when Daytona is selected | Authenticates Daytona. Keep it secret. | Yes |
+| `DAYTONA_SNAPSHOT` | The snapshot named in `DAYTONA_SNAPSHOT_DEFAULTS` in `packages/sandbox-daytona/src/plugin.ts` | Names the Daytona snapshot used for new sandboxes. | Yes |
+| `DAYTONA_API_URL` | `https://app.daytona.io/api` | Changes the Daytona API endpoint. | Yes |
+| `DAYTONA_TARGET` | `us` | Selects the Daytona target region or deployment. | Yes |
+| `CUBE_API_KEY` | none | Authenticates Cube. A trusted local Cube can run without a key. | Yes |
+| `CUBE_TEMPLATE_ID` | none; required when Cube is selected | Names the Cube template used for new sandboxes. | Yes |
+| `CUBE_SANDBOX_DOMAIN` | `cube.app` | Sets the allowed Cube preview domain. | Yes |
+| `CUBE_API_URL` | `http://127.0.0.1:3000` | Changes the Cube API endpoint. Trailing slashes are removed. | Yes |
+| `CUBE_PROXY_SCHEME` | `https` when the configured proxy port is `443`, otherwise `http` | Selects `http` or `https` for the Cube data plane. Another value stops with an error. | Yes |
+| `CUBE_PROXY_PORT_HTTP` | `80`, or `443` with HTTPS | Sets the public Cube proxy port. The adapter accepts only port 80 for HTTP or 443 for HTTPS. | Yes |
+| `CUBE_PROXY_TRUSTED_INGRESS` | Off | Set to `1` or `true` only when an IP-restricted reverse proxy protects the Cube data plane. | Yes |
+| `CUBE_REQUEST_TIMEOUT_MS` | `30000` | Sets the Cube API request timeout in milliseconds. A non-positive or non-whole value falls back to the default. | Yes |
+| `CUBE_READINESS_ATTEMPTS` | `20` | Sets the number of Cube readiness probes. A non-positive or non-whole value falls back to the default. | Yes |
+| `CUBE_READINESS_RETRY_DELAY_MS` | `250` | Sets the delay between readiness probes in milliseconds. A non-positive or non-whole value falls back to the default. | Yes |
+| `CUBE_READINESS_PUBLIC_HOST` | `github.com` | Sets the public DNS hostname checked during readiness. It must be a DNS hostname. | Yes |
+| `CUBE_IDENTITY_PROBE_ATTEMPTS` | `3` | Sets the number of retained-sandbox identity probes. A non-positive or non-whole value falls back to the default. | Yes |
+| `CUBE_IDENTITY_PROBE_DELAY_MS` | `100` | Sets the delay between identity probes in milliseconds. A non-positive or non-whole value falls back to the default. | Yes |
+| `CUBE_OPS_ACCESS_TOKEN` | none | Enables CubeOps node-capacity inventory. Keep it secret. | Yes |
+| `CUBE_OPS_URL` | `http://127.0.0.1:12088/opsapi/v1` | Changes the CubeOps API endpoint used when its access token is set. | Yes |
+| `SANDBOX_AUTO_STOP_MIN` | `30` | Sets the default Cube sandbox lifetime in minutes. A non-positive or non-whole value falls back to the default. | Yes |
+| `BOX_API_KEY` | none; required when Box is selected | Authenticates Box. Keep it secret. | Yes |
+| `BOX_SNAPSHOT` | none | Names an optional Box snapshot. Without it, Box uses its base image. | Yes |
+| `BOX_API_URL` | `https://ascii.dev/api/box/v1` | Changes the Box API endpoint. | Yes |
+| `BOX_MACHINE_TYPE` | `default` | Selects `small`, `default`, or `large`. | Yes |
+| `BOX_ENVIRONMENT` | none | Names an optional Box account environment bundle. | Yes |
+| `BOX_HOSTING_DOMAIN` | `on.ascii.dev` | Sets the allowed Box preview domain. | Yes |
+| `LOCAL_RUNNERS` | On | Controls local runner execution. Unset means on. The values `off`, `0`, and `false`, ignoring case and surrounding spaces, turn it off. Every other value leaves it on. | Yes |
+| `SANDBOX_IMAGE_REF` | none | Names the local sandbox image. It works only with the matching digest. | Yes |
+| `SANDBOX_IMAGE_DIGEST` | none | Pins the local image as `sha256:{64-lowercase-hex}`. It works only with the matching image reference. | Yes |
+| `SANDBOX_CPU` | `2` | Sets the local sandbox CPU capacity and the Daytona sandbox resource target. It must be a whole number from 1 through 128. It is also used to check a Daytona base image or snapshot before a run. An invalid value stops with an error. | Yes |
+| `SANDBOX_MEMORY_GIB` | `8` | Sets local sandbox memory and the Daytona sandbox resource target in GiB. It must be a whole number from 1 through 1024. It is also used to check a Daytona base image or snapshot before a run. An invalid value stops with an error. | Yes |
+
+## GitHub
+
+Personal token auth wins over GitHub App auth. With no credential, an owner can
+still expose public repositories. See `backend/src/env.ts`.
+
+| Variable | Default | What it changes | Gateway |
+| --- | --- | --- | --- |
+| `GITHUB_TOKEN` | none | First token alias used for repository listing and one-shot clone access. Keep it secret. | Yes |
+| `GH_TOKEN` | none | Second token alias, used when `GITHUB_TOKEN` is absent. Keep it secret. | Yes |
+| `GITHUB_PAT` | none | Third token alias, used when the other token aliases are absent. Keep it secret. | Yes |
+| `GITHUB_ORG` | none | First owner alias used to choose an organization or user repository list. | Yes |
+| `GITHUB_OWNER` | none | Second owner alias, used when `GITHUB_ORG` is absent. | Yes |
+| `GITHUB_APP_ID` | none | Enables GitHub App auth only with a valid private key. | Yes |
+| `GITHUB_APP_PRIVATE_KEY` | none | Supplies the GitHub App PEM private key. Keep it secret. | Yes |
+| `GITHUB_TENANT_ORG_ID` | Primary organization, then the development organization when allowed | Binds the shared GitHub connection to one UseAgent organization. | Yes |
+| `GITHUB_CONNECTION_APP_ID` | none | Starts customer GitHub connection setup. The app id, private key, and slug must all be set or the connection stays off. | Yes |
+| `GITHUB_CONNECTION_APP_PRIVATE_KEY` | none | Supplies the customer connection GitHub App PEM private key. Escaped newlines are accepted. Keep it secret. | Yes |
+| `GITHUB_CONNECTION_APP_SLUG` | none | Names the customer connection GitHub App slug. | Yes |
+| `GITHUB_CONNECTION_APP_CLIENT_ID` | none | Adds the optional GitHub App client id when the matching client secret is also set. | Yes |
+| `GITHUB_CONNECTION_APP_CLIENT_SECRET` | none | Completes the optional client credential pair. Keep it secret. | Yes |
+
+## Slack
+
+`SLACK_SIGNING_SECRET` enables the Events API adapter. Workspace OAuth tokens
+usually come from stored connections. The legacy token pair is a single-workspace
+fallback.
+
+| Variable | Default | What it changes | Gateway |
+| --- | --- | --- | --- |
+| `SLACK_SIGNING_SECRET` | none | Verifies Slack Events API requests and enables the adapter. Keep it secret. | Yes |
+| `SLACK_BOT_TOKEN` | none | Supplies the legacy bot token only when the legacy team id is also set. Keep it secret. | Yes |
+| `SLACK_LEGACY_TEAM_ID` | none | Completes the legacy single-workspace token pair. | Yes |
+| `SLACK_DEFAULT_ENGINE` | `opencode` | Selects the engine for Slack-started runs. Invalid engine ids fall back to the default. | Yes |
+| `SLACK_DEFAULT_MODEL` | `claude-opus-5` | Selects the model for Slack-started runs. | Yes |
+| `SLACK_API_URL` | `https://slack.com/api/` | Changes the Slack Web API base URL. | Yes |
+| `SLACK_CHANNEL_ALLOWLIST` | none, which allows all channels | Limits ingestion and server-initiated delivery to comma-separated channel ids. | Yes |
+| `SLACK_DEFAULT_ORG_ID` | none | Provides the older fallback for the deployment primary organization. | Yes |
+| `SLACK_APP_ID` | none | Starts customer Slack OAuth setup. The app id, client id, and client secret must all be set or customer OAuth stays off. | Yes |
+| `SLACK_CLIENT_ID` | none | Supplies the Slack OAuth client id. | Yes |
+| `SLACK_CLIENT_SECRET` | none | Supplies the Slack OAuth client secret. Keep it secret. | Yes |
+| `SLACK_OAUTH_REDIRECT_URI` | `{public-origin}/api/integrations/slack/callback` | Overrides the callback URL derived from `BETTER_AUTH_URL`, then `FRONTEND_ORIGIN`. It must use HTTPS. | Yes |
+| `SLACK_OAUTH_BOT_SCOPES` | The bot scopes required by the built-in Slack connection | Replaces the comma-separated bot OAuth scopes. | Yes |
+| `SLACK_OAUTH_USER_SCOPES` | none | Adds comma-separated user OAuth scopes. | Yes |
+| `FEEDBACK_SLACK_CHANNEL` | none | Sends an in-app feedback notice to this channel when Slack is configured. | No |
+| `FEEDBACK_SLACK_TEAM_ID` | Legacy team id | Selects the feedback workspace. Without either team id, no feedback notice is sent. | No |
+
+## Memory
+
+Memory is off until `MEMORY_API_URL` is set. The gateway reaches these settings
+through its memory tools.
+
+| Variable | Default | What it changes | Gateway |
+| --- | --- | --- | --- |
+| `MEMORY_API_URL` | none | Enables team memory and sets the memory service URL. | Yes |
+| `MEMORY_API_KEY` | none, passed as an empty string | Supplies the memory service bearer key. Keep it secret. | Yes |
+| `MEMORY_SERVICE_ID` | `useagent` | Sets the memory service isolation id. | Yes |
+| `MEMORY_TEAM_ID` | `useagent` | Sets the default team isolation id. | Yes |
+| `MEMORY_AGENT_ID` | `useagent-backend` | Sets the agent isolation id. | Yes |
+| `MEMORY_USER_ID` | `useagent` | Sets the default user isolation id. | Yes |
+
+## Email
+
+Account invitations and sign-up verification reuse the SMTP host, port, login,
+and sender. The completion connector additionally needs a notify mode, sender,
+and at least one allowed recipient.
+
+| Variable | Default | What it changes | Gateway |
+| --- | --- | --- | --- |
+| `CONNECTOR_EMAIL_NOTIFY` | none | Enables completion mail with `all` or only failed-run mail with `failed`. Other values turn it off. | No |
+| `CONNECTOR_EMAIL_FROM` | none | Sets the sender. It is required for account mail and completion mail. | No |
+| `CONNECTOR_EMAIL_TO` | none | Sets the comma-separated allowed recipients for completion mail. | No |
+| `CONNECTOR_EMAIL_DRYRUN` | `false` | Logs rendered completion mail instead of sending it when set to `true`. Do not use real private content in a dry run log. | No |
+| `CONNECTOR_EMAIL_HOST` | none | Sets the SMTP host. It is required for real delivery. | No |
+| `CONNECTOR_EMAIL_PORT` | `587` for completion mail; `465` for account mail | Sets the SMTP port. Account mail requires a positive whole number and turns off if the value is invalid. Completion mail uses the numeric value as given. | No |
+| `CONNECTOR_EMAIL_SECURE` | `true` when the port is `465`, otherwise `false` | Selects implicit TLS. | No |
+| `CONNECTOR_EMAIL_USER` | none | Sets the optional SMTP login user. | No |
+| `CONNECTOR_EMAIL_PASS` | none | Sets the optional SMTP login password. Keep it secret. | No |
