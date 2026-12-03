@@ -19,6 +19,42 @@ import {
   type SandboxBinding,
 } from "../sandboxes/binding";
 import { forgetLiveThreadSandbox, rememberLiveThreadSandbox } from "./sandbox-runtime";
+import { classifyTurnFailure } from "./turn-failure-classification";
+
+function boundedTestClock(limitMs = 10_000): {
+  now: () => number;
+  sleep: (ms: number) => Promise<void>;
+  advance: (ms: number) => void;
+  elapsed: () => number;
+} {
+  let elapsed = 0;
+  const advance = (ms: number) => {
+    elapsed += ms;
+    if (elapsed > limitMs) throw new Error("test deadline exceeded");
+  };
+  return {
+    now: () => elapsed,
+    sleep: async (ms) => { advance(ms); },
+    advance,
+    elapsed: () => elapsed,
+  };
+}
+
+function within<T>(promise: Promise<T>, limitMs: number, message: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(message)), limitMs);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
 
 describe("shared thread sandbox lease", () => {
   test("a collaborator's reply on a thread placed on a machine reuses the retained sandbox without being asked for a machine of their own", async () => {
@@ -177,6 +213,505 @@ describe("shared thread sandbox lease", () => {
     events.length = 0;
     await reviveOne(paused, async () => true);
     expect(events).toEqual(["resumed"]);
+  });
+
+  test("waits for stopping to settle, resumes once, emits the Resuming chip, and continues", async () => {
+    const clock = boundedTestClock();
+    const events: string[] = [];
+    let reads = 0;
+    let starts = 0;
+    const provider = {
+      get: async () => {
+        reads += 1;
+        return {
+          id: "stop-sandbox",
+          state: reads === 1 ? "stopping" : "stopped",
+          start: async () => { starts += 1; events.push("started"); },
+        } as unknown as SandboxHandle;
+      },
+    } as unknown as SandboxBinding["provider"];
+    const binding = { kind: "daytona", provider } as unknown as SandboxBinding;
+
+    const result = await reviveRetainedSandbox(
+      {
+        threadId: "thread-stopping",
+        orgId: "org",
+        signal: new AbortController().signal,
+        emit: async (event: { kind: string; label: string; chip: string | null }) => { events.push(`${event.kind}:${event.label}:${event.chip}`); },
+      } as unknown as EngineRunContext,
+      "stop-sandbox",
+      { chip: "runtime:codex", onResume: () => { events.push("resumed"); } },
+      {
+        threadBinding: async () => binding,
+        sandboxBinding: async () => binding,
+        credentialsCurrent: async () => { events.push("continued"); return true; },
+        now: clock.now,
+        sleep: clock.sleep,
+      },
+    );
+
+    expect(result.sandbox.state).toBe("stopped");
+    expect(reads).toBe(2);
+    expect(starts).toBe(1);
+    expect(clock.elapsed()).toBe(1_000);
+    expect(events).toEqual([
+      "task:Waiting for thread sandbox stop-san…:runtime:codex",
+      "task:Resuming thread sandbox stop-san…:runtime:codex",
+      "started",
+      "resumed",
+      "continued",
+    ]);
+  });
+
+  test("waits for starting to settle and uses the started sandbox without resuming it", async () => {
+    const clock = boundedTestClock();
+    let reads = 0;
+    let starts = 0;
+    const events: string[] = [];
+    const provider = {
+      get: async () => {
+        reads += 1;
+        return {
+          id: "starting-sandbox",
+          state: reads === 1 ? "starting" : "started",
+          start: async () => { starts += 1; },
+        } as unknown as SandboxHandle;
+      },
+    } as unknown as SandboxBinding["provider"];
+    const binding = { kind: "daytona", provider } as unknown as SandboxBinding;
+
+    const result = await reviveRetainedSandbox(
+      { threadId: "thread-starting", orgId: "org", emit: async () => { events.push("emitted"); } } as unknown as EngineRunContext,
+      "starting-sandbox",
+      { chip: "runtime:codex", onStarted: () => { events.push("used"); } },
+      {
+        threadBinding: async () => binding,
+        sandboxBinding: async () => binding,
+        credentialsCurrent: async () => { events.push("continued"); return true; },
+        now: clock.now,
+        sleep: clock.sleep,
+      },
+    );
+
+    expect(result.sandbox.state).toBe("started");
+    expect(reads).toBe(2);
+    expect(starts).toBe(0);
+    expect(events).toEqual(["emitted", "used", "continued"]);
+  });
+
+  test("waits for a Box pending state to settle and uses the started sandbox", async () => {
+    const clock = boundedTestClock();
+    let reads = 0;
+    let starts = 0;
+    const provider = {
+      get: async () => {
+        reads += 1;
+        return {
+          id: "box-pending-sandbox",
+          state: reads === 1 ? "pending" : "started",
+          start: async () => { starts += 1; },
+        } as unknown as SandboxHandle;
+      },
+    } as unknown as SandboxBinding["provider"];
+    const binding = { kind: "box", provider } as unknown as SandboxBinding;
+
+    const result = await reviveRetainedSandbox(
+      { threadId: "thread-box-pending", orgId: "org", emit: async () => undefined } as unknown as EngineRunContext,
+      "box-pending-sandbox",
+      { chip: "runtime:codex" },
+      {
+        threadBinding: async () => binding,
+        sandboxBinding: async () => binding,
+        credentialsCurrent: async () => true,
+        now: clock.now,
+        sleep: clock.sleep,
+      },
+    );
+
+    expect(result.sandbox.state).toBe("started");
+    expect(reads).toBe(2);
+    expect(starts).toBe(0);
+    expect(clock.elapsed()).toBe(1_000);
+  });
+
+  test("waits for archiving to settle and resumes the archived sandbox", async () => {
+    const clock = boundedTestClock();
+    let reads = 0;
+    let starts = 0;
+    const provider = {
+      get: async () => {
+        reads += 1;
+        return {
+          id: "archiving-sandbox",
+          state: reads === 1 ? "archiving" : "archived",
+          start: async () => { starts += 1; },
+        } as unknown as SandboxHandle;
+      },
+    } as unknown as SandboxBinding["provider"];
+    const binding = { kind: "daytona", provider } as unknown as SandboxBinding;
+
+    await reviveRetainedSandbox(
+      { threadId: "thread-archiving", orgId: "org", emit: async () => undefined } as unknown as EngineRunContext,
+      "archiving-sandbox",
+      { chip: "runtime:codex" },
+      {
+        threadBinding: async () => binding,
+        sandboxBinding: async () => binding,
+        credentialsCurrent: async () => true,
+        now: clock.now,
+        sleep: clock.sleep,
+      },
+    );
+
+    expect(reads).toBe(2);
+    expect(starts).toBe(1);
+  });
+
+  test("waits for restoring to settle and resumes the paused sandbox", async () => {
+    const clock = boundedTestClock();
+    let reads = 0;
+    let starts = 0;
+    const provider = {
+      get: async () => {
+        reads += 1;
+        return {
+          id: "restoring-sandbox",
+          state: reads === 1 ? "restoring" : "paused",
+          start: async () => { starts += 1; },
+        } as unknown as SandboxHandle;
+      },
+    } as unknown as SandboxBinding["provider"];
+    const binding = { kind: "daytona", provider } as unknown as SandboxBinding;
+
+    await reviveRetainedSandbox(
+      { threadId: "thread-restoring", orgId: "org", emit: async () => undefined } as unknown as EngineRunContext,
+      "restoring-sandbox",
+      { chip: "runtime:codex" },
+      {
+        threadBinding: async () => binding,
+        sandboxBinding: async () => binding,
+        credentialsCurrent: async () => true,
+        now: clock.now,
+        sleep: clock.sleep,
+      },
+    );
+
+    expect(reads).toBe(2);
+    expect(starts).toBe(1);
+  });
+
+  test("waits for every Daytona transitional sandbox state passed through by the provider", async () => {
+    for (const state of ["creating", "resizing", "pulling_snapshot", "pending_build", "building_snapshot", "snapshotting", "forking", "pausing", "resuming"]) {
+      const clock = boundedTestClock();
+      let reads = 0;
+      const emitted: string[] = [];
+      const provider = {
+        get: async () => ({
+          id: `${state}-sandbox`,
+          state: ++reads === 1 ? state : "started",
+        }) as unknown as SandboxHandle,
+      } as unknown as SandboxBinding["provider"];
+      const binding = { kind: "daytona", provider } as unknown as SandboxBinding;
+
+      const result = await reviveRetainedSandbox(
+        {
+          threadId: `thread-${state}`,
+          orgId: "org",
+          emit: async (event: { label: string }) => { emitted.push(event.label); },
+        } as unknown as EngineRunContext,
+        `${state}-sandbox`,
+        { chip: "runtime:codex" },
+        {
+          threadBinding: async () => binding,
+          sandboxBinding: async () => binding,
+          credentialsCurrent: async () => true,
+          now: clock.now,
+          sleep: clock.sleep,
+        },
+      );
+
+      expect(result.sandbox.state).toBe("started");
+      expect(reads).toBe(2);
+      expect(clock.elapsed()).toBe(1_000);
+      expect(emitted).toEqual([`Waiting for thread sandbox ${`${state}-sandbox`.slice(0, 8)}…`]);
+    }
+  });
+
+  test("reports terminal and missing states plainly with a next step", async () => {
+    for (const [state, message] of [
+      ["error", "The thread's computer is in an error state and can't be resumed. Start a new thread to continue."],
+      ["build_failed", "The thread's computer is in a build failed state and can't be resumed. Start a new thread to continue."],
+      ["destroyed", "The thread's computer is in a destroyed state and can't be resumed. Start a new thread to continue."],
+      ["destroying", "The thread's computer is in a destroying state and can't be resumed. Start a new thread to continue."],
+      ["unknown", "The thread's computer is in an unknown state and can't be resumed. Start a new thread to continue."],
+      [undefined, "The thread's computer is in an unknown state and can't be resumed. Start a new thread to continue."],
+    ] as const) {
+      const sandbox = { id: "failed-sandbox", state } as unknown as SandboxHandle;
+      const binding = { kind: "daytona", provider: { get: async () => sandbox } } as unknown as SandboxBinding;
+      const error = await reviveRetainedSandbox(
+        { threadId: "thread-failed", orgId: "org" } as EngineRunContext,
+        sandbox.id,
+        { chip: "runtime:codex" },
+        {
+          threadBinding: async () => binding,
+          sandboxBinding: async () => binding,
+          credentialsCurrent: async () => true,
+        },
+      ).then(
+        () => { throw new Error("expected revival to fail"); },
+        (caught) => caught as Error,
+      );
+
+      expect(error.message).toBe(message);
+      expect(error.message).not.toContain("unusable state");
+      if (state === "error") {
+        expect(classifyTurnFailure(error).summary).toBe("error: The thread's computer is in an error state and can't be resumed. Start a new thread to continue.");
+      }
+    }
+  });
+
+  test("reports an unrecognised sandbox state as unsupported by this version", async () => {
+    for (const [state, message] of [
+      ["hibernating", "The thread's computer is in a hibernating state that this version can't use yet. Try again in a minute."],
+      ["offline", "The thread's computer is in an offline state that this version can't use yet. Try again in a minute."],
+    ] as const) {
+      const sandbox = { id: "future-sandbox", state } as unknown as SandboxHandle;
+      const binding = { kind: "daytona", provider: { get: async () => sandbox } } as unknown as SandboxBinding;
+
+      await expect(reviveRetainedSandbox(
+        { threadId: "thread-future", orgId: "org" } as EngineRunContext,
+        sandbox.id,
+        { chip: "runtime:codex" },
+        {
+          threadBinding: async () => binding,
+          sandboxBinding: async () => binding,
+          credentialsCurrent: async () => true,
+        },
+      )).rejects.toThrow(message);
+    }
+  });
+
+  test("bounds a Daytona sandbox that never settles and reports a plain retry message", async () => {
+    const clock = boundedTestClock(60_000);
+    let reads = 0;
+    let starts = 0;
+    let credentials = 0;
+    const sandbox = {
+      id: "stuck-sandbox",
+      state: "pulling_snapshot",
+      start: async () => { starts += 1; },
+    } as unknown as SandboxHandle;
+    const binding = {
+      kind: "daytona",
+      provider: { get: async () => { reads += 1; return sandbox; } },
+    } as unknown as SandboxBinding;
+
+    const error = await reviveRetainedSandbox(
+      { threadId: "thread-stuck", orgId: "org", emit: async () => undefined } as unknown as EngineRunContext,
+      sandbox.id,
+      { chip: "runtime:codex" },
+      {
+        threadBinding: async () => binding,
+        sandboxBinding: async () => binding,
+        credentialsCurrent: async () => { credentials += 1; return true; },
+        now: clock.now,
+        sleep: clock.sleep,
+      },
+    ).then(
+      () => { throw new Error("expected revival to time out"); },
+      (caught) => caught as Error,
+    );
+
+    expect(error.message).toBe("The thread's computer is still pulling snapshot after 60 seconds. Try again in a minute.");
+    expect(error.message).not.toContain("unusable state");
+    expect(classifyTurnFailure(error).summary).toBe("error: The thread's computer is still pulling snapshot after 60 seconds. Try again in a minute.");
+    expect(clock.elapsed()).toBe(60_000);
+    expect(reads).toBe(60);
+    expect(starts).toBe(0);
+    expect(credentials).toBe(0);
+  });
+
+  test("bounds a provider re-read that never resolves and does not resume", async () => {
+    const clock = boundedTestClock(60_000);
+    const events: string[] = [];
+    let reads = 0;
+    let starts = 0;
+    const sandbox = {
+      id: "blocked-read",
+      state: "stopping",
+      start: async () => { starts += 1; },
+    } as unknown as SandboxHandle;
+    const binding = {
+      kind: "daytona",
+      provider: {
+        get: async () => {
+          reads += 1;
+          if (reads === 1) return sandbox;
+          return await new Promise<SandboxHandle>(() => {});
+        },
+      },
+    } as unknown as SandboxBinding;
+
+    const revival = reviveRetainedSandbox(
+      {
+        threadId: "thread-blocked-read",
+        orgId: "org",
+        emit: async (event: { label: string }) => { events.push(event.label); },
+      } as unknown as EngineRunContext,
+      sandbox.id,
+      { chip: "runtime:codex" },
+      {
+        threadBinding: async () => binding,
+        sandboxBinding: async () => binding,
+        credentialsCurrent: async () => true,
+        now: clock.now,
+        sleep: clock.sleep,
+        setTimer: (callback, ms) => setTimeout(() => { clock.advance(ms); callback(); }, 0),
+        clearTimer: clearTimeout,
+      },
+    );
+    const error = await within(revival, 1_000, "blocked read test deadline exceeded").then(
+      () => { throw new Error("expected revival to time out"); },
+      (caught) => caught as Error,
+    );
+
+    expect(error.message).toBe("The thread's computer is still stopping after 60 seconds. Try again in a minute.");
+    expect(clock.elapsed()).toBe(60_000);
+    expect(reads).toBe(2);
+    expect(starts).toBe(0);
+    expect(events).toEqual(["Waiting for thread sandbox blocked-…"]);
+    expect(events).not.toContain("Resuming thread sandbox blocked-…");
+  });
+
+  test("aborting a provider re-read that never resolves rejects with the abort reason", async () => {
+    const controller = new AbortController();
+    const reason = new Error("run stopped during provider read");
+    const events: string[] = [];
+    let reads = 0;
+    let starts = 0;
+    const sandbox = {
+      id: "aborted-read",
+      state: "stopping",
+      start: async () => { starts += 1; },
+    } as unknown as SandboxHandle;
+    const binding = {
+      kind: "daytona",
+      provider: {
+        get: async () => {
+          reads += 1;
+          if (reads === 1) return sandbox;
+          controller.abort(reason);
+          return await new Promise<SandboxHandle>(() => {});
+        },
+      },
+    } as unknown as SandboxBinding;
+
+    const revival = reviveRetainedSandbox(
+      {
+        threadId: "thread-aborted-read",
+        orgId: "org",
+        signal: controller.signal,
+        emit: async (event: { label: string }) => { events.push(event.label); },
+      } as unknown as EngineRunContext,
+      sandbox.id,
+      { chip: "runtime:codex" },
+      {
+        threadBinding: async () => binding,
+        sandboxBinding: async () => binding,
+        credentialsCurrent: async () => true,
+        now: () => 0,
+        sleep: async () => undefined,
+      },
+    );
+    await expect(within(revival, 1_000, "aborted read test deadline exceeded")).rejects.toBe(reason);
+
+    expect(reads).toBe(2);
+    expect(starts).toBe(0);
+    expect(events).toEqual(["Waiting for thread sandbox aborted-…"]);
+    expect(events).not.toContain("Resuming thread sandbox aborted-…");
+  });
+
+  test("aborting while a retained sandbox is settling stops before another read or resume", async () => {
+    const controller = new AbortController();
+    const reason = new Error("run stopped");
+    const events: string[] = [];
+    let reads = 0;
+    let starts = 0;
+    const sandbox = {
+      id: "abort-sandbox",
+      state: "stopping",
+      start: async () => { starts += 1; },
+    } as unknown as SandboxHandle;
+    const binding = {
+      kind: "daytona",
+      provider: { get: async () => { reads += 1; return sandbox; } },
+    } as unknown as SandboxBinding;
+
+    const revival = reviveRetainedSandbox(
+      {
+        threadId: "thread-abort",
+        orgId: "org",
+        signal: controller.signal,
+        emit: async (event: { label: string }) => { events.push(event.label); },
+      } as unknown as EngineRunContext,
+      sandbox.id,
+      { chip: "runtime:codex" },
+      {
+        threadBinding: async () => binding,
+        sandboxBinding: async () => binding,
+        credentialsCurrent: async () => true,
+        now: () => 0,
+        sleep: async () => {
+          controller.abort(reason);
+          return await new Promise<void>(() => {});
+        },
+      },
+    );
+    await expect(within(revival, 1_000, "abort test deadline exceeded")).rejects.toBe(reason);
+
+    expect(reads).toBe(1);
+    expect(starts).toBe(0);
+    expect(events).toEqual(["Waiting for thread sandbox abort-sa…"]);
+    expect(events).not.toContain("Resuming thread sandbox abort-sa…");
+  });
+
+  test("aborting inside the Resuming emit stops before start", async () => {
+    const controller = new AbortController();
+    const reason = new Error("run stopped while resuming");
+    const events: string[] = [];
+    let starts = 0;
+    const sandbox = {
+      id: "resume-abort",
+      state: "stopped",
+      start: async () => { starts += 1; },
+    } as unknown as SandboxHandle;
+    const binding = {
+      kind: "daytona",
+      provider: { get: async () => sandbox },
+    } as unknown as SandboxBinding;
+
+    const revival = reviveRetainedSandbox(
+      {
+        threadId: "thread-resume-abort",
+        orgId: "org",
+        signal: controller.signal,
+        emit: async (event: { label: string }) => {
+          events.push(event.label);
+          controller.abort(reason);
+        },
+      } as unknown as EngineRunContext,
+      sandbox.id,
+      { chip: "runtime:codex" },
+      {
+        threadBinding: async () => binding,
+        sandboxBinding: async () => binding,
+        credentialsCurrent: async () => true,
+      },
+    );
+    await expect(within(revival, 1_000, "resume abort test deadline exceeded")).rejects.toBe(reason);
+
+    expect(starts).toBe(0);
+    expect(events).toEqual(["Resuming thread sandbox resume-a…"]);
   });
 
   test("preserves retained mappings for revoked credentials, auth failures, and unknown errors", async () => {
