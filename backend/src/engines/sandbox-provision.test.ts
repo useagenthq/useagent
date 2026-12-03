@@ -108,10 +108,11 @@ describe("provisionSandbox", () => {
       noteLostWorkspace: quiet,
     });
     expect(provisioned.fromTemplate).toBe(true);
-    expect(run.steps.map((step) => step.label)).toEqual([
-      "Activating sandbox image, this can take a few minutes…",
-    ]);
-    expect(run.steps[0]?.chip).toBe("claude");
+    expect(run.steps).toEqual([{
+      kind: "task",
+      label: "Getting the computer ready, this can take a few minutes…",
+      chip: "claude",
+    }]);
   });
 
   test("an absent snapshot fails by name with no fallback create", async () => {
@@ -180,7 +181,12 @@ describe("provisionSandbox", () => {
       {
         kind: "task",
         chip: "warning",
-        label: "snapshot snap is inactive (inactive); starting from the Daytona base image instead",
+        label: "Could not use the saved computer setup; starting from a basic one instead",
+        code_json: {
+          provider: "Daytona",
+          snapshot: "snap",
+          reason: "snapshot snap is inactive (inactive)",
+        },
       },
     ]);
   });

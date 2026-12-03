@@ -231,7 +231,7 @@ describe("summarizeToolStep", () => {
     const boot = summarizeToolStep(
       step({ kind: "task", chip: "codex", label: "Creating sandbox" }),
     );
-    expect(boot.label).toBe("Sandbox");
+    expect(boot.label).toBe("Starting up");
     expect(boot.detail).toBe("Creating sandbox");
   });
 

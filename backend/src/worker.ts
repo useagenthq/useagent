@@ -151,7 +151,7 @@ export async function beginEngineRun(
     runId,
     idx: 0,
     kind: "task",
-    label: "Preparing context and runtime…",
+    label: "Getting ready…",
     chip: "boot",
     code: { phase: "preparing" },
   });

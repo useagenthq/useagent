@@ -20,8 +20,8 @@ const step = (idx: number, kind: ApiStep["kind"], label: string, chip: string | 
 });
 
 const BOOT_FAILURE_STEPS: ApiStep[] = [
-  step(0, "task", "Preparing context and runtime…", "boot"),
-  step(1, "task", "Provisioning cloud sandbox…", "claude"),
+  step(0, "task", "Getting ready…", "boot"),
+  step(1, "task", "Starting a computer for this task…", "claude"),
   step(2, "task", "Sandbox sandbox-demo-02 ready in 4s (4 CPU / 8 GiB)", "claude"),
   step(3, "task", "Preparing browser, tools, and integrations…", "claude"),
   step(4, "done", "Engine error", null),

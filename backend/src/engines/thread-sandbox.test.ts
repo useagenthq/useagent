@@ -57,6 +57,76 @@ function within<T>(promise: Promise<T>, limitMs: number, message: string): Promi
 }
 
 describe("shared thread sandbox lease", () => {
+  test("uses plain startup labels without exposing a retained sandbox id", async () => {
+    const steps: unknown[] = [];
+    const retained = {
+      id: "1a2b3c4d-internal-sandbox",
+      state: "paused",
+      start: async () => {},
+    } as unknown as SandboxHandle;
+    const binding = {
+      kind: "cube",
+      provider: { get: async () => retained },
+    } as unknown as SandboxBinding;
+    await reviveRetainedSandbox(
+      {
+        threadId: "thread-retained",
+        orgId: "org",
+        emit: async (step: unknown) => { steps.push(step); return undefined; },
+      } as unknown as EngineRunContext,
+      retained.id,
+      { chip: "runtime:codex" },
+      {
+        threadBinding: async () => binding,
+        sandboxBinding: async () => binding,
+        credentialsCurrent: async () => true,
+      },
+    );
+    expect(steps).toEqual([{
+      kind: "task",
+      label: "Waking up this task's computer…",
+      chip: "runtime:codex",
+    }]);
+    expect(JSON.stringify(steps)).not.toContain("1a2b3c4d");
+
+    steps.length = 0;
+    const fresh = {
+      id: "fresh-computer",
+      state: "started",
+      cpu: 64,
+      memory: 256,
+      delete: async () => {},
+    } as unknown as SandboxHandle;
+    const freshBinding = {
+      kind: "local",
+      credential: "user",
+      snapshot: null,
+      userId: "owner",
+      logins: [],
+      provider: { create: async () => fresh },
+    } as unknown as SandboxBinding;
+    await acquireThreadSandbox(
+      {
+        runId: "run-fresh",
+        threadId: null,
+        orgId: "org",
+        emit: async (step: unknown) => { steps.push(step); return undefined; },
+      } as unknown as EngineRunContext,
+      { snapshot: "unused", chip: "runtime:opencode", warmPool: false },
+      {
+        retained: async () => null,
+        bindingForThread: async () => freshBinding,
+        bindingForRun: async () => freshBinding,
+        persist: async () => {},
+      },
+    );
+    expect(steps).toEqual([{
+      kind: "task",
+      label: "Starting a computer for this task…",
+      chip: "runtime:opencode",
+    }]);
+  });
+
   test("a collaborator's reply on a thread placed on a machine reuses the retained sandbox without being asked for a machine of their own", async () => {
     const retainedSandbox = { id: "local:rn_a:c1", state: "started", cpu: 64, memory: 256, labels: {} } as unknown as SandboxHandle;
     const machine: SandboxBinding = { kind: "local", provider: {} as SandboxBinding["provider"], snapshot: null, credential: "user", userId: "owner", logins: [] };
@@ -215,7 +285,7 @@ describe("shared thread sandbox lease", () => {
     expect(events).toEqual(["resumed"]);
   });
 
-  test("waits for stopping to settle, resumes once, emits the Resuming chip, and continues", async () => {
+  test("waits for stopping to settle, wakes the computer once, and continues", async () => {
     const clock = boundedTestClock();
     const events: string[] = [];
     let reads = 0;
@@ -255,8 +325,8 @@ describe("shared thread sandbox lease", () => {
     expect(starts).toBe(1);
     expect(clock.elapsed()).toBe(1_000);
     expect(events).toEqual([
-      "task:Waiting for thread sandbox stop-san…:runtime:codex",
-      "task:Resuming thread sandbox stop-san…:runtime:codex",
+      "task:Waiting for this task's computer to be ready…:runtime:codex",
+      "task:Waking up this task's computer…:runtime:codex",
       "started",
       "resumed",
       "continued",
@@ -433,7 +503,7 @@ describe("shared thread sandbox lease", () => {
       expect(result.sandbox.state).toBe("started");
       expect(reads).toBe(2);
       expect(clock.elapsed()).toBe(1_000);
-      expect(emitted).toEqual([`Waiting for thread sandbox ${`${state}-sandbox`.slice(0, 8)}…`]);
+      expect(emitted).toEqual(["Waiting for this task's computer to be ready…"]);
     }
   });
 
@@ -579,8 +649,8 @@ describe("shared thread sandbox lease", () => {
     expect(clock.elapsed()).toBe(60_000);
     expect(reads).toBe(2);
     expect(starts).toBe(0);
-    expect(events).toEqual(["Waiting for thread sandbox blocked-…"]);
-    expect(events).not.toContain("Resuming thread sandbox blocked-…");
+    expect(events).toEqual(["Waiting for this task's computer to be ready…"]);
+    expect(events).not.toContain("Waking up this task's computer…");
   });
 
   test("aborting a provider re-read that never resolves rejects with the abort reason", async () => {
@@ -627,8 +697,8 @@ describe("shared thread sandbox lease", () => {
 
     expect(reads).toBe(2);
     expect(starts).toBe(0);
-    expect(events).toEqual(["Waiting for thread sandbox aborted-…"]);
-    expect(events).not.toContain("Resuming thread sandbox aborted-…");
+    expect(events).toEqual(["Waiting for this task's computer to be ready…"]);
+    expect(events).not.toContain("Waking up this task's computer…");
   });
 
   test("aborting while a retained sandbox is settling stops before another read or resume", async () => {
@@ -671,11 +741,11 @@ describe("shared thread sandbox lease", () => {
 
     expect(reads).toBe(1);
     expect(starts).toBe(0);
-    expect(events).toEqual(["Waiting for thread sandbox abort-sa…"]);
-    expect(events).not.toContain("Resuming thread sandbox abort-sa…");
+    expect(events).toEqual(["Waiting for this task's computer to be ready…"]);
+    expect(events).not.toContain("Waking up this task's computer…");
   });
 
-  test("aborting inside the Resuming emit stops before start", async () => {
+  test("aborting inside the wake-up emit stops before start", async () => {
     const controller = new AbortController();
     const reason = new Error("run stopped while resuming");
     const events: string[] = [];
@@ -711,7 +781,7 @@ describe("shared thread sandbox lease", () => {
     await expect(within(revival, 1_000, "resume abort test deadline exceeded")).rejects.toBe(reason);
 
     expect(starts).toBe(0);
-    expect(events).toEqual(["Resuming thread sandbox resume-a…"]);
+    expect(events).toEqual(["Waking up this task's computer…"]);
   });
 
   test("preserves retained mappings for revoked credentials, auth failures, and unknown errors", async () => {

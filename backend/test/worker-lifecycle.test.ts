@@ -33,7 +33,7 @@ describe("real engine lifecycle", () => {
     expect(run?.steps[0]).toMatchObject({
       idx: 0,
       kind: "task",
-      label: "Preparing context and runtime…",
+      label: "Getting ready…",
       chip: "boot",
     });
     expect(JSON.parse(run?.steps[0]?.code_json ?? "null")).toEqual({ phase: "preparing" });

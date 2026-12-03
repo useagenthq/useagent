@@ -35,8 +35,8 @@ function step(
 const CLONING = step(5, "command", "Cloning example/widgets", "git");
 const ENGINE_ERROR = step(6, "done", "Engine error", null);
 const CLONE_REFUSED: ApiStep[] = [
-  step(0, "task", "Preparing context and runtime…", "boot", { phase: "preparing" }),
-  step(1, "task", "Provisioning cloud sandbox…", "opencode"),
+  step(0, "task", "Getting ready…", "boot", { phase: "preparing" }),
+  step(1, "task", "Starting a computer for this task…", "opencode"),
   step(2, "task", "Sandbox sandbox-demo-01 ready in 10s (4 CPU / 8 GiB)", "opencode"),
   step(3, "task", "Preparing browser, tools, and integrations…", "opencode"),
   step(4, "task", "Starting agent runtime…", "opencode"),

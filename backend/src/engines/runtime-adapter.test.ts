@@ -298,7 +298,7 @@ describe("T3 run adapter gate", () => {
   test("keeps desktop/noVNC readiness off the ordinary T3 turn critical path", () => {
     const source = readFileSync(new URL("./runtime-adapter.ts", import.meta.url), "utf8") +
       readFileSync(new URL("./runtime-turn-wait.ts", import.meta.url), "utf8");
-    expect(source).toContain("Preparing runtime and integrations");
+    expect(source).toContain('label: "Getting the agent and your tools ready…"');
     expect(source).toContain("Waiting for provider activity");
     expect(source).toContain("runtimeFirstActivityTimeoutMs()");
     expect(source).not.toContain("ensureSandboxDesktopView");
