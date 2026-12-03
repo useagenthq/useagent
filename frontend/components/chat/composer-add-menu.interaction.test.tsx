@@ -9,7 +9,7 @@ if (typeof window === "undefined") GlobalRegistrator.register({ url: "http://loc
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { useAddMenuDismiss } = await import("./composer-add-menu");
+const { GithubConnectedRow, useAddMenuDismiss } = await import("./composer-add-menu");
 const { ComposerAddButton } = await import("../pro/composer-panel/composer-panel");
 const { useDismissOnOutsidePress } = await import("../../utils/use-dismiss-on-outside-press");
 
@@ -256,5 +256,31 @@ describe("add-context popover dismissal", () => {
     );
     expect(addMenuSource.includes('className="w-[340px] max-w-full origin-bottom-left')).toBe(true);
     expect(addMenuSource.includes('role="menu"')).toBe(false);
+  });
+});
+
+describe("GitHub status row", () => {
+  test("shows the existing Connected status without a link when GitHub is configured", async () => {
+    await act(async () => root?.render(<GithubConnectedRow configured />));
+
+    expect(container?.textContent).toBe("GitHubRead pull requests & issuesConnected");
+    expect(container?.querySelector("a")).toBeNull();
+  });
+
+  test("links the Not connected status to Settings integrations when GitHub is not configured", async () => {
+    await act(async () => root?.render(<GithubConnectedRow configured={false} />));
+
+    const link = container?.querySelector("a");
+    expect(container?.textContent).not.toContain("Connected");
+    expect(link?.textContent).toBe("Not connected");
+    expect(link?.getAttribute("href")).toBe("/settings#integrations");
+    expect(link?.getAttribute("aria-label")).toBe("Not connected. Set up GitHub in Settings");
+  });
+
+  test("shows no status while the setup is unknown", async () => {
+    await act(async () => root?.render(<GithubConnectedRow configured={null} />));
+
+    expect(container?.textContent).toBe("GitHubRead pull requests & issues");
+    expect(container?.querySelector("a")).toBeNull();
   });
 });

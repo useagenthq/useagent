@@ -2,6 +2,7 @@
 
 import { RiAttachment2, RiGithubLine, RiRobot2Line } from "@remixicon/react";
 import { AnimatePresence, motion } from "motion/react";
+import Link from "next/link";
 import { type ReactNode, type RefObject, useEffect, useRef } from "react";
 import { cx } from "@/utils/cx";
 
@@ -99,16 +100,33 @@ export function HandToBotRow({ onPick, inline = false }: { onPick: () => void; i
   );
 }
 
-/** GitHub is connected server-side via the GitHub App - a status row, not an
- *  action. New-run shelf only (a reply reuses the thread's sandbox). */
-export function GithubConnectedRow({ inline = false }: { inline?: boolean }) {
+/** GitHub's server-side setup (`configured` from GET /api/repos) - a status row,
+ *  not an action. `null` (still loading, or the request failed) shows no status.
+ *  New-run shelf only (a reply reuses the thread's sandbox). */
+export function GithubConnectedRow({
+  configured,
+  inline = false,
+}: {
+  configured: boolean | null;
+  inline?: boolean;
+}) {
   return (
     <div className={cx(ADD_MENU_ROW, "cursor-default hover:bg-transparent")}>
       <RiGithubLine className="size-4 shrink-0 text-foreground-icon-secondary" aria-hidden />
       <RowText inline={inline} title="GitHub" description={<>Read pull requests &amp; issues</>} />
-      <span className="shrink-0 rounded-full bg-background-secondary-default px-2 py-0.5 text-caption-1-medium text-text-secondary">
-        Connected
-      </span>
+      {configured === null ? null : configured ? (
+        <span className="shrink-0 rounded-full bg-background-secondary-default px-2 py-0.5 text-caption-1-medium text-text-secondary">
+          Connected
+        </span>
+      ) : (
+        <Link
+          href="/settings#integrations"
+          aria-label="Not connected. Set up GitHub in Settings"
+          className="shrink-0 cursor-pointer rounded-full bg-background-secondary-default px-2 py-0.5 text-caption-1-medium text-text-secondary outline-none hover:text-text-primary focus-visible:ring-2 focus-visible:ring-border-focus-ring"
+        >
+          Not connected
+        </Link>
+      )}
     </div>
   );
 }
