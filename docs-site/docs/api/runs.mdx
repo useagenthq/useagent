@@ -54,7 +54,8 @@ to land on that turn.
 `prompt`, a client-supplied `origin`, a bad `engine`/`memory_scope`,
 `reply_engine_mismatch`, `model_not_allowed`, or `invalid_command`; `404 parent
 run not found`; `401 authenticated user required for attachments`; `403
-model_provider_not_ready` / `resource_unauthorized`; `409 idempotency_key_reused`
+engine_not_enabled` / `engine_not_ready` / `model_provider_not_ready` /
+`resource_unauthorized`; `409 idempotency_key_reused`
 / `upload_unavailable`; `429` on the durable per-org queue ceiling; `503
 RunAdmissionClosedError` (`retryable: true`).
 
@@ -126,13 +127,18 @@ sends Chat turns through `POST /api/runs` with engine `chat`; the worker uses
 read-only retrieval and streams the answer without a sandbox. The app no longer
 calls `POST /api/chat`. That route remains mounted as a rollback fallback.
 Both routes are org-scoped; personal-scope retrieval only applies when
-a real user resolves.
+a real user resolves. On the rollback route, disabled Chat returns `503`, and `403`
+with an error that says to connect a key in Settings when no OpenRouter
+credential resolves. For `POST /api/runs`, disabled Chat returns
+`403 engine_not_ready` with an explanatory message. A missing credential does not
+change the create response: the route accepts the durable run, then the worker
+marks it failed with the same connect-a-key remedy.
 
 | Method | Path | Description | Notes |
 | --- | --- | --- | --- |
 | GET | `/api/chat/models` | The served model catalog and current default. | `{models: [{value, ...}], ...}`. |
 | POST | `/api/runs` | The app's Chat path: a run with engine `chat`. Creates a durable run with cited retrieval and no sandbox. | Uses the run body, responses and failure codes documented above. |
-| POST | `/api/chat` | Rollback fallback for an SSE chat completion with cited retrieval and no sandbox. The app no longer calls it. | Body: `messages` (non-empty `[{role, content}]`, must contain a user turn), `model` (optional, must be in catalog), `memoryScope` (default `"org"`). Emits `event: context` (`{citations}`) once, then `event: delta` tokens, then `event: done`. `400` for invalid JSON, a malformed `messages` list or `model_not_allowed`; `401 unauthorized` without a session; `402` when the member is at their spend allowance; `403` when no OpenRouter credential resolves (a member's connected key takes precedence over the organization's secret); `503` when Chat is turned off. |
+| POST | `/api/chat` | Rollback fallback for an SSE chat completion with cited retrieval and no sandbox. The app no longer calls it. | Body: `messages` (non-empty `[{role, content}]`, must contain a user turn), `model` (optional, must be in catalog), `memoryScope` (default `"org"`). Emits `event: context` (`{citations}`) once, then `event: delta` tokens, then `event: done`. `400` for invalid JSON, a malformed `messages` list or `model_not_allowed`; `401 unauthorized` without a session (unless dev-org access is open); `402` when the member is at their spend allowance; `403` with a connect-a-key error when no OpenRouter credential resolves (a member's connected key takes precedence over the organization's secret); `503` with `chat is turned off` when Chat is disabled. |
 
 ## Commands
 
