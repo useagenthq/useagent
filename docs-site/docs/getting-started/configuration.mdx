@@ -185,6 +185,9 @@ still expose public repositories. See `backend/src/env.ts`.
 usually come from stored connections. The legacy token pair is a single-workspace
 fallback.
 
+See the [Slack setup guide](/channels/slack) for the full Slack settings,
+including `SLACK_APP_TOKEN`, workspace and user bindings, and delivery tunables.
+
 | Variable | Default | What it changes | Gateway |
 | --- | --- | --- | --- |
 | `SLACK_SIGNING_SECRET` | none | Verifies Slack Events API requests and enables the adapter. Keep it secret. | Yes |
@@ -202,7 +205,7 @@ fallback.
 | `SLACK_OAUTH_BOT_SCOPES` | The bot scopes required by the built-in Slack connection | Replaces the comma-separated bot OAuth scopes. | Yes |
 | `SLACK_OAUTH_USER_SCOPES` | none | Adds comma-separated user OAuth scopes. | Yes |
 | `FEEDBACK_SLACK_CHANNEL` | none | Sends an in-app feedback notice to this channel when Slack is configured. | No |
-| `FEEDBACK_SLACK_TEAM_ID` | Legacy team id | Selects the feedback workspace. Without either team id, no feedback notice is sent. | No |
+| `FEEDBACK_SLACK_TEAM_ID` | none; falls back to `SLACK_LEGACY_TEAM_ID` only when the full legacy token pair is set | Selects the feedback workspace. Without an explicit id or the full legacy pair, no feedback notice is sent. | No |
 
 ## Memory
 
