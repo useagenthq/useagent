@@ -35,9 +35,9 @@ Tailwind CSS 4, on bun. `CLAUDE.md` imports this file; edit here. Root rules:
    styles in the browser, popovers included.
 8. Quiet chrome: section labels in sentence-case sans (`text-mono-label` is a
    historical name), never uppercase tracked overlines; nav and rail icons in
-   one grey (`text-text-secondary`); a selected row is the hover surface
-   (`bg-background-secondary-hover`) with `text-text-primary`, never an accent
-   fill; chips stay at their default
+   one grey (`text-text-secondary`); a focused or hovered row uses the hover
+   surface (`bg-background-secondary-hover`) with `text-text-primary`, while a
+   check marks selection; chips stay at their default
    caption variant beside dense text.
 
 ## Tokens and themes

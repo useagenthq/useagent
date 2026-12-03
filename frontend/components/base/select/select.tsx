@@ -1,5 +1,6 @@
 "use client";
 
+import { RiCheckLine } from "@remixicon/react";
 import { createContext, useContext, useRef, useState } from "react";
 import type { ReactNode, Ref } from "react";
 import {
@@ -39,7 +40,7 @@ import { useOverlayPortalContainer } from "@/components/base/overlay-portal-cont
  *
  * The open popover/listbox shares the BoardUI menu recipe with Dropdown:
  * radius/2xl panel, p 6, shadow/dropdown, 150ms fade/scale/blur motion,
- * and radius/2lg rows with the same hover/selected surface.
+ * and radius/2lg rows. Select marks the chosen row with a check instead of fill.
  *
  * Item content is free-form: pass a `StatusDot` + text for status selects.
  */
@@ -168,17 +169,28 @@ export function SelectItem({ className, children, ...props }: SelectItemProps) {
   return (
     <AriaListBoxItem
       {...props}
+      textValue={props.textValue ?? (typeof children === "string" ? children : undefined)}
       className={(state) =>
         cx(
           MENU_ITEM,
           size === "sm" ? "px-2 py-1.5 text-body-2-medium" : "text-body-medium",
-          (state.isFocused || state.isSelected) && MENU_ITEM_ACTIVE,
+          state.isFocused && MENU_ITEM_ACTIVE,
           state.isDisabled && "cursor-not-allowed text-text-disabled",
           typeof className === "function" ? className(state) : className,
         )
       }
     >
-      {children}
+      {(state) => (
+        <>
+          {children}
+          {state.isSelected && (
+            <RiCheckLine
+              className="ml-auto size-4 shrink-0 text-foreground-icon-primary"
+              aria-hidden
+            />
+          )}
+        </>
+      )}
     </AriaListBoxItem>
   );
 }
