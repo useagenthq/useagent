@@ -73,7 +73,7 @@ function thread(id: string): Run {
 const NEWEST = "/api/runs?view=summary&limit=100&include_active=1";
 const originalFetch = globalThis.fetch;
 let requested: string[] = [];
-let pages: Record<string, () => Response> = {};
+let pages: Record<string, () => Response | Promise<Response>> = {};
 let root: ReturnType<typeof createRoot> | null = null;
 let container: HTMLElement | null = null;
 
@@ -142,7 +142,7 @@ async function click(label: string) {
 }
 
 function loaded(): string | null {
-  return container?.textContent?.match(/(\d+) of (\d+) runs/)?.[0] ?? null;
+  return container?.textContent?.match(/(\d+) of (\d+) threads/)?.[0] ?? null;
 }
 
 describe("Show older threads", () => {
@@ -152,16 +152,16 @@ describe("Show older threads", () => {
     pages[`${NEWEST}&cursor=c2`] = () =>
       Response.json({ runs: [thread("d")], has_more: false, next_cursor: null });
     await mount();
-    expect(loaded()).toBe("2 of 2 runs");
+    expect(loaded()).toBe("2 of 2 threads");
 
     await click("Show older threads");
     expect(requested).toContain(`${NEWEST}&cursor=c1`);
-    expect(loaded()).toBe("3 of 3 runs");
+    expect(loaded()).toBe("3 of 3 threads");
     expect(container?.textContent).toContain("Thread c");
 
     await click("Show older threads");
     expect(requested).toContain(`${NEWEST}&cursor=c2`);
-    expect(loaded()).toBe("4 of 4 runs");
+    expect(loaded()).toBe("4 of 4 threads");
     expect(button("Show older threads")).toBeNull();
   });
 
@@ -170,7 +170,7 @@ describe("Show older threads", () => {
       Response.json({ runs: [thread("c")], has_more: false, next_cursor: null });
     await mount();
     await click("Show older threads");
-    expect(loaded()).toBe("3 of 3 runs");
+    expect(loaded()).toBe("3 of 3 threads");
 
     // Thread c got a new turn, so the newest page now leads with it.
     pages[NEWEST] = () =>
@@ -180,7 +180,7 @@ describe("Show older threads", () => {
     await flush();
 
     expect(requested.slice(before)).toEqual([NEWEST]);
-    expect(loaded()).toBe("3 of 3 runs");
+    expect(loaded()).toBe("3 of 3 threads");
     // The older pages already reached the end, so the fresh newest-page cursor
     // does not bring the button back.
     expect(button("Show older threads")).toBeNull();
@@ -191,7 +191,7 @@ describe("Show older threads", () => {
       Response.json({ runs: [thread("c")], has_more: false, next_cursor: null });
     await mount();
     await click("Show older threads");
-    expect(loaded()).toBe("3 of 3 runs");
+    expect(loaded()).toBe("3 of 3 threads");
 
     // A new thread n arrives, so b is now past the newest page's limit.
     pages[NEWEST] = () =>
@@ -199,7 +199,7 @@ describe("Show older threads", () => {
     await act(async () => announceRunChange());
     await flush();
 
-    expect(loaded()).toBe("4 of 4 runs");
+    expect(loaded()).toBe("4 of 4 threads");
     expect(container?.textContent).toContain("Thread b");
   });
 
@@ -230,7 +230,7 @@ describe("Show older threads", () => {
     release();
     await flush();
 
-    expect(loaded()).toBe("4 of 4 runs");
+    expect(loaded()).toBe("4 of 4 threads");
     expect(container?.textContent).toContain("Thread b");
   });
 
@@ -246,13 +246,53 @@ describe("Show older threads", () => {
     expect(container?.querySelector('[role="alert"]')?.textContent).toBe(
       "Couldn't load older threads.",
     );
-    expect(loaded()).toBe("2 of 2 runs");
+    expect(loaded()).toBe("2 of 2 threads");
 
     fail = false;
     await click("Try again");
     expect(requested.filter((url) => url === `${NEWEST}&cursor=c1`)).toHaveLength(2);
     expect(container?.querySelector('[role="alert"]')).toBeNull();
-    expect(loaded()).toBe("3 of 3 runs");
+    expect(loaded()).toBe("3 of 3 threads");
     expect(button("Show older threads")).toBeNull();
+  });
+});
+
+describe("thread load error", () => {
+  test("Try again reloads once and stays disabled while the request is pending", async () => {
+    pages[NEWEST] = () => new Response("{}", { status: 503 });
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    await act(async () => {
+      root?.render(
+        <AppRouterContext.Provider value={router as never}>
+          <RunsList initialRuns={[]} initialError />
+        </AppRouterContext.Provider>,
+      );
+    });
+    await flush();
+
+    expect(container.textContent).toContain("Couldn't load threads");
+    expect(container.textContent).toContain("Check your connection and try again.");
+    const requestsBeforeRetry = requested.filter((url) => url === NEWEST).length;
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    pages[NEWEST] = async () => {
+      await gate;
+      return new Response("{}", { status: 503 });
+    };
+
+    await click("Try again");
+    const pendingButton = button("Trying again");
+    expect(pendingButton?.disabled).toBe(true);
+
+    pendingButton?.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+
+    expect(requested.filter((url) => url === NEWEST)).toHaveLength(requestsBeforeRetry + 1);
+
+    release();
+    await flush();
   });
 });

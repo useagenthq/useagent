@@ -74,7 +74,7 @@ function SkillSections({ detail }: { detail: VariantDetail }) {
   if (detail === "error") {
     return (
       <p className="text-caption-1-regular text-text-error-primary">
-        Could not load the full instructions. Check the backend and try again.
+        Could not load the full instructions. Try again in a moment.
       </p>
     );
   }
@@ -279,12 +279,11 @@ export function SkillDetailDialog({
         await onChanged();
       }
     } catch (error) {
-      // A 403 means the source repo is no longer available to this org - a
-      // different situation from the backend being down.
+      // A 403 means the source repo is no longer available to this org.
       const message =
         error instanceof Error && error.message.endsWith("403")
-          ? "Resync failed - the source repository is not available to this organization."
-          : "Resync failed. Check the backend and try again.";
+          ? "Could not resync this skill. Restore access to its source repository, then try again."
+          : "Could not resync this skill. Check your connection and try again.";
       setResyncById((prev) => ({
         ...prev,
         [skill.id]: { status: "error", message },

@@ -71,7 +71,7 @@ afterAll(() => {
 });
 
 describe("provider connections load failure", () => {
-  test("a failed load shows Retry, and Retry renders the provider summary without a render error", async () => {
+  test("a failed load shows Try again, and Try again renders the provider summary without a render error", async () => {
     container = document.createElement("div");
     document.body.appendChild(container);
     root = createRoot(container);
@@ -85,9 +85,9 @@ describe("provider connections load failure", () => {
     });
     await flush();
 
-    expect(container.textContent).toContain("Couldn’t reach the backend");
+    expect(container.textContent).toContain("Couldn’t load this");
     const retry = [...container.querySelectorAll("button")].find(
-      (button) => button.textContent?.trim() === "Retry",
+      (button) => button.textContent?.trim() === "Try again",
     );
     expect(retry).toBeDefined();
 
@@ -99,7 +99,7 @@ describe("provider connections load failure", () => {
     expect(providerConnectionReads).toBe(2);
     expect(container.textContent).toContain("0 of 4 providers connected");
     expect(container.textContent).toContain("OpenAI");
-    expect(container.textContent).not.toContain("Couldn’t reach the backend");
+    expect(container.textContent).not.toContain("Couldn’t load this");
     expect(consoleErrors).toEqual([]);
   });
 });
