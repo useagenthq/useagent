@@ -7,6 +7,7 @@ import type { AppEnv } from "../http";
 import { countRecords } from "../knowledge/store";
 import { orgScope } from "../middleware/org";
 import { publicRunCondition } from "../runs/visibility";
+import { dashboardTimezone } from "./timezone";
 
 interface DailyRow {
   key: string;
@@ -27,6 +28,17 @@ dashboardRoutes.use("*", orgScope);
 
 dashboardRoutes.get("/summary", async (c) => {
   const orgId = c.get("orgId");
+  const requestedTimezone = c.req.query("tz");
+  const timezone = dashboardTimezone(requestedTimezone === undefined ? "UTC" : requestedTimezone);
+  if (timezone === null) {
+    return c.json({ error: "timezone must be a valid IANA name" }, 400);
+  }
+  const timezoneRows = await db.execute(sql`
+    select 1 from pg_timezone_names where name = ${timezone} limit 1
+  `);
+  if (timezoneRows.length === 0) {
+    return c.json({ error: "timezone must be a valid IANA name" }, 400);
+  }
   const publicRun = publicRunCondition();
   const [totalsRows, skillRows, knowledgeCount, dailyRows, weeklyRows] = await Promise.all([
     db
@@ -38,7 +50,9 @@ dashboardRoutes.get("/summary", async (c) => {
         failed: sql<number>`count(*) filter (where ${runs.status} = 'failed')::int`,
         completedToday: sql<number>`count(*) filter (
           where ${runs.status} = 'completed'
-          and ${runs.settledAt} >= (date_trunc('day', now() at time zone 'UTC') at time zone 'UTC')
+          and ${runs.settledAt} >= (
+            date_trunc('day', now() at time zone ${timezone}) at time zone ${timezone}
+          )
         )::int`,
         settlementHistoryFrom: sql<string | null>`min(${runs.settledAt})`,
       })
@@ -49,13 +63,13 @@ dashboardRoutes.get("/summary", async (c) => {
     db.execute(sql`
       with days as (
         select generate_series(
-          (now() at time zone 'UTC')::date - 13,
-          (now() at time zone 'UTC')::date,
+          (now() at time zone ${timezone})::date - 13,
+          (now() at time zone ${timezone})::date,
           interval '1 day'
         )::date as day
       ), settled as (
         select
-          (${runs.settledAt} at time zone 'UTC')::date as day,
+          (${runs.settledAt} at time zone ${timezone})::date as day,
           count(*) filter (where ${runs.status} = 'completed')::int as completed,
           count(*) filter (where ${runs.status} = 'failed')::int as failed
         from ${runs}
@@ -63,7 +77,7 @@ dashboardRoutes.get("/summary", async (c) => {
           and ${publicRun}
           and ${runs.status} in ('completed', 'failed')
           and ${runs.settledAt} >= (
-            ((now() at time zone 'UTC')::date - 13)::timestamp at time zone 'UTC'
+            ((now() at time zone ${timezone})::date - 13)::timestamp at time zone ${timezone}
           )
         group by 1
       )
@@ -79,19 +93,19 @@ dashboardRoutes.get("/summary", async (c) => {
     db.execute(sql`
       with weeks as (
         select generate_series(
-          date_trunc('week', now() at time zone 'UTC')::date - 49,
-          date_trunc('week', now() at time zone 'UTC')::date,
+          date_trunc('week', now() at time zone ${timezone})::date - 49,
+          date_trunc('week', now() at time zone ${timezone})::date,
           interval '1 week'
         )::date as week_start
       ), created as (
         select
-          date_trunc('week', ${runs.createdAt} at time zone 'UTC')::date as week_start,
+          date_trunc('week', ${runs.createdAt} at time zone ${timezone})::date as week_start,
           count(*)::int as runs
         from ${runs}
         where ${runs.orgId} = ${orgId}
           and ${publicRun}
           and ${runs.createdAt} >= (
-            (date_trunc('week', now() at time zone 'UTC') - interval '49 days') at time zone 'UTC'
+            (date_trunc('week', now() at time zone ${timezone}) - interval '49 days') at time zone ${timezone}
           )
         group by 1
       )
@@ -121,6 +135,6 @@ dashboardRoutes.get("/summary", async (c) => {
     daily: dailyRows,
     weekly: weeklyRows,
     settlement_history_from: totals?.settlementHistoryFrom ?? null,
-    timezone: "UTC",
+    timezone,
   });
 });
