@@ -29,6 +29,9 @@
  *
  * Scripts: every `bun run <script>`, fenced or not, must name a script of the
  * package it runs in (see missingScripts).
+ *
+ * Diagram: the Repository map's package graph must draw every app and package
+ * and every `file:` dependency between them (see packageGraphFacts).
  */
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -379,4 +382,29 @@ test("every `bun run` an agent doc names is a script of its package", () => {
   const misses = missingScripts();
   if (misses.length) console.log(`[agent-docs] fix the command or the script:\n${misses.join("\n")}`);
   expect(misses).toEqual([]);
+});
+
+/** The package graph on the Repository map page draws one box per app and
+ *  package (`data-node`) and one arrow per `file:` dependency (`data-edge`),
+ *  so adding a package or a local dependency without redrawing it fails here. */
+function packageGraphFacts(): { nodes: string[]; edges: string[] } {
+  const owners = ["frontend", "backend", ...tracked.filter((p) => /^packages\/[^/]+\/package\.json$/.test(p)).map((p) => p.split("/")[1]!)];
+  const edges = owners.flatMap((owner) => {
+    const manifest = JSON.parse(read(owner === "frontend" || owner === "backend" ? `${owner}/package.json` : `packages/${owner}/package.json`));
+    const specs = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"].flatMap((k) => Object.values((manifest[k] ?? {}) as Record<string, string>));
+    return specs.filter((v) => v.startsWith("file:")).map((v) => `${owner}->${posix.basename(posix.normalize(v.slice(5)))}`);
+  });
+  return { nodes: owners.sort(), edges: [...new Set(edges)].sort() };
+}
+
+test("the package dependency diagram shows every package and file: dependency", () => {
+  const svgPath = "docs-site/public/diagrams/package-dependency-graph.svg";
+  expect(files.has(svgPath)).toBe(true);
+  const svg = read(svgPath);
+  const drawn = (attr: string) => [...new Set([...svg.matchAll(new RegExp(`${attr}="([^"]+)"`, "g"))].map((m) => m[1]!))].sort();
+  const facts = packageGraphFacts();
+  expect(facts.nodes.length).toBeGreaterThanOrEqual(15);
+  expect(facts.edges.length).toBeGreaterThan(0);
+  expect(drawn("data-node")).toEqual(facts.nodes);
+  expect(drawn("data-edge")).toEqual(facts.edges);
 });

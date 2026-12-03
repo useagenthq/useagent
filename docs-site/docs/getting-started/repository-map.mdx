@@ -20,7 +20,15 @@ the contracts between them.
     <Tree.File name="agent-harness" />
     <Tree.File name="artifact-formats" />
     <Tree.File name="artifact-workspace" />
+    <Tree.File name="cli" />
     <Tree.File name="conformance" />
+    <Tree.File name="runner" />
+    <Tree.File name="runner-protocol" />
+    <Tree.File name="sandbox-box" />
+    <Tree.File name="sandbox-contract" />
+    <Tree.File name="sandbox-cube" />
+    <Tree.File name="sandbox-daytona" />
+    <Tree.File name="sandbox-local" />
   </Tree.Folder>
   <Tree.Folder name="infra">
     <Tree.File name="self-host: deployment entrypoint" />
@@ -39,10 +47,10 @@ the contracts between them.
 ## How the pieces depend on each other
 
 <div style="background:#ffffff;border:1px solid #ebebeb;border-radius:12px;padding:12px;margin:24px 0;">
-  <img src="/diagrams/package-dependency-graph.svg" alt="Package dependency graph: frontend depends on agent-client, agent-harness, and artifact-workspace; backend depends on agent-client, agent-harness, artifact-formats, and artifact-workspace; agent-client depends on agent-harness and artifact-workspace; artifact-formats depends on artifact-workspace; conformance guards agent-client and agent-harness with contract tests." style="width:100%;height:auto;display:block;" width="940" height="520" />
+  <img src="/diagrams/package-dependency-graph.svg" alt="Package dependency graph: frontend depends on agent-client, agent-harness, and artifact-workspace; backend depends on agent-client, agent-harness, artifact-formats, artifact-workspace, runner-protocol, and the five sandbox packages; agent-client depends on agent-harness and artifact-workspace; artifact-formats depends on artifact-workspace; cli depends on agent-client; conformance depends on agent-client and agent-harness; runner depends on runner-protocol; sandbox-box, sandbox-cube, and sandbox-daytona depend on sandbox-contract; sandbox-local depends on runner-protocol and sandbox-contract." style="width:100%;height:auto;display:block;" width="925" height="1175" />
 </div>
 
-Every arrow is a real `file:` dependency in a `package.json`; the dashed arrows are the conformance package's contract tests over the client and harness.
+Every arrow is a real `file:` dependency in a `package.json`. Blue arrows start at an application, and gray arrows start at a package.
 
 ## What each path owns
 
@@ -54,7 +62,15 @@ Every arrow is a real `file:` dependency in a `package.json`; the dashed arrows 
 | `packages/agent-harness/` | Provider-neutral canonical event and control contract for engine adapters. |
 | `packages/artifact-formats/` | Native DOCX, XLSX, PPTX, and PDF renderers plus bounded Office text extraction. |
 | `packages/artifact-workspace/` | Provider-neutral workpiece kinds, actions, and the native export capability matrix shared by backend and frontend. |
+| `packages/cli/` | The `useagent` command line and its bundled MCP server: fans tasks out to a hosted org as normal cloud runs and collects the results. |
 | `packages/conformance/` | Deterministic, framework-free contract tests for the shared client and harness packages. It does not run live providers. |
+| `packages/runner/` | The per-machine runner. It lends a developer's machine to the control plane as a sandbox provider over one outbound WebSocket. |
+| `packages/runner-protocol/` | The link between a runner and the control plane: RPC calls and byte streams over that one WebSocket, shared by the runner, the local sandbox plugin and the backend. |
+| `packages/sandbox-box/` | Box behind the `SandboxProvider` contract, as a provider plugin. |
+| `packages/sandbox-contract/` | The provider-neutral sandbox contract: what a sandbox can do, never who provides it. |
+| `packages/sandbox-cube/` | Cube (E2B-compatible API) behind the `SandboxProvider` contract, as a provider plugin. |
+| `packages/sandbox-daytona/` | Daytona behind the `SandboxProvider` contract, as a provider plugin. |
+| `packages/sandbox-local/` | A developer's own machine behind the `SandboxProvider` contract, through its runner. |
 | `infra/self-host/` | The self-hosting kit for any Linux host: `infra/self-host/deploy-app.sh` brings up the core stack. |
 | `infra/self-host/hetzner/` | Self-host IaC: provisions a Hetzner host (Postgres 16 + pgvector, bun, Caddy) with one apply. |
 | `deploy/` | Release and runtime tooling: native runtime staging, the local sandbox image, and the Compose release config and checks. |
