@@ -1,6 +1,6 @@
 {
   "name": "@useagent/native-runtime-dependencies",
-  "version": "0.1.1-nightly.20261018.3315",
+  "version": "0.1.13",
   "private": true,
   "dependencies": {
     "@ff-labs/fff-node": "0.11.0",
