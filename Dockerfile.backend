@@ -82,24 +82,24 @@ COPY packages/sandbox-local ./packages/sandbox-local
 
 RUN set -eux; \
     asset_dir=/app/backend/runtime-assets; \
-    archive="$asset_dir/native-runtime-035df1fd0225.tar.gz"; \
+    archive="$asset_dir/native-runtime-96bebfd91ec8.tar.gz"; \
     test -f "$archive"; \
     printf '%s  %s\n' \
       '280ff1023e238377733a87b07bf86c83ff18ae9953fb8d06281d767c8340779d' \
       "$asset_dir/dependencies/bun.lock" | sha256sum -c -; \
     printf '%s  %s\n' \
-      'c833362fea4a703ae80eee9fd3b52301255145efccf146e1a8d15fbb2c7053d3' \
+      'c9e713d2020a7b827043d662e2043749d297666480e493b8fd27c8fe22877b95' \
       "$archive" | sha256sum -c -; \
     test "$(tar -xOzf "$archive" ./T3_SOURCE_COMMIT)" = \
-      '035df1fd0225856529a755e5f244ac996a8de399'; \
+      '96bebfd91ec89871b23248155fcaa56fe22b4300'; \
     tar -xOzf "$archive" ./SHA256SUMS | sha256sum | \
-      grep -Fx '1230b99ea73f74622371b76e56a3e1abd83b024484af6b8fa7699df1bb4d732e  -'; \
+      grep -Fx 'ea5d3799fb800b485bb7a94710ca4b49de42635796712dd578d80f613624e5ab  -'; \
     verify_dir="$(mktemp -d)"; \
     tar -xzf "$archive" -C "$verify_dir"; \
     (cd "$verify_dir" && sha256sum -c SHA256SUMS); \
     rm -rf "$verify_dir"; \
     bun -e \
-      'const m=await Bun.file(process.argv[1]).json();const e={archiveName:"native-runtime-035df1fd0225.tar.gz",archiveSha256:"c833362fea4a703ae80eee9fd3b52301255145efccf146e1a8d15fbb2c7053d3",manifestSha256:"1230b99ea73f74622371b76e56a3e1abd83b024484af6b8fa7699df1bb4d732e",sourceCommit:"035df1fd0225856529a755e5f244ac996a8de399",dependencyVersion:"0.1.13",dependencyLockSha256:"280ff1023e238377733a87b07bf86c83ff18ae9953fb8d06281d767c8340779d"};if(JSON.stringify(m)!==JSON.stringify(e))process.exit(1)' \
+      'const m=await Bun.file(process.argv[1]).json();const e={archiveName:"native-runtime-96bebfd91ec8.tar.gz",archiveSha256:"c9e713d2020a7b827043d662e2043749d297666480e493b8fd27c8fe22877b95",manifestSha256:"ea5d3799fb800b485bb7a94710ca4b49de42635796712dd578d80f613624e5ab",sourceCommit:"96bebfd91ec89871b23248155fcaa56fe22b4300",dependencyVersion:"0.1.13",dependencyLockSha256:"280ff1023e238377733a87b07bf86c83ff18ae9953fb8d06281d767c8340779d"};if(JSON.stringify(m)!==JSON.stringify(e))process.exit(1)' \
       "$asset_dir/manifest.json"
 
 RUN ln -s backend/node_modules /app/node_modules \
@@ -116,8 +116,8 @@ RUN ln -s backend/node_modules /app/node_modules \
       /opt/useagent/native-runtime \
       /opt/useagent/pi-runtime \
     && ln -s /app/backend/runtime-assets/manifest.json /opt/useagent/native-runtime/manifest.json \
-    && ln -s /app/backend/runtime-assets/native-runtime-035df1fd0225.tar.gz \
-      /opt/useagent/native-runtime/native-runtime-035df1fd0225.tar.gz \
+    && ln -s /app/backend/runtime-assets/native-runtime-96bebfd91ec8.tar.gz \
+      /opt/useagent/native-runtime/native-runtime-96bebfd91ec8.tar.gz \
     && chown -R bun:bun \
       /app/backend/.artifacts \
       /app/backend/.runs \
