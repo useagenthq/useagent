@@ -1147,6 +1147,7 @@ html {
     --red-600: 335.8 74.47% 35.29%; /* #9d174d error (deep rose) */
     --red-500: 339.61 61.14% 51.51%; /* #cf386b */
     --red-400: 343.3 81.98% 65.54%; /* #ef5f87 */
+    --red-300: 343.3 81.98% 76%; /* #f490ac */
 
     --red-alpha-24: 335.8 74.47% 35.29% / 24%;
     --red-alpha-16: 335.8 74.47% 35.29% / 16%;
@@ -1633,6 +1634,7 @@ html {
     --orange-600: 37.78 48.9% 60.87%; /* #cca86a */
     --orange-500: 40.67 57.69% 69.41%; /* #dec184 warning */
     --orange-400: 41.74 64.1% 74.5%; /* #e8ce94 */
+    --orange-300: 41.74 64.1% 82%; /* #efddb4 */
 
     --orange-alpha-24: 40.67 57.69% 69.41% / 24%;
     --orange-alpha-16: 40.67 57.69% 69.41% / 16%;
@@ -1641,6 +1643,7 @@ html {
     --red-600: 356.81 50% 63.14%; /* #d07277 error */
     --red-500: 356.94 54.66% 68.09%; /* #da8186 */
     --red-400: 355.97 58.37% 74.89%; /* #e49a9f */
+    --red-300: 355.97 58.37% 86%; /* #f0c6c9 */
 
     --red-alpha-24: 356.81 50% 63.14% / 24%;
     --red-alpha-16: 356.81 50% 63.14% / 16%;
@@ -1649,6 +1652,7 @@ html {
     --green-600: 98.61 26.41% 52.71%; /* #7da667 success */
     --green-500: 93.32 34.3% 61.64%; /* #99bf7c */
     --green-400: 90.08 43.26% 68.56%; /* #afd28c */
+    --green-300: 90.08 43.26% 80%; /* #cce2b6 */
 
     --green-alpha-24: 93.32 34.3% 61.64% / 24%;
     --green-alpha-16: 93.32 34.3% 61.64% / 16%;
@@ -1657,6 +1661,7 @@ html {
     --yellow-600: 37.78 48.9% 60.87%; /* #cca86a */
     --yellow-500: 40.67 57.69% 69.41%; /* #dec184 */
     --yellow-400: 41.74 64.1% 74.5%; /* #e8ce94 */
+    --yellow-300: 41.74 64.1% 82%; /* #efddb4 */
 
     --yellow-alpha-24: 40.67 57.69% 69.41% / 24%;
     --yellow-alpha-16: 40.67 57.69% 69.41% / 16%;
@@ -1665,6 +1670,7 @@ html {
     --purple-600: 274.68 32.59% 58.47%; /* #9a73b8 */
     --purple-500: 274.42 43.86% 68.31%; /* #b38bd2 feature */
     --purple-400: 274.06 58.44% 77.87%; /* #cba6e8 */
+    --purple-300: 274.06 58.44% 88%; /* #e3cff2 */
 
     --purple-alpha-24: 274.42 43.86% 68.31% / 24%;
     --purple-alpha-16: 274.42 43.86% 68.31% / 16%;
@@ -1673,6 +1679,7 @@ html {
     --sky-600: 193.76 46.25% 53.07%; /* #50a5bf verified */
     --sky-500: 194.05 57.04% 62%; /* #67bbd5 */
     --sky-400: 194.43 64.83% 70.76%; /* #84cee5 */
+    --sky-300: 194.43 64.83% 82%; /* #b3e1ef */
 
     --sky-alpha-24: 194.05 57.04% 62% / 24%;
     --sky-alpha-16: 194.05 57.04% 62% / 16%;
@@ -1834,6 +1841,8 @@ html {
     --blue-alpha-16: 32.50 81.82% 34.51% / 16%;
     --blue-alpha-10: 32.50 81.82% 34.51% / 10%;
 
+    --sky-300: 194.43 64.83% 82%; /* #b3e1ef */
+
     --orange-600: 37.78 48.9% 60.87%; /* #cca86a */
     --orange-500: 40.67 57.69% 69.41%; /* #dec184 warning */
     --orange-400: 41.74 64.1% 74.5%; /* #e8ce94 */
@@ -1845,6 +1854,7 @@ html {
     --red-600: 356.81 50% 63.14%; /* #d07277 error */
     --red-500: 356.94 54.66% 68.09%; /* #da8186 */
     --red-400: 355.97 58.37% 74.89%; /* #e49a9f */
+    --red-300: 355.97 58.37% 86%; /* #f0c6c9 */
 
     --red-alpha-24: 356.81 50% 63.14% / 24%;
     --red-alpha-16: 356.81 50% 63.14% / 16%;
@@ -1869,6 +1879,7 @@ html {
     --purple-600: 274.68 32.59% 58.47%; /* #9a73b8 */
     --purple-500: 274.42 43.86% 68.31%; /* #b38bd2 feature */
     --purple-400: 274.06 58.44% 77.87%; /* #cba6e8 */
+    --purple-300: 274.06 58.44% 88%; /* #e3cff2 */
 
     --purple-alpha-24: 274.42 43.86% 68.31% / 24%;
     --purple-alpha-16: 274.42 43.86% 68.31% / 16%;
@@ -2733,6 +2744,7 @@ html {
   --color-accent-800: hsl(var(--blue-800));
   --color-accent-900: hsl(var(--blue-900));
   --color-accent-950: hsl(var(--blue-950));
+  --color-border-focus-ring: var(--color-accent-400);
 
   /* Foreground */
   --color-foreground-full:            hsl(var(--neutral-400));
@@ -3089,7 +3101,7 @@ html {
   --color-status-orange-background: hsl(var(--orange-alpha-24));
   --color-status-orange-text:       hsl(var(--orange-400));
   --color-status-rose-background:   hsl(var(--red-alpha-24));
-  --color-status-rose-text:         hsl(var(--red-400));
+  --color-status-rose-text:         hsl(var(--red-300));
   --color-status-cyan-background:   hsl(var(--sky-alpha-24));
   --color-status-cyan-text:         hsl(var(--sky-400));
   --color-status-blue-background:   hsl(var(--blue-alpha-24));
@@ -3364,6 +3376,7 @@ html {
   --color-accent-800: hsl(var(--blue-800));
   --color-accent-900: hsl(var(--blue-900));
   --color-accent-950: hsl(var(--blue-950));
+  --color-border-focus-ring: var(--color-accent-400);
 
   /* Foreground */
   --color-foreground-full:            hsl(var(--neutral-400));
@@ -3497,19 +3510,19 @@ html {
 
   /* Table status chips (lime->green, rose->red, cyan->sky, indigo->purple) */
   --color-status-lime-background:   hsl(var(--green-alpha-24));
-  --color-status-lime-text:         hsl(var(--green-400));
+  --color-status-lime-text:         hsl(var(--green-300));
   --color-status-yellow-background: hsl(var(--yellow-alpha-24));
-  --color-status-yellow-text:       hsl(var(--yellow-400));
+  --color-status-yellow-text:       hsl(var(--yellow-300));
   --color-status-orange-background: hsl(var(--orange-alpha-24));
-  --color-status-orange-text:       hsl(var(--orange-400));
+  --color-status-orange-text:       hsl(var(--orange-300));
   --color-status-rose-background:   hsl(var(--red-alpha-24));
-  --color-status-rose-text:         hsl(var(--red-400));
+  --color-status-rose-text:         hsl(var(--red-300));
   --color-status-cyan-background:   hsl(var(--sky-alpha-24));
-  --color-status-cyan-text:         hsl(var(--sky-400));
+  --color-status-cyan-text:         hsl(var(--sky-300));
   --color-status-blue-background:   hsl(var(--blue-alpha-24));
   --color-status-blue-text:         hsl(var(--blue-300));
   --color-status-purple-background: hsl(var(--purple-alpha-24));
-  --color-status-purple-text:       hsl(var(--purple-400));
+  --color-status-purple-text:       hsl(var(--purple-300));
   --color-status-dot-green-halo:    hsl(var(--green-alpha-24));
   --color-status-dot-yellow-halo:   hsl(var(--yellow-alpha-24));
   --color-status-dot-indigo-halo:   hsl(var(--purple-alpha-24));
@@ -3571,6 +3584,7 @@ html {
   --color-accent-800: hsl(var(--blue-800));
   --color-accent-900: hsl(var(--blue-900));
   --color-accent-950: hsl(var(--blue-950));
+  --color-border-focus-ring: var(--color-accent-400);
 
   /* Foreground */
   --color-foreground-full:            hsl(var(--neutral-400));
@@ -3710,13 +3724,13 @@ html {
   --color-status-orange-background: hsl(var(--orange-alpha-24));
   --color-status-orange-text:       hsl(var(--orange-400));
   --color-status-rose-background:   hsl(var(--red-alpha-24));
-  --color-status-rose-text:         hsl(var(--red-400));
+  --color-status-rose-text:         hsl(var(--red-300));
   --color-status-cyan-background:   hsl(var(--sky-alpha-24));
-  --color-status-cyan-text:         hsl(var(--sky-400));
+  --color-status-cyan-text:         hsl(var(--sky-300));
   --color-status-blue-background:   hsl(var(--blue-alpha-24));
   --color-status-blue-text:         hsl(var(--blue-300));
   --color-status-purple-background: hsl(var(--purple-alpha-24));
-  --color-status-purple-text:       hsl(var(--purple-400));
+  --color-status-purple-text:       hsl(var(--purple-300));
   --color-status-dot-green-halo:    hsl(var(--green-alpha-24));
   --color-status-dot-yellow-halo:   hsl(var(--yellow-alpha-24));
   --color-status-dot-indigo-halo:   hsl(var(--purple-alpha-24));
@@ -4034,6 +4048,7 @@ html {
   --color-accent-800: hsl(var(--blue-800));
   --color-accent-900: hsl(var(--blue-900));
   --color-accent-950: hsl(var(--blue-950));
+  --color-border-focus-ring: var(--color-accent-400);
 
   /* Foreground */
   --color-foreground-full:            hsl(var(--neutral-400));

@@ -542,7 +542,7 @@
   --color-status-orange-background: color-mix(in srgb, var(--color-orange-950) 60%, transparent);
   --color-status-orange-text:       var(--color-orange-500);
   --color-status-rose-background:   color-mix(in srgb, var(--color-rose-950) 60%, transparent);
-  --color-status-rose-text:         var(--color-rose-500);
+  --color-status-rose-text:         var(--color-rose-400);
   --color-status-cyan-background:   color-mix(in srgb, var(--color-cyan-950) 60%, transparent);
   --color-status-cyan-text:         var(--color-cyan-400);
   --color-status-blue-background:   color-mix(in srgb, var(--color-blue-950) 60%, transparent);

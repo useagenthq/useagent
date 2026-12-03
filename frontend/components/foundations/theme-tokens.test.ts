@@ -1,10 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { THEME_OPTIONS } from "../shell/theme-menu";
 
 type TokenMap = Record<string, string>;
 
 const globals = readFileSync(new URL("../../app/globals.css", import.meta.url), "utf8");
 const themeCss = readFileSync(new URL("../../styles/theme.css", import.meta.url), "utf8");
+const tailwindThemeCss = readFileSync(
+  new URL("../../node_modules/tailwindcss/theme.css", import.meta.url),
+  "utf8",
+);
 const readSource = (rel: string): string => readFileSync(new URL(`../../${rel}`, import.meta.url), "utf8");
 
 const extractBlock = (selector: string, source = globals): string => {
@@ -68,6 +73,8 @@ const resolveToken = (tokens: TokenMap, name: string): string => {
 const lightTokens = parseTokens(extractBlock(":root,"));
 const darkTokens = parseTokens(extractBlock(".dark {"));
 const duskTokens = parseTokens(extractBlock(".dusk {"));
+const tailwindPrimitives = parseTokens(extractBlock("@theme default", tailwindThemeCss));
+const themePrimitives = parseTokens(extractBlock("\n@theme {", themeCss));
 // theme.css opens with a comment that quotes these selectors, so anchor at line start.
 const lightSemantic = parseTokens(extractBlock("\n:root {", themeCss));
 const darkSemantic = parseTokens(extractBlock("\n.dark {", themeCss));
@@ -95,6 +102,30 @@ const extractSelectorList = (selector: string): string => {
 
 const expectSharedDarkRuleIncludesDusk = (darkSelector: string, duskSelector: string): void => {
   expect(extractSelectorList(darkSelector)).toContain(duskSelector);
+};
+
+/** The light themes in the theme menu. Every other theme there is dark, so a theme
+ *  added to THEME_OPTIONS is checked as dark unless it is listed here. */
+const LIGHT_THEMES = new Set(["light", "phosphor-light", "sakura", "neobrutal"]);
+
+const darkThemeSelectors = (): string[] => {
+  const values: string[] = THEME_OPTIONS.map((theme) => theme.value);
+  for (const light of LIGHT_THEMES) expect(values).toContain(light);
+  return values.filter((value) => !LIGHT_THEMES.has(value)).map((value) => `.${value}`);
+};
+
+const tokensForDarkTheme = (selector: string): TokenMap => {
+  const blocks = extractBlocks(`${selector} {`).map(parseTokens);
+  const ramp = blocks.find((tokens) => tokens["--neutral-50"]);
+  if (!ramp) throw new Error(`missing ${selector} ramp`);
+  return {
+    ...tailwindPrimitives,
+    ...themePrimitives,
+    ...lightSemantic,
+    ...(selector === ".dark" ? darkSemantic : {}),
+    ...ramp,
+    ...componentOverlay(`${selector} {`),
+  };
 };
 
 describe("shared theme tokens", () => {
@@ -265,6 +296,53 @@ describe("shared theme tokens", () => {
       expect(duskComponentTokens?.[token]).toMatch(/\/ 12%\)$/);
       expect(contrast(hex, blend(hex, 0.12))).toBeGreaterThanOrEqual(4.5);
     }
+  });
+
+  test("every dark theme keeps status chips and focus rings above their contrast floors", () => {
+    const selectors = darkThemeSelectors();
+    const failures: string[] = [];
+    expect(selectors.length).toBeGreaterThan(0);
+    for (const required of [".aura", ".slate", ".ember", ".sakura-night"]) {
+      expect(selectors).toContain(required);
+    }
+
+    for (const selector of selectors) {
+      expect(
+        extractBlocks(`${selector} {`).length,
+        `${selector} has no CSS block`,
+      ).toBeGreaterThan(0);
+      const tokens = tokensForDarkTheme(selector);
+      const raised = opaqueColor(tokens, "--color-background-primary-default");
+      const statusTextTokens = Object.keys(tokens).filter((token) =>
+        /^--color-status-[\w-]+-text$/.test(token),
+      );
+      expect(statusTextTokens.length, `${selector} has no status chip text tokens`).toBeGreaterThan(0);
+
+      for (const textToken of statusTextTokens) {
+        const backgroundToken = textToken.replace(/-text$/, "-background");
+        expect(tokens[backgroundToken], `${selector} lacks ${backgroundToken}`).toBeDefined();
+        const text = opaqueColor(tokens, textToken);
+        const fill = cssColor(tokens, backgroundToken);
+        const compositedFill = fill.alpha === 1 ? fill.hex : mix(fill.hex, fill.alpha, raised);
+        const ratio = contrast(text, compositedFill);
+        if (ratio < 4.5) {
+          failures.push(`${selector} ${textToken} on ${backgroundToken}: ${ratio.toFixed(2)}:1`);
+        }
+      }
+
+      const focusRing = opaqueColor(tokens, "--color-border-focus-ring");
+      for (const surfaceToken of [
+        "--color-background-full",
+        "--color-background-primary-default",
+        "--color-background-secondary-default",
+      ]) {
+        const ratio = contrast(focusRing, opaqueColor(tokens, surfaceToken));
+        if (ratio < 3) {
+          failures.push(`${selector} focus ring on ${surfaceToken}: ${ratio.toFixed(2)}:1`);
+        }
+      }
+    }
+    expect(failures).toEqual([]);
   });
 
   test("primary CTA label preserves readable contrast", () => {
@@ -456,6 +534,51 @@ const relativeLuminance = (hex: string): number => {
   }
 
   return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+};
+
+const cssColor = (tokens: TokenMap, name: string): { hex: string; alpha: number } => {
+  const value = tokens[name];
+  if (!value) throw new Error(`missing token ${name}`);
+
+  const reference = value.match(/^var\((--[\w-]+)\)$/)?.[1];
+  if (reference) return cssColor(tokens, reference);
+  if (/^#[\da-f]{6}$/i.test(value)) return { hex: value, alpha: 1 };
+
+  const transparentMix = value.match(
+    /^color-mix\(in srgb, var\((--[\w-]+)\) ([\d.]+)%, transparent\)$/,
+  );
+  if (transparentMix?.[1] && transparentMix[2]) {
+    const color = cssColor(tokens, transparentMix[1]);
+    return { hex: color.hex, alpha: color.alpha * (Number(transparentMix[2]) / 100) };
+  }
+
+  const hsl = value.match(/^hsl\((?:var\((--[\w-]+)\)|([\d.]+) ([\d.]+)% ([\d.]+)%)(?: \/ ([\d.]+)(%?))?\)$/);
+  const oklch = value.match(/^oklch\(([\d.]+)% ([\d.]+) ([\d.]+)\)$/);
+  if (oklch?.[1] && oklch[2] && oklch[3]) {
+    return { hex: Bun.color(value, "hex"), alpha: 1 };
+  }
+  if (!hsl) throw new Error(`unsupported color ${name}: ${value}`);
+  const channels = hsl[1] ? tokens[hsl[1]] : `${hsl[2]} ${hsl[3]}% ${hsl[4]}%`;
+  if (!channels) throw new Error(`missing HSL channels for ${name}`);
+  const parsedChannels = channels.match(/^([\d.]+) ([\d.]+)% ([\d.]+)%(?: \/ ([\d.]+)(%?))?$/);
+  if (!parsedChannels?.[1] || !parsedChannels[2] || !parsedChannels[3]) {
+    throw new Error(`unsupported HSL channels for ${name}: ${channels}`);
+  }
+  const alphaValue = hsl[5] ?? parsedChannels[4];
+  const alphaUnit = hsl[6] ?? parsedChannels[5];
+  return {
+    hex: Bun.color(
+      `hsl(${parsedChannels[1]} ${parsedChannels[2]}% ${parsedChannels[3]}%)`,
+      "hex",
+    ),
+    alpha: alphaValue ? Number(alphaValue) / (alphaUnit === "%" ? 100 : 1) : 1,
+  };
+};
+
+const opaqueColor = (tokens: TokenMap, name: string): string => {
+  const color = cssColor(tokens, name);
+  if (color.alpha !== 1) throw new Error(`${name} must be opaque`);
+  return color.hex;
 };
 
   test("the composer panel tokens are defined in light, dark and every component overlay", () => {
