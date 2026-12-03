@@ -1957,6 +1957,14 @@ describe("durable artifacts", () => {
     });
     expect(empty.status).toBe(404);
 
+    // This route intentionally lets its own artifact lookup answer malformed
+    // run ids instead of applying the generic artifact-id guard.
+    const malformed = await fetchApi("/api/artifacts/runs/not-a-uuid/archive", {
+      cookies: owner.cookies,
+    });
+    expect(malformed.status).toBe(404);
+    expect(await malformed.json()).toEqual({ error: "no artifacts to archive" });
+
     // Tenant isolation: another org sees none of the run's artifacts.
     const outside = await fetchApi(`/api/artifacts/runs/${runId}/archive`, {
       cookies: outsider.cookies,

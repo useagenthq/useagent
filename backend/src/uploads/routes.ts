@@ -12,6 +12,7 @@ import {
 } from "./repo";
 import { UploadScanError, UploadScannerUnavailableError } from "./scan";
 import { multipartFileName, validateUploadName } from "./validate";
+import { isUuid } from "../util/uuid";
 
 export const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 const MAX_UPLOADS_OVERHEAD = 1024 * 1024;
@@ -82,6 +83,7 @@ uploadRoutes.post("/", async (c) => {
 uploadRoutes.delete("/:id", async (c) => {
   const userId = c.get("userId");
   if (!userId) return c.json({ error: "authenticated user required" }, 401);
+  if (!isUuid(c.req.param("id"))) return c.json({ error: "not found" }, 404);
   const removed = await deleteReadyUpload(c.get("orgId"), userId, c.req.param("id"));
   return removed ? new Response(null, { status: 204 }) : c.json({ error: "not found" }, 404);
 });
@@ -90,6 +92,7 @@ uploadRoutes.get("/:id/content", async (c) => {
   const userId = c.get("userId");
   if (!userId) return c.json({ error: "authenticated user required" }, 401);
   const id = c.req.param("id");
+  if (!isUuid(id)) return c.json({ error: "not found" }, 404);
   const orgId = c.get("orgId");
   // A claimed (run-bound) upload is a durable part of the thread: any org member
   // viewing the conversation can fetch its bytes, org-scoped exactly like an
