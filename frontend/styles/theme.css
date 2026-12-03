@@ -278,12 +278,12 @@
    * lighter than the row in dark, stepping again while its row is hovered. */
   --color-questionnaire-key-background:          var(--color-neutral-100);
   --color-questionnaire-key-hover-background:    var(--color-neutral-200);
-  --color-button-ghost-background:                var(--color-accent-100);
-  --color-button-ghost-hover:                     var(--color-accent-200);
-  --color-button-ghost-active:                    var(--color-accent-300);
-  --color-button-ghost-disabled:                  var(--color-accent-50);
-  --color-button-ghost-foreground:                var(--color-accent-700);
-  --color-button-ghost-disabled-foreground:       var(--color-accent-300);
+  --color-button-ghost-background:                transparent;
+  --color-button-ghost-hover:                     color-mix(in srgb, var(--color-text-primary) 12%, transparent);
+  --color-button-ghost-active:                    color-mix(in srgb, var(--color-text-primary) 20%, transparent);
+  --color-button-ghost-disabled:                  transparent;
+  --color-button-ghost-foreground:                var(--color-text-secondary);
+  --color-button-ghost-disabled-foreground:       var(--color-text-disabled);
   --color-dropdown-item-hover-background:        var(--color-neutral-100);
   --color-kbd-background:                        var(--color-neutral-300);
   --color-kbd-foreground:                        var(--color-neutral-700);
@@ -459,12 +459,12 @@
   --color-agent-progress-ring:                     color-mix(in srgb, var(--color-white) 50%, transparent);
   --color-questionnaire-key-background:          var(--color-neutral-700);
   --color-questionnaire-key-hover-background:    var(--color-neutral-600);
-  --color-button-ghost-background:                var(--color-accent-900);
-  --color-button-ghost-hover:                     var(--color-accent-800);
-  --color-button-ghost-active:                    var(--color-accent-700);
-  --color-button-ghost-disabled:                  var(--color-neutral-800);
-  --color-button-ghost-foreground:                var(--color-accent-300);
-  --color-button-ghost-disabled-foreground:       var(--color-neutral-600);
+  --color-button-ghost-background:                transparent;
+  --color-button-ghost-hover:                     color-mix(in srgb, var(--color-text-primary) 12%, transparent);
+  --color-button-ghost-active:                    color-mix(in srgb, var(--color-text-primary) 20%, transparent);
+  --color-button-ghost-disabled:                  transparent;
+  --color-button-ghost-foreground:                var(--color-text-secondary);
+  --color-button-ghost-disabled-foreground:       var(--color-text-disabled);
   --color-dropdown-item-hover-background:        color-mix(in srgb, var(--color-neutral-700) 60%, transparent);
   --color-kbd-background:                        var(--color-neutral-700);
   --color-kbd-foreground:                        var(--color-neutral-400);
