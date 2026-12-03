@@ -41,6 +41,13 @@ when the cron names no date.
 | POST | `/api/automations/:id/run-now` | Fire immediately: create a real run and record a manual firing. | `201 {run_id}`. `403 automation_creator_only` for anyone but the creator. `404 schedule not found`. |
 | GET | `/api/automations/:id/history` | Firing history, newest first, a page at a time. | Query `limit` (1 to 200, default 50) and `cursor` (the `next_cursor` of the page before, with the same `limit`). `{firings, has_more, next_cursor}`; `next_cursor` is `null` on the oldest page. `400 cursor is invalid`. `404 schedule not found`. |
 | DELETE | `/api/automations/:id` | Delete an automation and its firing rows. | `204`. Runs from past firings remain in the durable run log. `403 automation_creator_only` for anyone but the creator or an admin. |
+| GET | `/api/schedules` | List automations through the backward-compatible schedules alias. | Identical to `GET /api/automations`. |
+| GET | `/api/schedules/preview` | Preview an automation through the backward-compatible schedules alias. | Identical to `GET /api/automations/preview`. |
+| POST | `/api/schedules` | Create an automation through the backward-compatible schedules alias. | Identical to `POST /api/automations`. |
+| PATCH | `/api/schedules/:id` | Update an automation through the backward-compatible schedules alias. | Identical to `PATCH /api/automations/:id`. |
+| POST | `/api/schedules/:id/run-now` | Run an automation through the backward-compatible schedules alias. | Identical to `POST /api/automations/:id/run-now`. |
+| GET | `/api/schedules/:id/history` | Read automation history through the backward-compatible schedules alias. | Identical to `GET /api/automations/:id/history`. |
+| DELETE | `/api/schedules/:id` | Delete an automation through the backward-compatible schedules alias. | Identical to `DELETE /api/automations/:id`. |
 
 ## Secrets
 

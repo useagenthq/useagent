@@ -8,8 +8,9 @@ sidebar:
 
 Every product API lives under `/api`. The browser reaches it through the Next
 rewrite (`/api/*` proxies to the backend); integrations call the backend
-directly. This reference is generated from the mounted route files and documents
-only behavior that exists in the code today.
+directly. These tables are written by hand, and `backend/src/app.test.ts` checks
+them against the mounted routes so they document only behavior that exists in
+the code today.
 
 Paths below use `:param` for path parameters.
 
@@ -96,7 +97,7 @@ streaming](/concepts/events-and-streaming).
 | GET | `/api/runs/:id/events` | Per-run trace (legacy rollback path). |
 | POST | `/api/chat` | Chat completion tokens. A rollback fallback: the app sends Chat turns through `POST /api/runs`. |
 | WS | `/api/runs/:id/terminal` | Sandbox PTY (xterm bridge). |
-| WS | `/api/desktop-proxy/:threadId/websockify` | noVNC desktop RFB stream. |
+| WS | `/api/desktop-proxy/:threadId/view/:capability/websockify` | noVNC desktop RFB stream. |
 
 ## Health and config
 
@@ -104,6 +105,7 @@ streaming](/concepts/events-and-streaming).
 | --- | --- | --- | --- |
 | GET | `/api/health` | Liveness. | `{ status: "ok" }`. Public. |
 | GET | `/api/config` | Secret-free client capability contract. | Public. Returns the deployment and account-filtered shape below. It does not reveal the sandbox vendor. |
+| POST | `/api/config/models/refresh` | Refresh the deployment's free-model catalog and return its current model lists. | Session/org scoped. `503 qualifier_off`; `429 rate_limited` with `retry_after_ms`; `202 pending`; `502` on discovery or admission failure. |
 | GET | `/api/auth/provider-config` | Sign-in and sign-up options. | Public. The sign-in page reads this route. Returns `google: boolean`, `oidc: {label: string} \| null`, `emailPassword: true` (always), `allowDevOrg: boolean`, `invitationEmail: boolean`, and `signup: {inviteCode: boolean, domains: string[]} \| null` (the open sign-up card: set only when `SIGNUP_OPEN` is on and mail is configured; an empty `domains` list admits any domain). |
 | GET | `/api/capabilities` | Actor-scoped pre-run catalog. | Session/org scoped. Reports engine/runtime readiness, policy and native model information, bots, and declared gateway tools. Exact current-run availability remains `null` until a run exists. |
 
