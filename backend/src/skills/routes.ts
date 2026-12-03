@@ -11,6 +11,7 @@ import {
 } from "../db/schema";
 import type { AppEnv } from "../http";
 import { orgScope } from "../middleware/org";
+import { isUuid } from "../util/uuid";
 import {
   acceptRunCommand,
   RunPromptTooLargeError,
@@ -198,6 +199,7 @@ skillsRoutes.post("/", async (c) => {
 // their version, are never mutated. A tags-only edit doesn't mint a version.
 skillsRoutes.patch("/:id", async (c) => {
   const id = c.req.param("id");
+  if (!isUuid(id)) return c.json({ error: "skill not found" }, 404);
   let body: Record<string, unknown>;
   try {
     body = (await c.req.json()) as Record<string, unknown>;
@@ -239,6 +241,7 @@ const IN_USE_NAMES_SHOWN = 5;
 // every later firing would fail, so the member pauses or repoints those first.
 skillsRoutes.delete("/:id", async (c) => {
   const id = c.req.param("id");
+  if (!isUuid(id)) return c.json({ error: "skill not found" }, 404);
   const orgId = c.get("orgId");
   const holders = await enabledSchedulesPinningSkill(orgId, id);
   if (holders.length > 0) {
@@ -260,6 +263,7 @@ skillsRoutes.delete("/:id", async (c) => {
 // "run"). Requires a `prompt` (the task the skill governs); bumps usage on accept.
 skillsRoutes.post("/:id/run", runCreateBodyLimit, async (c) => {
   const id = c.req.param("id");
+  if (!isUuid(id)) return c.json({ error: "skill not found" }, 404);
   const idempotencyKey = c.req.header("Idempotency-Key")?.trim() || null;
   if (idempotencyKey && isReservedIdempotencyKey(idempotencyKey)) {
     return c.json(idempotencyKeyRefusal("reserved_idempotency_key", { optional: true }), 400);

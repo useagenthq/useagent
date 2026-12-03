@@ -3,6 +3,7 @@ import { TASK_STATUSES, type TaskStatus } from "../db/schema";
 import type { AppEnv } from "../http";
 import { orgScope } from "../middleware/org";
 import { isPgInteger } from "../util/pg-integer";
+import { isUuid } from "../util/uuid";
 import {
   createTask,
   deleteTask,
@@ -59,6 +60,9 @@ tasksRoutes.get("/", async (c) => {
       : projectId
         ? ({ projectId } as const)
         : ({ projectKey: project ?? null } as const);
+  if ("projectId" in selection && !isUuid(selection.projectId)) {
+    return c.json({ error: "not_found" }, 404);
+  }
   const page = await listTaskPageForOrg(c.get("orgId"), selection, {
     limit,
     cursor,

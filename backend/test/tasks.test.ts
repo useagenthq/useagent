@@ -2,6 +2,39 @@ import { describe, expect, test } from "bun:test";
 import { createOrgSession, json, uid } from "./helpers";
 
 describe("tasks CRUD (org-scoped) + project filter", () => {
+  test("preserves legacy empty and ignored project_id list filters", async () => {
+    const session = await createOrgSession("tasks-legacy-project-filter");
+    const unfiled = await json<any>("/api/tasks", {
+      method: "POST",
+      cookies: session.cookies,
+      body: { title: "Unfiled legacy task" },
+    });
+    const filed = await json<any>("/api/tasks", {
+      method: "POST",
+      cookies: session.cookies,
+      body: { title: "Filed legacy task", project_key: `acme/legacy-${uid()}` },
+    });
+    expect(unfiled.status).toBe(201);
+    expect(filed.status).toBe(201);
+
+    const emptyProjectId = await json<{ tasks: any[] }>("/api/tasks?project_id=", {
+      cookies: session.cookies,
+    });
+    expect(emptyProjectId.status).toBe(200);
+    const unfiledIds = emptyProjectId.body.tasks.map((task) => task.id);
+    expect(unfiledIds).toContain(unfiled.body.id);
+    expect(unfiledIds).not.toContain(filed.body.id);
+
+    const allWithIgnoredProjectId = await json<{ tasks: any[] }>(
+      "/api/tasks?scope=all&project_id=not-a-uuid",
+      { cookies: session.cookies },
+    );
+    expect(allWithIgnoredProjectId.status).toBe(200);
+    const allIds = allWithIgnoredProjectId.body.tasks.map((task) => task.id);
+    expect(allIds).toContain(unfiled.body.id);
+    expect(allIds).toContain(filed.body.id);
+  });
+
   test("create -> org-scoped list -> project filter -> status update -> delete -> 404", async () => {
     const a = await createOrgSession("tasks-a");
     const b = await createOrgSession("tasks-b");

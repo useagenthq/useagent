@@ -52,6 +52,7 @@ import { publishOrgChange } from "../runs/org-signals";
 import { UploadClaimError } from "../uploads/repo";
 import { contentDisposition } from "../util/content-disposition";
 import { getArtifactQualityForOrg } from "./quality";
+import { uuidParam } from "../util/uuid-param";
 
 function parseRange(value: string | undefined, size: number): ArtifactByteRange | null {
   if (!value) return null;
@@ -233,12 +234,15 @@ artifactRoutes.post("/", async (c) => {
   }
 });
 
-artifactRoutes.get("/:id", async (c) => {
+const artifactId = uuidParam("id", { error: "not found" });
+const proposalId = uuidParam("proposalId", { error: "not found" });
+
+artifactRoutes.get("/:id", artifactId, async (c) => {
   const row = await getArtifactForOrg(c.get("orgId"), c.req.param("id"));
   return row ? c.json({ artifact: toArtifactDescriptor(row) }) : c.json({ error: "not found" }, 404);
 });
 
-artifactRoutes.get("/:id/quality", async (c) => {
+artifactRoutes.get("/:id/quality", artifactId, async (c) => {
   const quality = await getArtifactQualityForOrg(c.get("orgId"), c.req.param("id"));
   if (quality.status === "not_found") return c.json({ error: "not found" }, 404);
   if (quality.status === "unverified") return c.json(quality);
@@ -334,7 +338,7 @@ function workpieceResponse(artifact: ArtifactRecord) {
   };
 }
 
-artifactRoutes.get("/:id/workpiece", async (c) => {
+artifactRoutes.get("/:id/workpiece", artifactId, async (c) => {
   let artifact = await getArtifactForOrg(c.get("orgId"), c.req.param("id"));
   if (!artifact?.workpieceKind) return c.json({ error: "not found" }, 404);
   artifact = await hydrateNativeWorkpieceState(artifact);
@@ -343,7 +347,7 @@ artifactRoutes.get("/:id/workpiece", async (c) => {
 
 // The rendered-PDF preview of an Office binary (from an in-sandbox soffice
 // conversion), served read-only and inline. Org-scoped like every other read.
-artifactRoutes.get("/:id/preview", async (c) => {
+artifactRoutes.get("/:id/preview", artifactId, async (c) => {
   const artifact = await getArtifactForOrg(c.get("orgId"), c.req.param("id"));
   if (!artifact?.previewStorageKey) return c.json({ error: "not found" }, 404);
   const requestedVersion = c.req.query("v");
@@ -384,7 +388,7 @@ artifactRoutes.get("/:id/preview", async (c) => {
   });
 });
 
-artifactRoutes.get("/:id/workpiece/export", async (c) => {
+artifactRoutes.get("/:id/workpiece/export", artifactId, async (c) => {
   const artifact = await getArtifactForOrg(c.get("orgId"), c.req.param("id"));
   if (!artifact?.workpieceKind || !artifact.workpieceState) {
     return c.json({ error: "not found" }, 404);
@@ -419,7 +423,7 @@ artifactRoutes.get("/:id/workpiece/export", async (c) => {
   });
 });
 
-artifactRoutes.patch("/:id/workpiece", async (c) => {
+artifactRoutes.patch("/:id/workpiece", artifactId, async (c) => {
   const artifact = await getArtifactForOrg(c.get("orgId"), c.req.param("id"));
   if (!artifact?.workpieceKind) return c.json({ error: "not found" }, 404);
 
@@ -466,7 +470,7 @@ artifactRoutes.patch("/:id/workpiece", async (c) => {
 // Agent-proposed workpiece revisions. Agents write here (via the gateway tool),
 // not to mainline; the human reviews and accepts/dismisses through these routes.
 // The rendered view keeps showing mainline until an accept lands.
-artifactRoutes.get("/:id/proposals", async (c) => {
+artifactRoutes.get("/:id/proposals", artifactId, async (c) => {
   const artifact = await getArtifactForOrg(c.get("orgId"), c.req.param("id"));
   if (!artifact?.workpieceKind) return c.json({ error: "not found" }, 404);
   const proposals = await listWorkpieceProposals({
@@ -478,7 +482,7 @@ artifactRoutes.get("/:id/proposals", async (c) => {
 });
 
 // Fold a pending proposal into mainline as a new revision, preserving provenance.
-artifactRoutes.post("/:id/proposals/:proposalId/accept", async (c) => {
+artifactRoutes.post("/:id/proposals/:proposalId/accept", artifactId, proposalId, async (c) => {
   const orgId = c.get("orgId");
   const artifact = await getArtifactForOrg(orgId, c.req.param("id"));
   if (!artifact?.workpieceKind) return c.json({ error: "not found" }, 404);
@@ -517,7 +521,7 @@ artifactRoutes.post("/:id/proposals/:proposalId/accept", async (c) => {
 });
 
 // Drop a pending proposal, recording the dismissal in history; mainline untouched.
-artifactRoutes.post("/:id/proposals/:proposalId/dismiss", async (c) => {
+artifactRoutes.post("/:id/proposals/:proposalId/dismiss", artifactId, proposalId, async (c) => {
   const orgId = c.get("orgId");
   const artifact = await getArtifactForOrg(orgId, c.req.param("id"));
   if (!artifact?.workpieceKind) return c.json({ error: "not found" }, 404);
@@ -573,7 +577,7 @@ function parsePdfPageOperation(value: unknown): PdfPageOperation | null {
 // revision of the same artifact. Only byte-authoritative PDFs (published or
 // generated, no text state) are eligible; a text-authored PDF is edited through
 // its pdfText workpiece so its bytes are never the source of truth.
-artifactRoutes.post("/:id/workpiece/pdf-pages", async (c) => {
+artifactRoutes.post("/:id/workpiece/pdf-pages", artifactId, async (c) => {
   const artifact = await getArtifactForOrg(c.get("orgId"), c.req.param("id"));
   if (!artifact?.workpieceKind) return c.json({ error: "not found" }, 404);
   if (artifact.workpieceKind !== "pdf") {
@@ -672,5 +676,5 @@ async function serveContent(c: Context<AppEnv>) {
   }
 }
 
-artifactRoutes.get("/:id/content", serveContent);
-artifactRoutes.on("HEAD", "/:id/content", serveContent);
+artifactRoutes.get("/:id/content", artifactId, serveContent);
+artifactRoutes.on("HEAD", "/:id/content", artifactId, serveContent);
