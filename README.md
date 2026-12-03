@@ -148,7 +148,7 @@ they need context, and anyone can ask the wiki a question.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/readme/providers-dark.webp">
-  <img alt="Provider connections in Settings: OpenAI, Anthropic and OpenRouter connected with write-only API keys, and a button to connect a ChatGPT account for Codex." src="docs/readme/providers-light.webp">
+  <img alt="Model keys in Settings: OpenAI, Anthropic and OpenRouter connected with write-only API keys, and a button to connect a ChatGPT account for Codex." src="docs/readme/providers-light.webp">
 </picture>
 
 ### Your keys and plans
@@ -203,7 +203,7 @@ CubeSandbox on your own hardware, or Box.
 2. Start a thread and say what you want done: a website, a research report, a
    spreadsheet, or a fix in one of your repositories.
 3. Pick a model. Free models are always in the Free list of the model menu.
-4. To use your own plan, open **Settings → Provider connections** and connect
+4. To use your own plan, open **Settings → Model keys** and connect
    ChatGPT to run Codex on it (in India the free ChatGPT Go plan works too), or
    paste an API key.
 
@@ -337,8 +337,8 @@ More in the [documentation](https://useagent.org/docs/) and the interactive
   <kbd>Claude Code</kbd> &nbsp; <kbd>Codex</kbd> &nbsp; <kbd>OpenCode</kbd> &nbsp; <kbd>Pi</kbd>
 </p>
 
-Connect a provider account or an API key in **Settings → Provider
-connections**. The models, sign-in methods and tools you get depend on the
+Connect a provider account or an API key in **Settings → Model keys**. The
+models, sign-in methods and tools you get depend on the
 engine and your configuration. The
 [engine guide](https://useagent.org/docs/concepts/engines-and-adapters/) has
 the details, and [sandboxes and the desktop](https://useagent.org/docs/concepts/sandboxes-and-desktop/)
