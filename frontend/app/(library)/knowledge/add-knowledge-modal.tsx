@@ -167,7 +167,7 @@ export function AddKnowledgeModal({
           )}
           {status === "error" && (
             <p className="rounded-xl bg-background-tertiary-error px-3 py-2 text-caption-1-regular text-text-error-primary">
-              Couldn&rsquo;t reach UseAgent. Check the backend and try again.
+              Couldn&rsquo;t save this knowledge. Check your connection and try again.
             </p>
           )}
 

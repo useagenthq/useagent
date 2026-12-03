@@ -302,6 +302,24 @@ describe("shared theme tokens", () => {
     expect(contrast("#d4d4d4", "#262626")).toBeGreaterThanOrEqual(3);
   });
 
+  test("the backend-unreachable warning icon clears non-text contrast on its panel", () => {
+    const source = readSource("components/shared/backend-unreachable.tsx");
+    expect(source).toContain("text-status-yellow-text");
+    expect(source).not.toContain("text-warning-base");
+    expect(lightSemantic["--color-status-yellow-text"]).toBe("var(--color-yellow-800)");
+    expect(darkSemantic["--color-status-yellow-text"]).toBe("var(--color-yellow-500)");
+    expect(lightSemantic["--color-background-secondary-default"]).toBe(
+      "var(--color-neutral-100)",
+    );
+    expect(darkSemantic["--color-background-secondary-default"]).toBe(
+      "var(--color-neutral-900)",
+    );
+    // yellow-800 (#894b00) on neutral-100 (#f5f5f5), and yellow-500
+    // (#f0b100) on neutral-900 (#171717).
+    expect(contrast("#894b00", "#f5f5f5")).toBeGreaterThanOrEqual(3);
+    expect(contrast("#f0b100", "#171717")).toBeGreaterThanOrEqual(3);
+  });
+
   test("every standalone dark overlay defines the same component token set as Dusk", () => {
     // Harbor once lacked the eleven accent overrides, so accent tints fell
     // through to the light pastels. Midnight (.dark) is excluded on purpose:

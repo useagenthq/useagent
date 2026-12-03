@@ -95,7 +95,7 @@ const COLUMNS: ColumnDef<Run>[] = [
   {
     id: 'run',
     enableSorting: false,
-    header: 'Run',
+    header: 'Thread',
     cell: ({ row }) => {
       const run = row.original;
       return (
@@ -204,24 +204,33 @@ function EmptyState() {
   return (
     <div className='mt-6 flex flex-col items-center justify-center rounded-2xl border border-dashed border-border-button-default px-6 py-16 text-center'>
       <RiPulseLine className='size-6 text-foreground-icon-tertiary' aria-hidden />
-      <p className='mt-3 text-body-2-medium text-text-primary'>No active runs yet</p>
+      <p className='mt-3 text-body-2-medium text-text-primary'>No active threads yet</p>
       <p className='mt-1 max-w-xs text-body-2-regular text-text-secondary'>
-        New agent runs will appear here as they start.
+        New threads will appear here as they start.
       </p>
     </div>
   );
 }
 
-function ErrorState() {
+function ErrorState({ onRetry, retrying }: { onRetry: () => void; retrying: boolean }) {
   return (
     <div className='mt-6 flex flex-col items-center justify-center rounded-2xl border border-dashed border-border-button-default px-6 py-16 text-center'>
       <RiWifiOffLine className='size-6 text-foreground-icon-tertiary' aria-hidden />
       <p className='mt-3 text-body-2-medium text-text-primary'>
-        Couldn&apos;t reach the runs service
+        Couldn&apos;t load threads
       </p>
       <p className='mt-1 max-w-sm text-body-2-regular text-text-secondary'>
-        Make sure the backend is running on port 3201. Retrying every 15s…
+        Check your connection and try again.
       </p>
+      <Button
+        variant='secondary'
+        size='small'
+        className='mt-4'
+        disabled={retrying}
+        onClick={onRetry}
+      >
+        {retrying ? 'Trying again' : 'Try again'}
+      </Button>
     </div>
   );
 }
@@ -244,6 +253,8 @@ export function RunsList({
   const [loadingOlder, setLoadingOlder] = React.useState(false);
   const [olderFailed, setOlderFailed] = React.useState(false);
   const olderRequest = React.useRef<AbortController | null>(null);
+  const retryRequest = React.useRef<AbortController | null>(null);
+  const [retrying, setRetrying] = React.useState(false);
   const olderLoaded = React.useRef(false);
   const [errored, setErrored] = React.useState(initialError);
   const [filter, setFilter] = React.useState<FilterValue>('all');
@@ -291,7 +302,13 @@ export function RunsList({
     };
   }, [load]);
 
-  React.useEffect(() => () => olderRequest.current?.abort(), []);
+  React.useEffect(
+    () => () => {
+      olderRequest.current?.abort();
+      retryRequest.current?.abort();
+    },
+    [],
+  );
 
   const runs = React.useMemo(
     () => mergeRunPages(newest, older?.runs ?? []),
@@ -321,6 +338,19 @@ export function RunsList({
         olderRequest.current = null;
         setLoadingOlder(false);
       }
+    }
+  };
+
+  const retryNewest = async () => {
+    if (retryRequest.current) return;
+    const controller = new AbortController();
+    retryRequest.current = controller;
+    setRetrying(true);
+    try {
+      await load(controller.signal);
+    } finally {
+      if (retryRequest.current === controller) retryRequest.current = null;
+      if (!controller.signal.aborted) setRetrying(false);
     }
   };
 
@@ -397,15 +427,15 @@ export function RunsList({
         {runs.length > 0 && (
           <div className='flex items-center gap-2 text-caption-1-regular text-text-tertiary'>
             <span className='size-1.5 rounded-full bg-accent-500' aria-hidden />
-            {runs.length} {runs.length === 1 ? 'run' : 'runs'} · live
+            {runs.length} {runs.length === 1 ? 'thread' : 'threads'} · live
           </div>
         )}
       </div>
 
-      {showError && <ErrorState />}
+      {showError && <ErrorState onRetry={() => void retryNewest()} retrying={retrying} />}
       {showLoading && (
         <div className='flex justify-center py-16'>
-          <LoadingState label='Loading runs' />
+          <LoadingState label='Loading threads' />
         </div>
       )}
       {showEmpty && <EmptyState />}
@@ -423,12 +453,12 @@ export function RunsList({
             <div className='flex flex-col justify-center'>
               <p className='whitespace-nowrap text-body-2-regular text-text-tertiary'>Loaded results</p>
               <p className='whitespace-nowrap text-body-2-medium text-text-primary'>
-                {filtered.length.toLocaleString()} of {runs.length.toLocaleString()} runs
+                {filtered.length.toLocaleString()} of {runs.length.toLocaleString()} threads
               </p>
             </div>
             <div className='-mx-3 flex w-[calc(100%+1.5rem)] items-center gap-2.5 overflow-x-auto px-3 lg:mx-0 lg:w-auto lg:flex-wrap lg:justify-end lg:overflow-visible lg:px-0'>
               <SegmentedControl
-                aria-label='Filter runs by status'
+                aria-label='Filter threads by status'
                 selectedKeys={[filter]}
                 onSelectionChange={(keys) => {
                   const next = [...(keys as Set<string>)][0];
@@ -527,7 +557,7 @@ export function RunsList({
               <TableBody
                 renderEmptyState={() => (
                   <div className='flex h-40 items-center justify-center text-body-2-regular text-text-tertiary'>
-                    No runs match this filter.
+                    No threads match this filter.
                   </div>
                 )}
               >
