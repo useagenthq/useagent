@@ -40,3 +40,26 @@ mark still reads in the Dock and taskbar.
 
 `buildResources` is the default, so with the keys above unset electron-builder
 also picks up `build/icon.icns`, `build/icon.ico` and `build/icons/` on its own.
+
+## Desktop support information
+
+The main process writes `main.log` in Electron's standard logs directory. On
+macOS that is under `~/Library/Logs`; on Windows and Linux it is the `logs`
+folder under the app's user data directory. The current file is capped at 5 MB
+and the previous file is kept as `main.log.old`.
+
+Use **Help > Open logs folder** or **Open logs folder** in the tray menu to find
+the files. Log entries include a time and level. Authentication headers,
+cookies, session tokens, runner tokens and token-like URL values are removed
+before an entry is written.
+
+`bun run build` injects the checkout's short Git commit as the build stamp. It
+uses `dev` when a commit cannot be read. The About panel shows these exact
+platform shapes:
+
+- macOS: the application version is `app.getVersion()`, the parenthesized build
+  field is the build stamp, and credits show `Runtime: Electron <version>`.
+- Windows: the application version is `<version> (build <stamp>)`, and credits
+  show `Runtime: Electron <version>`.
+- Linux: the application version is `<version> (build <stamp>)`. Electron does
+  not support credits in the Linux About panel, so the runtime is not shown.
