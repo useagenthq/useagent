@@ -127,7 +127,7 @@ their enrolled runner instead of becoming the deployment default.
 | --- | --- | --- | --- |
 | `SANDBOX_PROVIDER` | `daytona` | Selects `daytona`, `cube`, or `box` as the deployment sandbox provider. | Yes |
 | `DAYTONA_API_KEY` | none; required when Daytona is selected | Authenticates Daytona. Keep it secret. | Yes |
-| `DAYTONA_SNAPSHOT` | `skynet-agent-v17` | Names the Daytona snapshot used for new sandboxes. | Yes |
+| `DAYTONA_SNAPSHOT` | The snapshot named in `DAYTONA_SNAPSHOT_DEFAULTS` in `packages/sandbox-daytona/src/plugin.ts` | Names the Daytona snapshot used for new sandboxes. | Yes |
 | `DAYTONA_API_URL` | `https://app.daytona.io/api` | Changes the Daytona API endpoint. | Yes |
 | `DAYTONA_TARGET` | `us` | Selects the Daytona target region or deployment. | Yes |
 | `CUBE_API_KEY` | none | Authenticates Cube. A trusted local Cube can run without a key. | Yes |
