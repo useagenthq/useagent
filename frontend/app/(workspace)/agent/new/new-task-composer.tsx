@@ -53,7 +53,7 @@ import { ComposerAddButton } from "@/components/pro/composer-panel/composer-pane
 import { ModelPicker } from "@/components/pro/model-picker";
 import { PromptInput, PromptInputTextarea } from "@/components/prompt-kit/prompt-input";
 import { backendFetch } from "@/lib/backend-fetch";
-import { loadRepoList } from "@/lib/repo-list";
+import { loadRepoListing } from "@/lib/repo-list";
 import {
   createRun,
   runCreateFailureMessage,
@@ -111,6 +111,7 @@ export function NewTaskComposer({
   const [prompt, setPrompt] = useState(initialPrompt);
   const [selectedRepos, setSelectedRepos] = useState<string[]>([]);
   const [repos, setRepos] = useState<RepoItem[]>([]);
+  const [githubConfigured, setGithubConfigured] = useState<boolean | null>(null);
   const [playbook, setPlaybook] = useState(""); // selected skill/playbook id, "" = none
   // A new thread starts in Full access unless the person picks a mode before sending.
   const [chosenMode, setChosenMode] = useState<PermissionMode>("full-access");
@@ -313,15 +314,16 @@ export function NewTaskComposer({
     let cancelled = false;
     void (async () => {
       try {
-        const repos = await loadRepoList();
+        const listing = await loadRepoListing();
         if (cancelled) return;
-        const offeredRepos = repos.map((r) => ({
+        const offeredRepos = listing.repos.map((r) => ({
           full_name: r.full_name,
           name: r.name ?? r.full_name,
           private: r.private,
           default_branch: r.default_branch ?? "main",
         }));
         setRepos(offeredRepos);
+        setGithubConfigured(listing.configured);
         if (
           initialRepository &&
           offeredRepos.some((repo) => repo.full_name === initialRepository)
@@ -674,8 +676,8 @@ export function NewTaskComposer({
 
                     <AddMenuDivider />
 
-                    {/* GitHub is connected server-side via the GitHub App - a status row. */}
-                    <GithubConnectedRow inline />
+                    {/* GitHub's server-side configuration state - a status row. */}
+                    <GithubConnectedRow inline configured={githubConfigured} />
                   </div>
                 ) : null}
               </div>

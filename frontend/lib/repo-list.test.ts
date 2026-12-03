@@ -3,7 +3,13 @@ import type { backendFetch } from "./backend-fetch";
 import { createRepoListRequest } from "./repo-list";
 
 const shared = { isShared: () => true };
-const listing = { repos: [{ full_name: "acme/api", name: "api", private: true, default_branch: "main" }, { name: "no-full-name" }] };
+const listing = {
+  configured: true,
+  repos: [
+    { full_name: "acme/api", name: "api", private: true, default_branch: "main" },
+    { name: "no-full-name" },
+  ],
+};
 
 function fetcher(responses: Array<{ status: number; body?: unknown }>): { fetch: typeof backendFetch; calls: number } {
   const state = { calls: 0, fetch: (async () => {
@@ -20,7 +26,10 @@ describe("the repository list is one request per page", () => {
     const request = createRepoListRequest(f.fetch, shared);
     const [a, b] = await Promise.all([request.get(), request.get()]);
     expect(f.calls).toBe(1);
-    expect(a).toEqual([{ full_name: "acme/api", name: "api", private: true, default_branch: "main" }]);
+    expect(a).toEqual({
+      configured: true,
+      repos: [{ full_name: "acme/api", name: "api", private: true, default_branch: "main" }],
+    });
     expect(b).toBe(a);
     expect(await request.get()).toBe(a);
     expect(f.calls).toBe(1);
@@ -30,15 +39,36 @@ describe("the repository list is one request per page", () => {
     const f = fetcher([{ status: 503 }, { status: 200, body: listing }]);
     const request = createRepoListRequest(f.fetch, shared);
     await expect(request.get()).rejects.toThrow("repos failed: 503");
-    expect((await request.get()).length).toBe(1);
+    expect((await request.get()).repos).toHaveLength(1);
     expect(f.calls).toBe(2);
   });
 
-  test("an unconfigured deployment answers an empty list that is kept", async () => {
-    const f = fetcher([{ status: 200, body: {} }]);
+  test("carries configured false with an empty repository list", async () => {
+    const f = fetcher([{ status: 200, body: { configured: false, repos: [] } }]);
     const request = createRepoListRequest(f.fetch, shared);
-    expect(await request.get()).toEqual([]);
-    expect(await request.get()).toEqual([]);
+    expect(await request.get()).toEqual({ configured: false, repos: [] });
+    expect(await request.get()).toEqual({ configured: false, repos: [] });
     expect(f.calls).toBe(1);
+  });
+
+  test("carries configured true with the decoded repository list", async () => {
+    const f = fetcher([{ status: 200, body: listing }]);
+    const request = createRepoListRequest(f.fetch, shared);
+    expect(await request.get()).toEqual({
+      configured: true,
+      repos: [{ full_name: "acme/api", name: "api", private: true, default_branch: "main" }],
+    });
+  });
+
+  test("treats a missing configured field as not configured", async () => {
+    const f = fetcher([{ status: 200, body: { repos: [] } }]);
+    const request = createRepoListRequest(f.fetch, shared);
+    expect(await request.get()).toEqual({ configured: false, repos: [] });
+  });
+
+  test("treats a non-boolean configured field as not configured", async () => {
+    const f = fetcher([{ status: 200, body: { configured: "yes", repos: [] } }]);
+    const request = createRepoListRequest(f.fetch, shared);
+    expect(await request.get()).toEqual({ configured: false, repos: [] });
   });
 });
