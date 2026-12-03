@@ -50,7 +50,15 @@ describe("artifact format contracts", () => {
       "file:../artifact-workspace",
     );
 
-    const source = await Bun.file(new URL("../src/index.ts", import.meta.url)).text();
+    // The package is split into one module per format, so the checks read every
+    // source file: the bounds are enforced in shared.ts, not index.ts.
+    const sourceDir = new URL("../src/", import.meta.url).pathname;
+    const files = [...new Bun.Glob("*.ts").scanSync(sourceDir)].sort();
+    expect(files).toContain("index.ts");
+    expect(files).toContain("shared.ts");
+    const source = (
+      await Promise.all(files.map((file) => Bun.file(`${sourceDir}${file}`).text()))
+    ).join("\n");
     expect(source).toContain('from "@useagent/artifact-workspace"');
     expect(source).not.toMatch(
       /export const (?:DOCX|XLSX|PPTX|PDF)_CONTENT_TYPE/,
