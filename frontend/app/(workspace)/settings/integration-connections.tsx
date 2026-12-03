@@ -1,11 +1,18 @@
 "use client";
 
 import { RiCheckLine, RiLoader4Line, RiRefreshLine, RiShieldCheckLine } from "@remixicon/react";
-import { useMemo } from "react";
+import { useId, useMemo } from "react";
 import { integrationVisual } from "@/app/(library)/apps/integrations";
 import { Chip } from "@/components/base/badges/chip";
 import { Button } from "@/components/base/buttons/button";
 import { dedupeIntegrations } from "@/components/integrations/dedupe-integrations";
+import {
+  integrationCountLabel,
+  integrationListState,
+  sharedUnavailableReasonGroups,
+  sortIntegrationsByState,
+  unavailableReasonNotice,
+} from "@/components/integrations/integration-list";
 import { BackendUnreachable } from "@/components/shared/backend-unreachable";
 import { cx } from "@/utils/cx";
 import {
@@ -17,7 +24,8 @@ import {
 import { type IntegrationActionError, useIntegrations } from "./use-integrations";
 
 function Status({ integration }: { integration: IntegrationSummary }) {
-  if (integration.managed && integration.status === "connected") {
+  const state = integrationListState(integration);
+  if (state === "connected" && integration.managed) {
     return (
       <Chip variant="caption" color="soft" className="gap-1">
         <RiShieldCheckLine className="size-3.5" aria-hidden />
@@ -25,21 +33,14 @@ function Status({ integration }: { integration: IntegrationSummary }) {
       </Chip>
     );
   }
-  if (integration.managed) {
+  if (state === "unavailable") {
     return (
       <Chip variant="caption" color="soft">
         Unavailable
       </Chip>
     );
   }
-  if (!integration.configured) {
-    return (
-      <Chip variant="caption" color="soft">
-        Unavailable
-      </Chip>
-    );
-  }
-  if (integration.connection?.status === "connected") {
+  if (state === "connected") {
     return (
       <Chip variant="caption" color="lime" className="gap-1">
         <RiCheckLine className="size-3.5" aria-hidden />
@@ -47,14 +48,14 @@ function Status({ integration }: { integration: IntegrationSummary }) {
       </Chip>
     );
   }
-  if (integration.connection?.status === "reauth_required") {
+  if (state === "needs_attention" && integration.connection?.status === "reauth_required") {
     return (
       <Chip variant="caption" color="yellow">
         Reconnect
       </Chip>
     );
   }
-  if (integration.connection?.status === "unhealthy") {
+  if (state === "needs_attention") {
     return (
       <Chip variant="caption" color="rose">
         Needs attention
@@ -81,12 +82,14 @@ function IntegrationRow({
   integration,
   actionError,
   busy,
+  reasonNoticeId,
   onConnect,
   onDisconnect,
 }: {
   integration: IntegrationSummary;
   actionError: IntegrationActionError | null;
   busy: boolean;
+  reasonNoticeId?: string;
   onConnect: (provider: string) => void;
   onDisconnect: (provider: string, connectionId: string) => void;
 }) {
@@ -99,7 +102,7 @@ function IntegrationRow({
   const permissionLabels = integrationPermissionLabels(integration);
 
   return (
-    <li className="flex items-center gap-3 py-3">
+    <li className="flex items-center gap-3 py-3" aria-describedby={reasonNoticeId}>
       <span className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-border-button-default bg-background-primary-default">
         <Icon className={cx("size-6", visual.iconClass)} aria-hidden />
       </span>
@@ -111,7 +114,7 @@ function IntegrationRow({
         <p className="text-body-2-regular text-text-secondary">
           {accountLabel ?? integration.description}
         </p>
-        {integration.degradationReason ? (
+        {integration.degradationReason && !reasonNoticeId ? (
           <p className="text-caption-1-regular text-status-yellow-text">
             {integration.degradationReason}
           </p>
@@ -169,6 +172,7 @@ function IntegrationRow({
 }
 
 export function IntegrationConnections({ query = "" }: { query?: string }) {
+  const sharedReasonNoticeBaseId = useId();
   const {
     actionError,
     busyProvider,
@@ -192,6 +196,25 @@ export function IntegrationConnections({ query = "" }: { query?: string }) {
         integration.description.toLowerCase().includes(normalized),
     );
   }, [deduped, query]);
+  const sorted = useMemo(() => sortIntegrationsByState(filtered), [filtered]);
+  const sharedReasonGroups = useMemo(() => sharedUnavailableReasonGroups(sorted), [sorted]);
+  const sharedReasonNotices = useMemo(
+    () =>
+      sharedReasonGroups.map((group, index) => ({
+        ...group,
+        id: `${sharedReasonNoticeBaseId}-unavailable-${index}`,
+      })),
+    [sharedReasonGroups, sharedReasonNoticeBaseId],
+  );
+  const reasonNoticeIdsByIntegration = useMemo(
+    () =>
+      new Map(
+        sharedReasonNotices.flatMap(({ id, integrations: groupedIntegrations }) =>
+          groupedIntegrations.map((integration) => [integration, id] as const),
+        ),
+      ),
+    [sharedReasonNotices],
+  );
   const actionErrorIntegration = actionError
     ? deduped.find(({ provider }) => provider === actionError.provider)
     : undefined;
@@ -208,7 +231,7 @@ export function IntegrationConnections({ query = "" }: { query?: string }) {
     return (
       <div className="flex items-center gap-2 py-6 text-body-2-regular text-text-secondary">
         <RiLoader4Line className="size-4 animate-spin" aria-hidden />
-        Loading integrations...
+        Loading apps...
       </div>
     );
   }
@@ -217,7 +240,7 @@ export function IntegrationConnections({ query = "" }: { query?: string }) {
     <div className="flex flex-col gap-3">
       <div className="flex items-center justify-between gap-3">
         <p className="text-caption-1-regular text-text-secondary">
-          {deduped.length} available integrations
+          {integrationCountLabel(sorted)}
         </p>
         <Button
           size="xs"
@@ -235,9 +258,14 @@ export function IntegrationConnections({ query = "" }: { query?: string }) {
           Refresh
         </Button>
       </div>
-      {filtered.length > 0 ? (
+      {sharedReasonNotices.map(({ id, reason }) => (
+        <p id={id} key={reason} className="text-caption-1-regular text-status-yellow-text">
+          {unavailableReasonNotice(reason)}
+        </p>
+      ))}
+      {sorted.length > 0 ? (
         <ul className="grid grid-cols-1 divide-y divide-separator-border sm:grid-cols-2 sm:gap-x-10 sm:divide-y-0">
-          {filtered.map((integration) => (
+          {sorted.map((integration) => (
             <IntegrationRow
               key={`${integration.provider}:${integration.connection?.id ?? "managed"}`}
               integration={integration}
@@ -245,6 +273,7 @@ export function IntegrationConnections({ query = "" }: { query?: string }) {
                 visibleActionError?.provider === integration.provider ? visibleActionError : null
               }
               busy={busyProvider === integration.provider}
+              reasonNoticeId={reasonNoticeIdsByIntegration.get(integration)}
               onConnect={(provider) => void connect(provider)}
               onDisconnect={(provider, connectionId) => void disconnect(provider, connectionId)}
             />
@@ -252,11 +281,11 @@ export function IntegrationConnections({ query = "" }: { query?: string }) {
         </ul>
       ) : (
         <p className="py-5 text-body-2-regular text-text-secondary">
-          No integrations match your search.
+          No apps match your search.
         </p>
       )}
       {visibleActionError &&
-      !filtered.some(({ provider }) => provider === visibleActionError.provider) ? (
+      !sorted.some(({ provider }) => provider === visibleActionError.provider) ? (
         <p role="alert" className="text-caption-1-regular text-status-rose-text">
           {visibleActionError.message}
         </p>
