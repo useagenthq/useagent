@@ -158,9 +158,9 @@ returns a `source_mismatch` conflict instead of replaying the accepted run. Keep
 the stable platform message identity in the key so a redelivery reaches the
 original decision.
 
-Finally, register the inbound route and start its background inbox or delivery
-workers from `backend/src/index.ts`. Slack mounts its route and starts its inbox
-and outbox only when the adapter is configured.
+Finally, register the inbound route from `backend/src/app.ts`, then start its
+background inbox or delivery workers from `backend/src/index.ts`. Slack mounts
+its route and starts its inbox and outbox only when the adapter is configured.
 
 ## What to test
 

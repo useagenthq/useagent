@@ -33,22 +33,26 @@ Values are encrypted at rest and write-only over HTTP.
 | --- | --- | --- | --- |
 | GET | `/api/provider-connections` | List the current user's connections. | `{connections}`. |
 | GET | `/api/provider-connections/:provider` | Get one provider connection. | Query `authMethod` (optional). `400 unknown provider`/`unknown auth method`, `404 provider connection not found`. |
+| ANY | `/api/provider-connections/:provider` | Apply the sandbox-provider operator gate before the method-specific route. | Requests continue to the matching route after this access check. |
 | PUT | `/api/provider-connections/:provider/api-key` | Upsert an API-key connection (write-only). | Body: `apiKey` (required), `metadata`. `{connection}`. |
 | POST | `/api/provider-connections/:provider/revoke` | Revoke a provider connection. | Query `authMethod` (required for `openai`). `404 provider connection not found`. |
 | POST | `/api/provider-connections/openai/chatgpt-oauth/start` | Start the managed Codex ChatGPT OAuth (device-code). | `{login}`. |
 | GET | `/api/provider-connections/openai/chatgpt-oauth/status` | Poll the managed Codex login. | `{status}`. |
+| GET | `/api/provider-connections/openai/chatgpt-oauth/limits` | Read the connected ChatGPT account's rolling usage windows. | `{limits}`; `limits` is `null` when no ChatGPT account is connected. |
 | POST | `/api/provider-connections/openai/chatgpt-oauth/cancel` | Cancel an in-flight login. | Body: `loginId` (required). |
 | POST | `/api/provider-connections/openai/chatgpt-oauth/revoke` | Revoke the managed Codex connection. | `404 provider connection not found`. |
 
 ## Integrations
 
-Tenant-owned SaaS connections behind a provider-neutral lifecycle. The OAuth
-callback landing is public (authenticated by the OAuth `state`); every other route
-is user-scoped, and the `/org` variants require an org admin.
+Tenant-owned SaaS connections behind a provider-neutral lifecycle. Only the two
+Slack OAuth callback paths are public and authenticated by the OAuth `state`;
+other providers require the org session. Every other route is user-scoped, and
+the `/org` variants require an org admin.
 
 | Method | Path | Description | Notes |
 | --- | --- | --- | --- |
-| GET | `/api/integrations/callback/:provider` | Public OAuth callback landing; completes the connect and redirects into the frontend. | Public (state-authenticated). `303` to the frontend on success or `/settings?integration=error` on failure. |
+| GET | `/api/integrations/callback/:provider` | Complete a provider OAuth callback and redirect into the frontend. | The Slack path is public and state-authenticated; other providers require the org session. Returns `303` on success or redirects to `/settings?integration=error` on failure. |
+| GET | `/api/integrations/:provider/callback` | Complete a provider OAuth callback using the alternate callback path. | The Slack path is public and state-authenticated; other providers require the org session. |
 | GET | `/api/integrations` | List integrations for the current org and user. | `{integrations}`. |
 | POST | `/api/integrations/:provider/connect` | Start a user-owned connect flow. | Body: `returnTo` (default `/settings#integrations`). |
 | POST | `/api/integrations/:provider/connect/org` | Start an org-owned connect flow. | Org-admin. Body: `returnTo`. |
@@ -63,6 +67,50 @@ Public and Slack-signature authenticated. See [Slack](/channels/slack).
 | Method | Path | Description | Notes |
 | --- | --- | --- | --- |
 | POST | `/api/slack/events` | The Slack Events-API receiver. | Verifies the request signature, answers `url_verification` with `{challenge}`, and ACKs `event_callback` immediately (`200`) while processing async. `404` when the adapter is disabled, `401 invalid_signature`. |
+
+## Runners
+
+Org-session scoped machine enrollment and local-execution policy.
+
+| Method | Path | Description | Notes |
+| --- | --- | --- | --- |
+| GET | `/api/runners` | List the org's enrolled machines and their current status. | Returns an array with platform, version, capacity and owner details. |
+| POST | `/api/runners/enrol` | Enroll a machine for the signed-in user. | Body: `name` and `platform`. Returns `201 {runnerId, token}`. |
+| GET | `/api/runners/policy` | Read the org's local-execution policy. | Returns the local execution and login switches. |
+| PUT | `/api/runners/policy` | Update the org's local-execution policy. | Org-admin. Body fields are optional booleans. |
+| DELETE | `/api/runners/:id` | Revoke an enrolled machine. | The machine owner or an org admin may revoke it. |
+
+## Team
+
+Workspace membership views used by the team settings and access-request flows.
+
+| Method | Path | Description | Notes |
+| --- | --- | --- | --- |
+| GET | `/api/team/invitations` | List pending, unexpired invitations for the active workspace. | Returns at most 200 invitations. |
+| GET | `/api/team/access-requests` | List open Slack access requests for a workspace. | Org-admin. Query `organizationId` to select another managed workspace. |
+| POST | `/api/team/access-requests/:id/:answer` | Allow or deny an open Slack access request. | `:answer` is `allow` or `deny`. Allowing may require the person's email address. |
+| GET | `/api/team/workspaces` | List every workspace the signed-in user belongs to. | Returns roles, member counts and the active workspace id. |
+
+## Usage and sandbox settings
+
+Member usage snapshots and operator-only sandbox selection.
+
+| Method | Path | Description | Notes |
+| --- | --- | --- | --- |
+| GET | `/api/spend` | Read the signed-in member's settled spend against their allowance. | Returns the values shown in the composer and usage settings. |
+| GET | `/api/sandbox-minutes` | Read the signed-in member's settled sandbox minutes against their cap. | Usage spans every workspace the member belongs to. |
+| GET | `/api/sandbox-preference` | Read the operator's preferred sandbox provider for new sandboxes. | Operator-only. Returns the stored preference, default and enabled providers. |
+| PUT | `/api/sandbox-preference` | Set or clear the operator's preferred sandbox provider. | Operator-only. Body: `provider`, set to an enabled provider kind or `null`. |
+
+## Lab and operator access
+
+Access checks and deployment details for restricted product views.
+
+| Method | Path | Description | Notes |
+| --- | --- | --- | --- |
+| GET | `/api/lab/access` | Check whether the signed-in user may open the experimental Lab UI. | Returns `403 lab_not_allowed` when access is denied. |
+| GET | `/api/operator/access` | Check whether the signed-in user has deployment-operator access. | Operator-only. |
+| GET | `/api/operator/sandbox` | Read the deployment's sandbox provider details. | Operator-only. |
 
 ## Dashboard
 
