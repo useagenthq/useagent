@@ -6,6 +6,19 @@ import type { DayBucket, WeekComboPoint } from './dashboard-data';
 
 const count = (n: number) => String(Math.round(n));
 
+export function formatRecordedSince(value: string, timezone: string): string {
+  const options: Intl.DateTimeFormatOptions = {
+    month: 'short',
+    day: 'numeric',
+    timeZone: timezone,
+  };
+  try {
+    return `Recorded since ${new Intl.DateTimeFormat('en', options).format(new Date(value))}`;
+  } catch {
+    return `Recorded since ${new Intl.DateTimeFormat('en', { ...options, timeZone: 'UTC' }).format(new Date(value))}`;
+  }
+}
+
 /**
  * The dashboard charts row: two friendly BoardUI cards on real run aggregates
  * derived server-side in dashboard-data.ts. Client component because the
@@ -15,10 +28,12 @@ export function AnalyticsBand({
   daily,
   combo,
   settlementHistoryFrom,
+  timezone,
 }: {
   daily: DayBucket[];
   combo: WeekComboPoint[];
   settlementHistoryFrom: string | null;
+  timezone: string;
 }) {
   const points = daily.map((d) => ({
     label: d.label,
@@ -45,11 +60,7 @@ export function AnalyticsBand({
           },
         ]}
         range={settlementHistoryFrom
-          ? `Recorded since ${new Intl.DateTimeFormat('en', {
-              month: 'short',
-              day: 'numeric',
-              timeZone: 'UTC',
-            }).format(new Date(settlementHistoryFrom))}`
+          ? formatRecordedSince(settlementHistoryFrom, timezone)
           : 'No exact settlement history yet'}
         format={count}
         tiles
@@ -69,12 +80,12 @@ export function AnalyticsBand({
       />
       <div className='sr-only'>
         <table>
-          <caption>Runs finished by UTC day</caption>
+          <caption>{timezone === 'UTC' ? 'Runs finished by UTC day' : `Runs finished by day (${timezone})`}</caption>
           <thead><tr><th>Day</th><th>Completed</th><th>Failed</th></tr></thead>
           <tbody>{daily.map((row) => <tr key={row.key}><th>{row.label}</th><td>{row.completed}</td><td>{row.failed}</td></tr>)}</tbody>
         </table>
         <table>
-          <caption>Runs created by UTC week</caption>
+          <caption>{timezone === 'UTC' ? 'Runs created by UTC week' : `Runs created by week (${timezone})`}</caption>
           <thead><tr><th>Week</th><th>Runs</th></tr></thead>
           <tbody>{combo.map((row) => <tr key={row.label}><th>{row.label}</th><td>{row.runs}</td></tr>)}</tbody>
         </table>

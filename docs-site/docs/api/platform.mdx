@@ -116,7 +116,7 @@ Access checks and deployment details for restricted product views.
 
 | Method | Path | Description | Notes |
 | --- | --- | --- | --- |
-| GET | `/api/dashboard/summary` | Org run/skill/knowledge stats plus daily and weekly series. | `{stats, counts, daily, weekly, settlement_history_from, timezone}` over customer-visible runs. |
+| GET | `/api/dashboard/summary` | Org run/skill/knowledge stats plus daily and weekly series. Optional `tz` accepts IANA Area/Location names and defaults to UTC. | Returns `{stats, counts, daily, weekly, settlement_history_from, timezone}` over customer-visible runs, or `400 {"error":"timezone must be a valid IANA name"}`. |
 
 ## Fleet
 
