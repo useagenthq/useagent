@@ -100,7 +100,7 @@ describe("T3 environment client", () => {
     const command = buildRuntimeEnvironmentAuthenticationCommand();
 
     expect(command).toContain(
-      '"/root/.local/share/useagent/native-runtime/ef389c6e251a39af7fa87c5268b22667cef0be6a/bin/t3" auth pairing create',
+      '"/root/.local/share/useagent/native-runtime/035df1fd0225856529a755e5f244ac996a8de399/bin/t3" auth pairing create',
     );
     expect(command).not.toMatch(/(^|\s)t3 auth pairing create/);
     expect(command).toContain('--json >"$PAIRING"');
@@ -118,7 +118,7 @@ describe("T3 environment client", () => {
     const command = buildRuntimeEnvironmentAuthenticationCommand(BOX_LAYOUT);
 
     expect(command).toContain(
-      '"/home/user/.local/share/useagent/native-runtime/ef389c6e251a39af7fa87c5268b22667cef0be6a/bin/t3" auth pairing create',
+      '"/home/user/.local/share/useagent/native-runtime/035df1fd0225856529a755e5f244ac996a8de399/bin/t3" auth pairing create',
     );
     expect(command).not.toContain("/root");
     expect(Bun.spawnSync(["bash", "-n", "-c", command]).exitCode).toBe(0);
