@@ -58,6 +58,55 @@ model_provider_not_ready` / `resource_unauthorized`; `409 idempotency_key_reused
 / `upload_unavailable`; `429` on the durable per-org queue ceiling; `503
 RunAdmissionClosedError` (`retryable: true`).
 
+## Threads
+
+A thread id here is the root run id. `THREAD_RELATIONSHIPS_WRITE=off` makes the
+three relationship GET routes return `404 not_found`, and
+`PRODUCT_CHILD_THREADS=off` does the same for the messages and native-child
+continuation routes. A boot check refuses `THREAD_RELATIONSHIPS_WRITE=off` while
+`PRODUCT_CHILD_THREADS` is on. An org API key cannot call any of these five
+routes (a valid key gets `401 bearer_forbidden`); use an org session.
+
+| Method | Path | Description | Notes |
+| --- | --- | --- | --- |
+| GET | `/api/threads/relationships` | List the org's thread relationships, newest first. | Query `limit` (1-200, default 100) and `cursor` (opaque and bound to the org). Returns `{relationships: [relationship object], has_more, next_cursor}`. Only threads whose family root is a user-visible thread are listed. Each page also carries the family root of every child on it, so a page can hold more than `limit` items and a root can appear on more than one page; dedupe by `thread_id`. `400 invalid_pagination`. |
+| GET | `/api/threads/:threadId/relationship` | Fetch one thread's relationship. | No query parameters. Returns `{relationship: relationship object}`. `404 not_found` when the thread has no relationship record or its family root is not a user-visible thread. |
+| GET | `/api/threads/:familyThreadId/children` | List every child in a thread family, oldest first. | Query `limit` (1-100, default 100) and `cursor` (opaque and bound to the org). `:familyThreadId` must identify the family root. Returns `{children: [relationship object], has_more, next_cursor}`. `400 invalid_pagination`, `404 not_found`. |
+| POST | `/api/threads/:threadId/messages` | Add a follow-up turn to a thread that has a relationship record. | Header `Idempotency-Key` is required (1-240 characters); reserved keys are refused. Body: `text` (required), `attachments` (up to 10 upload ids), `permission_mode` (optional). Unknown fields are refused. The request body limit is 128 KB. `201 {id, status, queue}` on create, `200 {id}` on replay. Errors are listed below. |
+| POST | `/api/threads/:parentThreadId/continue-native-child` | Create a new product child thread seeded with captured context from a provider-native child execution. | Body: `executionId` (the UUID of a native-child execution in the parent thread), `title` (1-160 characters), and `idempotencyKey` (1-240 characters), or send the key in `Idempotency-Key`; a string `idempotencyKey` in the body wins over the header, and a missing, empty or too long key is `400 invalid_body`. Reserved keys are refused. The request body limit is 128 KB. `201` on create or `200` on replay, with `{id, thread_id, replayed, context_truncated, transcript_truncated, source_event_ref, last_included_cursor}`. Errors are listed below. |
+
+A relationship object has `thread_id`, `parent_thread_id`, `family_thread_id`,
+`kind`, `title`, `source_run_id`, `source_execution_id`, `status`, `engine`,
+`model`, `latest_run_id`, `latest_summary`, `latest_duration_ms`,
+`latest_activity_at`, `created_at`, `updated_at`, `bot`, `handoff_outcomes`, and
+`follow_up_run_ids`. `bot` is `null` unless the thread was handed to a bot, when
+it has `id`, `name`, `avatarTone`, and `avatarIcon`; each handoff outcome has `source_run_id`, `status`, and `summary`.
+
+For both paginated GET routes, send `next_cursor` back unchanged as `cursor`.
+Invalid limits and cursors return `400 invalid_pagination`. `next_cursor` is
+`null` and `has_more` is `false` when there is no next page.
+
+The messages route accepts only a JSON object containing `text`, `attachments`,
+and `permission_mode`. Attachment ids must be UUIDs. `permission_mode` may be
+`read-only`, `approval-required`, `auto-accept-edits`, `auto`, or `full-access`;
+omitting it keeps the thread's current mode. Errors are `400 invalid_json`,
+`400 invalid_body`, `400 invalid_idempotency_key`, `400
+reserved_idempotency_key`, `400 permission_mode_unsupported` (with `engine`),
+`402 spend_allowance_exceeded` (with `message`, `spent`, and `allowance`), `402
+sandbox_minutes_exceeded` (with `message`, `used`, and `cap`), `403
+attachments_require_actor`, `404 not_found`, `409 stale_parent_run`, `409
+idempotency_key_reused` (with a `reason`), `409 upload_unavailable`, `413 request_too_large`,
+`413 prompt_too_large`, `429 fleet_queue_full` (with `retryable: true` and
+`limit`), and `503 run_admission_closed` (with `retryable: true` and `message`).
+
+The native-child continuation route uses canonical events from the selected
+execution when available and otherwise captures bounded durable result,
+artifact, and code-reference context. Errors are `400 invalid_json`, `400
+invalid_body`, `400 reserved_idempotency_key`, `402 spend_allowance_exceeded`
+(with `message`, `spent`, and `allowance`), `402 sandbox_minutes_exceeded` (with
+`message`, `used`, and `cap`), `404 not_found`, `409
+idempotency_key_reused`, and `413 request_too_large`.
+
 ## Realtime streams
 
 Server-sent events. All are org-authorized before the stream opens; the thread id
