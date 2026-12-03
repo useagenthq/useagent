@@ -437,6 +437,56 @@ test("the configuration reference names every backend and sandbox plugin setting
   for (const name of names) expect(page).toContain(`\`${name}\``);
 });
 
+/** Slack settings a backend source file reads: `process.env.SLACK_X`,
+ *  `process.env["SLACK_X"]`, or a `"SLACK_X"` first argument to an env helper. */
+function slackSettingNames(source: string): string[] {
+  const code = source.replace(
+    /("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)|\/\*[\s\S]*?\*\/|\/\/[^\r\n]*/g,
+    (_match, literal: string | undefined) => literal ?? "",
+  );
+  const names = new Set<string>();
+  for (const pattern of [
+    /\bprocess\.env\.(SLACK_[A-Z0-9_]+)/g,
+    /\bprocess\.env\[\s*["'`](SLACK_[A-Z0-9_]+)["'`]\s*\]/g,
+    /\b[A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*\s*\(\s*["'`](SLACK_[A-Z0-9_]+)["'`]/g,
+  ]) {
+    for (const match of code.matchAll(pattern)) names.add(match[1]!);
+  }
+  return [...names];
+}
+
+test("the Slack channel page names every Slack setting read by backend source", () => {
+  expect(
+    slackSettingNames(`
+      // process.env.SLACK_LINE_COMMENT
+      /* helper("SLACK_BLOCK_COMMENT") */
+      const unrelated = "SLACK_UNRELATED_LITERAL";
+      process.env.SLACK_DOT_READ;
+      process.env["SLACK_BRACKET_READ"];
+      setting("SLACK_HELPER_READ");
+    `),
+  ).toEqual(["SLACK_DOT_READ", "SLACK_BRACKET_READ", "SLACK_HELPER_READ"]);
+
+  const pagePath = "docs-site/docs/channels/slack.mdx";
+  expect(files.has(pagePath)).toBe(true);
+  const sourcePaths = tracked
+    .filter((path) => /^backend\/src\/.+\.ts$/.test(path) && !/\.(?:test|spec)\.ts$/.test(path))
+    .sort();
+  expect(sourcePaths).toContain("backend/src/integrations/slack-native-backend.ts");
+  expect(sourcePaths).toContain("backend/src/slack/socket-mode.ts");
+
+  const names = new Set<string>();
+  for (const path of sourcePaths) {
+    expect(files.has(path)).toBe(true);
+    for (const name of slackSettingNames(read(path))) names.add(name);
+  }
+  expect(names.has("SLACK_SIGNING_SECRET")).toBe(true);
+  expect(names.has("SLACK_APP_TOKEN")).toBe(true);
+  const page = read(pagePath);
+  const missing = [...names].sort().filter((name) => !page.includes(`\`${name}\``));
+  expect(missing).toEqual([]);
+});
+
 /** The package graph on the Repository map page draws one box per app and
  *  package (`data-node`) and one arrow per `file:` dependency (`data-edge`),
  *  so adding a package or a local dependency without redrawing it fails here. */
