@@ -90,6 +90,23 @@ const TRANSIENT_CODES = new Set([
   "ECONNRESET", "ECONNREFUSED", "ETIMEDOUT", "EPIPE",
 ]);
 
+const CONNECTION_CODES = new Set([
+  "57P01", "57P02", "57P03",
+  "CONNECTION_CLOSED", "CONNECTION_ENDED", "CONNECTION_DESTROYED", "CONNECT_TIMEOUT",
+  "ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "EPIPE", "ENOTFOUND", "EHOSTUNREACH",
+  "ENETUNREACH", "EAI_AGAIN", "ENOENT",
+]);
+
+// Transient errors are worth retrying a query and include serialization/deadlock;
+// connection errors mean the server was unreachable or the link dropped.
+export function isConnectionError(err: unknown): boolean {
+  if (err instanceof AggregateError) {
+    return err.errors.some(isConnectionError);
+  }
+  const code = sqlStateOf(err);
+  return code !== undefined && (CONNECTION_CODES.has(code) || code.startsWith("08"));
+}
+
 /** True when `err` is a database failure that the same work may survive on a retry. */
 export function isTransientDbError(err: unknown): boolean {
   const code = sqlStateOf(err);
