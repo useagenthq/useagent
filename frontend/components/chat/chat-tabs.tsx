@@ -87,7 +87,7 @@ export function ChatTabStrip({
         data-testid="chat-tabs"
         data-chat-tabs-pills
         onKeyDown={onKeyDown}
-        className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="flex min-w-0 flex-1 items-center gap-2 self-stretch overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         {tabs.map((tab) => {
           const active = tab.id === activeId;

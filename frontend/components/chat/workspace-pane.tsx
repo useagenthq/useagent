@@ -76,7 +76,7 @@ export function WorkpieceTabStrip({
   readonly onClose: (id: string) => void;
 }) {
   return (
-    <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-border-button-default px-2 py-1.5">
+    <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-border-button-default px-2 py-1.5 pointer-coarse:py-2">
       {tabs.map((tab) => {
         const Icon = KIND_META[kindForName(tab.name)].icon;
         const active = tab.id === activeId;
