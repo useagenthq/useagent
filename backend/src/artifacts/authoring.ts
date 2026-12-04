@@ -143,6 +143,12 @@ export async function exportWorkpieceState<Kind extends ArtifactWorkpieceKind>(i
     }
     throw new ArtifactAuthoringError(422, "artifact export could not be rendered");
   }
+  if (output.cellsPastFormulaBound) {
+    console.warn(
+      `[artifacts] XLSX export of "${input.name}" reached its formula bound: ` +
+        `${output.cellsPastFormulaBound} cells take their number format from their stored value`,
+    );
+  }
   return {
     bytes: output.bytes,
     contentType: output.contentType,

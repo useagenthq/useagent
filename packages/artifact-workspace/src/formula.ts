@@ -8,7 +8,14 @@
 // can be exhaustively tested.
 
 import { formatA1, parseA1 } from "./spreadsheet";
-import type { SheetCell, SheetNumberFormat, Workbook, Worksheet } from "./contracts";
+import {
+  SHEET_MAX_COLS,
+  SHEET_MAX_ROWS,
+  type SheetCell,
+  type SheetNumberFormat,
+  type Workbook,
+  type Worksheet,
+} from "./contracts";
 
 export type CellError = "#REF!" | "#CYCLE!" | "#DIV/0!" | "#NAME?" | "#VALUE!" | "#ERR!";
 export type FormulaScalar = number | string | boolean;
@@ -41,7 +48,9 @@ const EMPTY_CELL: EvaluatedCell = { value: null, error: null, numeric: false, di
 
 /** Protect the main thread: a single range may not expand past this many cells. */
 const MAX_RANGE_CELLS = 200_000;
-const NUMERIC = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/;
+// The same strings `\d+\.?\d*` matched, without its backtracking: that took
+// seconds over a long run of digits that ends in a letter.
+const NUMERIC = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 
 /** The number a scalar contributes to arithmetic: empty is 0, a numeric string
  * parses, a boolean is 1/0, and non-numeric text is a #VALUE! error. */
@@ -311,8 +320,18 @@ class Parser {
       this.pos += 1;
       return { kind: "range", sheet, from: first, to: token.value };
     }
-    return { kind: "ref", sheet, ref: first };
+    return { kind: "ref", sheet, ref: nearRef(first) };
   }
+}
+
+/** A column label of three letters or more is past the largest sheet (its last
+ * column is IV), so the reference reads blank whatever it names; it is read as
+ * IW, the first column past the sheet, on the same row. Building the A1 of a
+ * long label costs a lot on every read, and one long enough to parse as
+ * Infinity never finishes. */
+function nearRef(ref: string): string {
+  const match = /^[A-Za-z]{3,}(\d+)$/.exec(ref);
+  return match ? `IW${match[1]}` : ref;
 }
 
 function parseFormula(source: string): Node {
@@ -330,9 +349,25 @@ export interface WorkbookEvaluation {
   cell(sheetId: string, ref: string): EvaluatedCell;
 }
 
+/** Thrown by `cell()` of an evaluation given `maxCellReads` once it has read
+ * that many cells: no formula is computed past the bound. */
+export class FormulaWorkLimitError extends Error {
+  constructor(readonly maxCellReads: number) {
+    super(`formula evaluation stopped at its bound of ${maxCellReads} cell reads`);
+    this.name = "FormulaWorkLimitError";
+  }
+}
+
 /** Build a memoized evaluation over a workbook. Every cell is computed at most
- * once; cross-sheet refs and cycle detection span the whole workbook. */
-export function evaluateWorkbook(workbook: Workbook): WorkbookEvaluation {
+ * once; cross-sheet refs and cycle detection span the whole workbook. With
+ * `maxCellReads`, every cell a formula reads (a reference, or one cell of a
+ * range) counts toward that bound, text once more per 64 characters, and once
+ * the evaluation has used it up, `cell()` throws FormulaWorkLimitError for any
+ * formula still to compute. */
+export function evaluateWorkbook(
+  workbook: Workbook,
+  { maxCellReads = Infinity }: { readonly maxCellReads?: number } = {},
+): WorkbookEvaluation {
   const byId = new Map<string, Worksheet>(workbook.sheets.map((sheet) => [sheet.id, sheet]));
   const byName = new Map<string, Worksheet>(
     workbook.sheets.map((sheet) => [sheet.name.toLowerCase(), sheet]),
@@ -340,6 +375,7 @@ export function evaluateWorkbook(workbook: Workbook): WorkbookEvaluation {
   const valueCache = new Map<string, Value>();
   const evaluatedCache = new Map<string, EvaluatedCell>();
   const visiting = new Set<string>();
+  let cellReads = 0;
 
   function rawCell(sheetId: string, ref: string): SheetCell | undefined {
     const position = parseA1(ref);
@@ -353,29 +389,55 @@ export function evaluateWorkbook(workbook: Workbook): WorkbookEvaluation {
     return target ? target.id : null;
   }
 
+  // Every frame of a deep reference chain is a resolveValue (and a rangeValues
+  // for a range), and a chain that runs out of stack reads #ERR!, so these keep
+  // the shape they had: no try/finally, no helper call (not even at the deepest
+  // return), no new local or test before the recursion. Measured, each cost V8
+  // 2% to 8% of the chain length it reached; far columns are handled when the
+  // formula is parsed instead (nearRef).
   function resolveValue(sheetId: string, ref: string): Value {
+    cellReads += 1;
+    if (cellReads > maxCellReads) throw new FormulaWorkLimitError(maxCellReads);
     const position = parseA1(ref);
     if (!position) return "#REF!";
     const key = `${sheetId}!${formatA1(position.row, position.col)}`;
+    // Whoever reads text goes on to scan it (a number check, a comparison), so
+    // text counts once more per 64 characters: one long text read over and
+    // over is work the bound has to see.
     const cached = valueCache.get(key);
-    if (cached !== undefined) return cached;
+    if (cached !== undefined) {
+      if (typeof cached === "string" && cached.length >= 64 && (cellReads += cached.length >> 6) > maxCellReads) {
+        throw new FormulaWorkLimitError(maxCellReads);
+      }
+      return cached;
+    }
     if (visiting.has(key)) return "#CYCLE!";
     const cell = byId.get(sheetId)?.cells[formatA1(position.row, position.col)];
     if (!cell) return "";
     if (cell.f === undefined) {
       const literal = literalScalar(cell);
       valueCache.set(key, literal);
+      if (typeof literal === "string" && literal.length >= 64 && (cellReads += literal.length >> 6) > maxCellReads) {
+        throw new FormulaWorkLimitError(maxCellReads);
+      }
       return literal;
     }
     visiting.add(key);
     let result: Value;
     try {
       result = evalNode(parseFormula(cell.f.slice(1)), sheetId);
-    } catch {
+    } catch (error) {
+      // The bound ends the whole evaluation: a formula it stopped is not an
+      // error, and the mark left in `visiting` is never read again (every
+      // later read throws at the count above).
+      if (error instanceof FormulaWorkLimitError) throw error;
       result = "#ERR!";
     }
     visiting.delete(key);
     valueCache.set(key, result);
+    if (typeof result === "string" && result.length >= 64 && (cellReads += result.length >> 6) > maxCellReads) {
+      throw new FormulaWorkLimitError(maxCellReads);
+    }
     return result;
   }
 
@@ -389,10 +451,14 @@ export function evaluateWorkbook(workbook: Workbook): WorkbookEvaluation {
     const r1 = Math.max(from.row, to.row);
     const c0 = Math.min(from.col, to.col);
     const c1 = Math.max(from.col, to.col);
-    if ((r1 - r0 + 1) * (c1 - c0 + 1) > MAX_RANGE_CELLS) return "#VALUE!";
+    // Written so NaN fails too: a range from Infinity to Infinity has no size.
+    if (!((r1 - r0 + 1) * (c1 - c0 + 1) <= MAX_RANGE_CELLS)) return "#VALUE!";
     const values: Value[] = [];
-    for (let r = r0; r <= r1; r += 1) {
-      for (let c = c0; c <= c1; c += 1) {
+    // Past the sheet every cell is blank, which no aggregate counts, so the walk
+    // stops at its edge (a column number past 2^53 would not even advance), and
+    // a range wholly to its right walks no rows at all.
+    for (let r = r0; r <= r1 && r < SHEET_MAX_ROWS && c0 < SHEET_MAX_COLS; r += 1) {
+      for (let c = c0; c <= c1 && c < SHEET_MAX_COLS; c += 1) {
         values.push(resolveValue(sheetId, formatA1(r, c)));
       }
     }

@@ -82,7 +82,7 @@ async function renderNative(state: WorkpieceState, format: NativeArtifactFormat)
     return { bytes: await renderDocx(state), contentType: DOCX_CONTENT_TYPE, extension: "docx" };
   }
   if (format === "xlsx") {
-    return { bytes: await renderXlsx(state), contentType: XLSX_CONTENT_TYPE, extension: "xlsx" };
+    return { ...(await renderXlsx(state)), contentType: XLSX_CONTENT_TYPE, extension: "xlsx" };
   }
   if (format === "pptx") {
     return { bytes: await renderPptx(state), contentType: PPTX_CONTENT_TYPE, extension: "pptx" };
