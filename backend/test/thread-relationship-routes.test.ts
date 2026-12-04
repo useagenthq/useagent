@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { createOrgSession, json, uid } from "./helpers";
+import { createOrgSession, json, uid, waitFor } from "./helpers";
+import { countOrgOpenAdmissions, countOrgQueuedAdmissions } from "../src/fleet/admission-repo";
 import { createChildSession } from "../src/runs/child-sessions";
 import { getRunForOrg } from "../src/runs/repo";
 import { db } from "../src/db/client";
@@ -213,8 +214,15 @@ describe("thread relationship routes", () => {
     const previousGlobal = process.env.FLEET_GLOBAL_MAX_ACTIVE_SANDBOXES;
     const previousDepth = process.env.FLEET_ORG_MAX_QUEUE_DEPTH;
     process.env.FLEET_GLOBAL_MAX_ACTIVE_SANDBOXES = "0";
-    process.env.FLEET_ORG_MAX_QUEUE_DEPTH = "1";
     try {
+      // This family's earlier turns may still hold queue places. Nothing new starts
+      // at 0 sandboxes, so once none is leased or running, the filler takes the last place.
+      const { open } = await waitFor(async () => {
+        const held = await countOrgOpenAdmissions(owner.orgId);
+        return held === (await countOrgQueuedAdmissions(owner.orgId)) ? { open: held } : null;
+      });
+      const limit = open + 1;
+      process.env.FLEET_ORG_MAX_QUEUE_DEPTH = String(limit);
       await json("/api/runs", {
         method: "POST",
         cookies: owner.cookies,
@@ -231,7 +239,7 @@ describe("thread relationship routes", () => {
       );
       expect(full).toEqual({
         status: 429,
-        body: { error: "fleet_queue_full", retryable: true, limit: 1 },
+        body: { error: "fleet_queue_full", retryable: true, limit },
       });
     } finally {
       if (previousGlobal === undefined) delete process.env.FLEET_GLOBAL_MAX_ACTIVE_SANDBOXES;
