@@ -52,16 +52,22 @@ Tailwind CSS 4, on bun. `CLAUDE.md` imports this file; edit here. Root rules:
   `label-*`, `paragraph-*`, `subheading-*`) and its color names; old code still
   uses them, new code does not. Keep its `@config` line in `app/globals.css`.
 - Theme tokens are authoritative for surfaces, borders and elevation;
-  `DESIGN-RAMP.md` holds the defaults once. A theme may override radius, stroke,
-  shadow and heading weight through its tokens and its overlay rules in
-  `app/globals.css` (Neobrutal does); never hard-code a default to defeat one.
+  `DESIGN-RAMP.md` holds the defaults once. A theme's token ramp and token
+  overlay live in `styles/themes/<theme>.css`. Component overlay rules stay in
+  `app/globals.css` after the shared rules. Neobrutal uses this split because a
+  theme file is imported near the top of `globals.css`; moving its component
+  rules into that import would put them before later shared rules and change
+  the cascade. Never hard-code a default to defeat a theme.
 - Twelve themes, dark (`dark`, labelled Midnight) by default, light achromatic.
   A theme touches: `app/providers.tsx` (`themes`),
   `components/shell/theme-menu.tsx` (`THEME_OPTIONS`, with its test),
-  `app/globals.css` (its ramp, overlay and swatch), `components/base/thinking-orb/theme.ts`,
-  `components/prompt-kit/mermaid-diagram.tsx`, and
-  `components/foundations/theme-tokens.test.ts`, which requires every dark
-  overlay to define the same keys as `.dusk` (or it falls back to light values).
+  the new `@import '../styles/themes/<theme>.css'` line in `app/globals.css`,
+  `styles/themes/<theme>.css` (its ramp and token overlay), the `THEME_FILES`
+  list in `components/foundations/theme-tokens.test.ts`, `app/globals.css` (its
+  shared component rules and swatch), `components/base/thinking-orb/theme.ts`,
+  and `components/prompt-kit/mermaid-diagram.tsx`. The theme token test requires
+  every dark overlay to define the same keys as `.dusk` (or it falls back to
+  light values).
 - Contrast: text AA on its own surface or tint, icons at least 3:1; pin a new
   pairing numerically in `theme-tokens.test.ts`.
 - Matching a reference design or library: read its real source (tokens,

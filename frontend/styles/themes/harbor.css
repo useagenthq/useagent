@@ -1,0 +1,427 @@
+/* Harbor graphite-slate dark ramp and un-layered token overlay. See
+ * app/globals.css above the theme imports for the shared cascade explanation. */
+
+@layer base {
+
+  .harbor {
+    /* -------------------------------------------------------------------
+     * Harbor - deep blue-slate dark theme.
+     * (adapted from a "Midnight Harbor" OKLCH reference palette)
+     *
+     * A dark-scheme sibling of the default graphite ("Midnight") and Aura ramps,
+     * tuned to a soft-periwinkle accent over a layered graphite canvas (lifted
+     * off the original near-black navy, 2026-08-27). Values fill the SAME
+     * semantic token slots the `.dark`/`.aura` blocks use (canvas ->
+     * bg-white-0, raised -> bg-sub-300, accent -> the blue/primary ramp), so
+     * components keep consuming semantic tokens and never key on a theme name.
+     * Like `.slate`, the chrome step sits LIGHTER than the canvas so floating
+     * panels (sidebar) read raised above the page; the weak/muted row is a
+     * subtle fill just above chrome. The accent (soft periwinkle) is too
+     * light for 7:1 white text, so the primary button base is a deeper blue;
+     * the success ramp is a derived harbor teal (the source had no distinct
+     * green). `color-scheme` is pinned dark so native controls treat Harbor
+     * as dark even though the class is not `.dark`.
+     * Hex in comments is the sRGB value each HSL triple encodes.
+     * ------------------------------------------------------------------- */
+    color-scheme: dark;
+    --brand-orbit: 220.80 88.70% 72.36%; /* #7aa2f7 soft periwinkle accent */
+
+    --neutral-0: 0 0% 100%;
+    --neutral-50: 216 11.63% 91.57%; /* #e7e9ec text (warm near-white) */
+    --neutral-100: 214.29 11.11% 75.29%; /* #b9bfc7 */
+    --neutral-200: 215.29 9.19% 63.73%; /* #9aa1ab muted */
+    --neutral-300: 220.91 9.4% 45.88%; /* #6a7180 */
+    --neutral-400: 217.5 12.12% 25.88%; /* #3a404a stronger border */
+    --neutral-500: 220 12% 19.61%; /* #2c3038 */
+    --neutral-600: 218.18 12.64% 17.06%; /* #262a31 */
+    --neutral-700: 220 11.69% 15.1%; /* #22252b raised */
+    --neutral-800: 220 11.54% 10.2%; /* #17191d canvas */
+    --neutral-900: 217.5 12.5% 12.55%; /* #1c1f24 chrome (raised above canvas, like .slate) */
+    --neutral-950: 216 13.51% 7.25%; /* #101215 (derived) */
+
+    --neutral-alpha-24: 215.29 9.19% 63.73% / 24%;
+    --neutral-alpha-16: 215.29 9.19% 63.73% / 16%;
+    --neutral-alpha-10: 215.29 9.19% 63.73% / 10%;
+
+    /* Blue ramp repurposed as the periwinkle accent (primary + information +
+       links + send/loading affordances all read the blue ramp). */
+    --blue-950: 221.68 54.47% 41.22%; /* #3053a2 primary button (deeper for white text) */
+    --blue-900: 221.46 54.88% 25.09%; /* #1d3363 */
+    --blue-800: 221.75 56.97% 33.84%; /* #254387 primary active */
+    --blue-700: 220.91 61.76% 60.78%; /* #5d85d9 */
+    --blue-600: 220.8 88.7% 72.36%; /* #7aa2f7 soft periwinkle */
+    --blue-500: 220.8 88.7% 72.36%; /* #7aa2f7 soft periwinkle */
+    --blue-400: 220.24 99.16% 79.77%; /* #98baff */
+    --blue-300: 219.07 100% 84.73%; /* #b1ccff */
+    --blue-200: 220.36 76.62% 73.1%; /* #86a8ef */
+    --blue-100: 221.68 54.47% 41.22% / 24%;
+    --blue-50: 221.68 54.47% 41.22% / 16%;
+
+    --blue-alpha-24: 221.68 54.47% 41.22% / 24%;
+    --blue-alpha-16: 221.68 54.47% 41.22% / 16%;
+    --blue-alpha-10: 221.68 54.47% 41.22% / 10%;
+
+    --orange-600: 35.62 73.13% 47.48%; /* #d28a21 */
+    --orange-500: 37.73 92.14% 50.13%; /* #f59e0b warning (amber) */
+    --orange-400: 34.28 89.81% 66.24%; /* #f6b45c */
+
+    --orange-alpha-24: 37.73 92.14% 50.13% / 24%;
+    --orange-alpha-16: 37.73 92.14% 50.13% / 16%;
+    --orange-alpha-10: 37.73 92.14% 50.13% / 10%;
+
+    --red-600: 335.8 74.47% 35.29%; /* #9d174d error (deep rose) */
+    --red-500: 339.61 61.14% 51.51%; /* #cf386b */
+    --red-400: 343.3 81.98% 65.54%; /* #ef5f87 */
+    --red-300: 343.3 81.98% 76%; /* #f490ac */
+
+    --red-alpha-24: 335.8 74.47% 35.29% / 24%;
+    --red-alpha-16: 335.8 74.47% 35.29% / 16%;
+    --red-alpha-10: 335.8 74.47% 35.29% / 10%;
+
+    --green-600: 158.78 54.8% 39.43%; /* #2d9c75 success (derived harbor teal) */
+    --green-500: 157.5 44.62% 49.28%; /* #46b68c */
+    --green-400: 155.94 50.11% 59.48%; /* #64cba2 */
+
+    --green-alpha-24: 157.5 44.62% 49.28% / 24%;
+    --green-alpha-16: 157.5 44.62% 49.28% / 16%;
+    --green-alpha-10: 157.5 44.62% 49.28% / 10%;
+
+    --yellow-600: 37.47 81.46% 46.02%; /* #d58d16 */
+    --yellow-500: 37.73 92.14% 50.13%; /* #f59e0b */
+    --yellow-400: 34.28 89.81% 66.24%; /* #f6b45c */
+
+    --yellow-alpha-24: 37.73 92.14% 50.13% / 24%;
+    --yellow-alpha-16: 37.73 92.14% 50.13% / 16%;
+    --yellow-alpha-10: 37.73 92.14% 50.13% / 10%;
+
+    --purple-600: 268.74 55.39% 67.2%; /* #a97dda */
+    --purple-500: 268.11 74.31% 76.81%; /* #c198f0 feature */
+    --purple-400: 267.41 96.51% 84.64%; /* #d5b2fe */
+
+    --purple-alpha-24: 268.11 74.31% 76.81% / 24%;
+    --purple-alpha-16: 268.11 74.31% 76.81% / 16%;
+    --purple-alpha-10: 268.11 74.31% 76.81% / 10%;
+
+    --sky-600: 190.98 89.63% 38.91%; /* #0a9cbc verified */
+    --sky-500: 191.74 64.81% 52.41%; /* #37b6d4 */
+    --sky-400: 191.85 70.78% 65.27%; /* #68cce5 */
+
+    --sky-alpha-24: 191.74 64.81% 52.41% / 24%;
+    --sky-alpha-16: 191.74 64.81% 52.41% / 16%;
+    --sky-alpha-10: 191.74 64.81% 52.41% / 10%;
+
+    --pink-600: 329.24 62.24% 64.38%; /* #dd6ca6 highlighted */
+    --pink-500: 328.84 92.35% 79.43%; /* #fb9acc secondary pink */
+    --pink-400: 328.84 92.35% 79.43%; /* #fb9acc */
+
+    --pink-alpha-24: 328.84 92.35% 79.43% / 24%;
+    --pink-alpha-16: 328.84 92.35% 79.43% / 16%;
+    --pink-alpha-10: 328.84 92.35% 79.43% / 10%;
+
+    --teal-600: 166.99 55.09% 37.28%; /* #2b937d stable */
+    --teal-500: 162.92 37.59% 50.03%; /* #50af94 */
+    --teal-400: 160.26 44.73% 59.41%; /* #69c6a7 */
+
+    --teal-alpha-24: 162.92 37.59% 50.03% / 24%;
+    --teal-alpha-16: 162.92 37.59% 50.03% / 16%;
+    --teal-alpha-10: 162.92 37.59% 50.03% / 10%;
+
+    --primary-dark: var(--blue-950);
+    --primary-darker: var(--blue-800);
+    --primary-base: var(--blue-950);
+    --primary-alpha-24: var(--blue-alpha-24);
+    --primary-alpha-16: var(--blue-alpha-16);
+    --primary-alpha-10: var(--blue-alpha-10);
+
+    --bg-strong-950: var(--neutral-50);
+    --bg-surface-800: var(--neutral-100);
+    --bg-sub-300: var(--neutral-700);
+    --bg-soft-200: var(--neutral-900);
+    --bg-weak-50: 217.5 11.76% 13.33%; /* #1e2126 - Harbor weak/muted row (just above chrome) */
+    --bg-white-0: var(--neutral-800);
+
+    --text-strong-950: var(--neutral-50);
+    --text-sub-600: var(--neutral-100);
+    --text-soft-400: var(--neutral-200);
+    --text-disabled-300: var(--neutral-300);
+    --text-white-0: var(--neutral-800);
+
+    --stroke-strong-950: var(--neutral-50);
+    --stroke-sub-300: var(--neutral-400);
+    --stroke-soft-200: 220 12.24% 19.22%; /* #2b2f37 - Harbor border */
+    --stroke-white-0: var(--neutral-800);
+
+    --faded-dark: var(--neutral-100);
+    --faded-base: var(--neutral-200);
+    --faded-light: var(--neutral-alpha-24);
+    --faded-lighter: var(--neutral-alpha-16);
+
+    --information-dark: var(--blue-400);
+    --information-base: var(--blue-950);
+    --information-light: var(--blue-alpha-24);
+    --information-lighter: var(--blue-alpha-16);
+
+    --warning-dark: var(--orange-400);
+    --warning-base: var(--orange-500);
+    --warning-light: var(--orange-alpha-24);
+    --warning-lighter: var(--orange-alpha-16);
+
+    --error-dark: var(--red-400);
+    --error-base: var(--red-600);
+    --error-light: var(--red-alpha-24);
+    --error-lighter: var(--red-alpha-16);
+
+    --success-dark: var(--green-400);
+    --success-base: var(--green-600);
+    --success-light: var(--green-alpha-24);
+    --success-lighter: var(--green-alpha-16);
+
+    --away-dark: var(--yellow-400);
+    --away-base: var(--yellow-600);
+    --away-light: var(--yellow-alpha-24);
+    --away-lighter: var(--yellow-alpha-16);
+
+    --feature-dark: var(--purple-400);
+    --feature-base: var(--purple-500);
+    --feature-light: var(--purple-alpha-24);
+    --feature-lighter: var(--purple-alpha-16);
+
+    --verified-dark: var(--sky-400);
+    --verified-base: var(--sky-600);
+    --verified-light: var(--sky-alpha-24);
+    --verified-lighter: var(--sky-alpha-16);
+
+    --highlighted-dark: var(--pink-400);
+    --highlighted-base: var(--pink-600);
+    --highlighted-light: var(--pink-alpha-24);
+    --highlighted-lighter: var(--pink-alpha-16);
+
+    --stable-dark: var(--teal-400);
+    --stable-base: var(--teal-600);
+    --stable-light: var(--teal-alpha-24);
+    --stable-lighter: var(--teal-alpha-16);
+
+    --overlay: 216 13.51% 7.25% / 72%; /* #101215 scrim */
+
+    --social-apple: 0 0% 100%;
+    --social-twitter: 0 0% 100%;
+    --social-github: 0 0% 100%;
+    --social-notion: 0 0% 100%;
+    --social-tidal: 0 0% 100%;
+    --social-amazon: 0 0% 100%;
+    --social-zendesk: 0 0% 100%;
+  }
+}
+
+.harbor {
+  /* Accent hue deliberately NOT re-tinted: interactive blue (nav selected,
+   * primary buttons, focus) stays the standard ramp per user decision
+   * 2026-08-23; harbor personality lives in surfaces and text. The stops are
+   * still declared so the overlay carries the full component token set:
+   * 300-950 point at the standard blue primitives (what harbor rendered
+   * anyway), and the three pale tints become alpha washes of that blue,
+   * because the light pastels they fell through to sat as bright blocks on
+   * the dark canvas. */
+  --color-accent-50:  color-mix(in srgb, var(--color-blue-500) 10%, transparent);
+  --color-accent-100: color-mix(in srgb, var(--color-blue-500) 16%, transparent);
+  --color-accent-200: color-mix(in srgb, var(--color-blue-500) 24%, transparent);
+  --color-accent-300: var(--color-blue-300);
+  --color-accent-400: var(--color-blue-400);
+  --color-accent-500: var(--color-blue-500);
+  --color-accent-600: var(--color-blue-600);
+  --color-accent-700: var(--color-blue-700);
+  --color-accent-800: var(--color-blue-800);
+  --color-accent-900: var(--color-blue-900);
+  --color-accent-950: var(--color-blue-950);
+
+  /* Foreground */
+  --color-foreground-full:            hsl(var(--neutral-400));
+  --color-foreground-icon-primary:    hsl(var(--neutral-50));
+  --color-foreground-icon-hover:      hsl(var(--neutral-0));
+  --color-foreground-icon-error:      hsl(var(--red-400));
+  --color-foreground-icon-tertiary:   hsl(var(--neutral-200));
+  --color-foreground-icon-quaternary: hsl(var(--neutral-300));
+  --color-foreground-icon-disabled:   hsl(220 12.24% 19.22%); /* #2b2f37 */
+  --color-foreground-disabled:        hsl(var(--neutral-400));
+  --color-foreground-disabled-danger: hsl(var(--red-400));
+  --color-input-disabled-foreground:  hsl(var(--neutral-300));
+  --color-icon-button-disabled-foreground: hsl(var(--neutral-200));
+  --color-button-primary-disabled-foreground: hsl(var(--neutral-200));
+
+  /* Text */
+  --color-text-primary:   hsl(var(--neutral-50));
+  --color-text-secondary: hsl(var(--neutral-100));
+  --color-text-tertiary:  hsl(var(--neutral-200));
+  --color-text-accent:    var(--color-accent-300);
+  --color-text-disabled:  hsl(220 12.24% 19.22%); /* #2b2f37 */
+  --color-text-error-primary: hsl(var(--red-400));
+  --color-input-disabled-text: color-mix(in srgb, hsl(var(--neutral-200)) 40%, transparent);
+
+  /* Background */
+  --color-background-full:              hsl(var(--neutral-800));
+  --color-background-primary-default:   hsl(var(--neutral-700));
+  --color-background-inner-default:     color-mix(in srgb, hsl(var(--neutral-700)) 60%, transparent);
+  --color-background-primary-hover:     color-mix(in srgb, hsl(var(--neutral-400)) 60%, transparent);
+  --color-background-primary-active:    hsl(var(--neutral-700));
+  --color-background-primary-disabled:  hsl(var(--neutral-700));
+  --color-input-disabled-background:    color-mix(in srgb, hsl(var(--neutral-700)) 30%, transparent);
+  --color-switch-off-chip-start:        var(--color-background-tertiary-default);
+  --color-switch-off-chip-end:          var(--color-background-tertiary-default);
+  --color-background-secondary-default: hsl(var(--neutral-900));
+  --color-background-secondary-hover:   hsl(var(--neutral-700));
+  --color-background-tertiary-default:  hsl(var(--neutral-900)); /* #1c1f24 chrome fill (panel step, above canvas) */
+  --color-background-tertiary-hover:    hsl(var(--neutral-400));
+  --color-background-tertiary-error:    hsl(var(--red-alpha-16));
+  --color-background-quaternary-default: hsl(var(--neutral-400));
+  --color-background-quaternary-hover:   hsl(var(--neutral-300));
+  --color-background-recent-hire-role:  color-mix(in srgb, hsl(var(--neutral-900)) 60%, transparent);
+  --color-avatar-neutral-background:    var(--color-background-primary-default);
+  --color-file-upload-icon-background:  hsl(var(--neutral-300));
+  --color-file-upload-icon-foreground:  hsl(var(--neutral-100));
+  --color-file-upload-icon-foreground-hover: hsl(var(--neutral-50));
+  --color-stat-card-icon-background:    hsl(var(--neutral-700));
+  --color-segmented-control-background:          hsl(var(--neutral-800));
+  --color-segmented-control-selected-background: hsl(var(--neutral-700));
+  --color-theme-toggle-sidebar-background:       hsl(var(--neutral-700));
+  --color-theme-toggle-sidebar-selected-background: hsl(var(--neutral-400));
+  --color-ai-chat-composer-add-background:       hsl(var(--neutral-400));
+  --color-ai-chat-composer-add-hover-background: hsl(var(--neutral-300));
+  --color-composer-panel-tab-background:         hsl(var(--neutral-700) / 0.5);
+  --color-composer-panel-add-background:         hsl(var(--neutral-400));
+  --color-composer-panel-add-hover-background:   hsl(var(--neutral-300));
+  --color-composer-panel-tile-border:            hsl(var(--neutral-400));
+  --color-agent-progress-ring:                   color-mix(in srgb, hsl(var(--neutral-0)) 50%, transparent);
+  --color-questionnaire-key-background:          hsl(var(--neutral-400));
+  --color-questionnaire-key-hover-background:    hsl(var(--neutral-300));
+  --color-button-ghost-background:               transparent;
+  --color-button-ghost-hover:                    color-mix(in srgb, var(--color-text-primary) 12%, transparent);
+  --color-button-ghost-active:                   color-mix(in srgb, var(--color-text-primary) 20%, transparent);
+  --color-button-ghost-disabled:                 transparent;
+  --color-button-ghost-foreground:               var(--color-text-secondary);
+  --color-button-ghost-disabled-foreground:      var(--color-text-disabled);
+  --color-dropdown-item-hover-background:        color-mix(in srgb, hsl(var(--neutral-400)) 60%, transparent);
+  --color-kbd-background:                        hsl(var(--neutral-400));
+  --color-kbd-foreground:                        hsl(var(--neutral-100));
+  --color-docs-file-chip-background:             hsl(var(--purple-alpha-16));
+  --color-docs-file-chip-border:                 color-mix(in srgb, hsl(var(--purple-500)) 40%, transparent);
+  --color-docs-file-chip-foreground:             hsl(var(--purple-400));
+  --color-docs-code-background:                  var(--color-background-full);
+  --color-docs-install-rail:                     color-mix(in srgb, hsl(var(--neutral-700)) 60%, transparent);
+
+  /* Elevation: same raised-black-alpha recipe as theme.css `.dark`. */
+  --shadow-2xs: 0 1px rgb(0 0 0 / 0.16);
+  --shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.18);
+  --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.12), 0 1px 3px 0 rgb(0 0 0 / 0.16);
+  --shadow-md: 0 2px 4px -1px rgb(0 0 0 / 0.12), 0 4px 6px -1px rgb(0 0 0 / 0.18);
+  --shadow-lg: 0 4px 6px -2px rgb(0 0 0 / 0.10), 0 10px 15px -3px rgb(0 0 0 / 0.18);
+  --shadow-xl: 0 10px 10px -5px rgb(0 0 0 / 0.08), 0 20px 25px -5px rgb(0 0 0 / 0.20);
+  --shadow-card: 0 1px 1px 0 rgb(0 0 0 / 0.14);
+  --shadow-dropdown:
+    0 1px 1px 0 rgb(0 0 0 / 0.14),
+    0 4px 4px 0 rgb(0 0 0 / 0.10);
+  --shadow-sidebar:
+    0 1px 0 0 rgb(0 0 0 / 0.10),
+    0 1px 12px 0 rgb(0 0 0 / 0.16),
+    0 0 1px 0 rgb(0 0 0 / 0.42);
+  --shadow-waitlist:
+    0 0 6px 0 rgb(0 0 0 / 0.12),
+    0 0 64px 0 rgb(0 0 0 / 0.22),
+    0 0 1px 0 rgb(0 0 0 / 0.42),
+    0 1px 12px 0 rgb(0 0 0 / 0.14),
+    0 1px 0 0 rgb(0 0 0 / 0.08);
+
+  /* Badges */
+  --color-badge-neutral-background: hsl(var(--neutral-700));
+  --color-team-menu-count-background: hsl(var(--neutral-400));
+  --color-team-menu-count-foreground: hsl(var(--neutral-100));
+  --color-badge-new-background: hsl(var(--blue-alpha-24));
+  --color-badge-new-text:       hsl(var(--blue-400));
+  --color-tab-count-selected-background: color-mix(in srgb, hsl(var(--blue-800)) 60%, transparent);
+
+  /* Status discs */
+  --color-notification-information-background: color-mix(in srgb, hsl(var(--blue-800)) 50%, transparent);
+  --color-notification-information-foreground: hsl(var(--blue-300));
+  --color-notification-success-background:     hsl(var(--green-alpha-24));
+  --color-notification-success-foreground:     hsl(var(--green-400));
+  --color-notification-error-background:       hsl(var(--red-alpha-24));
+  --color-notification-error-foreground:       hsl(var(--red-400));
+  --color-notification-center-background:      hsl(var(--neutral-900));
+
+  /* Borders and separators */
+  --color-border-button-default:   hsl(var(--neutral-400));
+  --color-border-button-hover:     hsl(var(--neutral-200));
+  --color-border-button-active:    hsl(var(--neutral-300));
+  --color-border-button-white:     hsl(220 12.24% 19.22%); /* #2b2f37 */
+  --color-border-error-default:    hsl(var(--red-400));
+  --color-border-checkbox-default: hsl(var(--neutral-400));
+  --color-border-checkbox-hover:   hsl(var(--neutral-200));
+  --color-border-checkbox-active:  hsl(var(--neutral-200));
+  --color-border-component-detail-container: hsl(220 12.24% 19.22%);
+  --color-border-ai-profile-card:  hsl(220 12.24% 19.22%);
+  --color-border-table:            hsl(220 12.24% 19.22%);
+  --color-border-button-group:     color-mix(in srgb, hsl(var(--neutral-300)) 60%, transparent);
+  --color-border-sidebar-profile-hover: hsl(var(--neutral-300));
+  --color-separator-border:        hsl(220 12.24% 19.22%); /* #2b2f37 Harbor border */
+  --color-separator-border-strong: color-mix(in srgb, hsl(var(--neutral-400)) 60%, transparent);
+
+  /* Table status chips (lime->green, rose->red, cyan->sky, indigo->purple) */
+  --color-status-lime-background:   hsl(var(--green-alpha-24));
+  --color-status-lime-text:         hsl(var(--green-400));
+  --color-status-yellow-background: hsl(var(--yellow-alpha-24));
+  --color-status-yellow-text:       hsl(var(--yellow-400));
+  --color-status-orange-background: hsl(var(--orange-alpha-24));
+  --color-status-orange-text:       hsl(var(--orange-400));
+  --color-status-rose-background:   hsl(var(--red-alpha-24));
+  --color-status-rose-text:         hsl(var(--red-300));
+  --color-status-cyan-background:   hsl(var(--sky-alpha-24));
+  --color-status-cyan-text:         hsl(var(--sky-400));
+  --color-status-blue-background:   hsl(var(--blue-alpha-24));
+  --color-status-blue-text:         hsl(var(--blue-300));
+  --color-status-purple-background: hsl(var(--purple-alpha-24));
+  --color-status-purple-text:       hsl(var(--purple-400));
+  --color-status-dot-green-halo:    hsl(var(--green-alpha-24));
+  --color-status-dot-yellow-halo:   hsl(var(--yellow-alpha-24));
+  --color-status-dot-indigo-halo:   hsl(var(--purple-alpha-24));
+
+  --color-date-range-background:      hsl(var(--blue-alpha-24));
+  --color-date-range-edge-background: hsl(var(--blue-800));
+
+  --color-pill-tab-blue-selected-background: color-mix(in srgb, hsl(var(--blue-900)) 60%, transparent);
+  --color-pill-tab-blue-hover-background: hsl(var(--neutral-700));
+
+  /* Calendar event chips */
+  --color-calendar-event-blue-background:    hsl(var(--blue-alpha-24));
+  --color-calendar-event-blue-title:         hsl(var(--blue-300));
+  --color-calendar-event-blue-time:          hsl(var(--blue-300));
+  --color-calendar-event-pink-background:    hsl(var(--pink-alpha-24));
+  --color-calendar-event-pink-title:         hsl(var(--pink-400));
+  --color-calendar-event-pink-time:          hsl(var(--pink-400));
+  --color-calendar-event-purple-background:  hsl(var(--purple-alpha-24));
+  --color-calendar-event-purple-title:       hsl(var(--purple-400));
+  --color-calendar-event-purple-time:        hsl(var(--purple-400));
+  --color-calendar-event-lime-background:    hsl(var(--green-alpha-24));
+  --color-calendar-event-lime-title:         hsl(var(--green-400));
+  --color-calendar-event-lime-time:          hsl(var(--green-400));
+  --color-calendar-event-emerald-background: hsl(var(--teal-alpha-24));
+  --color-calendar-event-emerald-title:      hsl(var(--teal-400));
+  --color-calendar-event-emerald-time:       hsl(var(--teal-400));
+
+  /* Disabled CTAs */
+  --gradient-button-primary-disabled: linear-gradient(
+    180deg,
+    hsl(var(--neutral-400)) 0%,
+    hsl(var(--neutral-700)) 100%
+  );
+  --gradient-button-danger-disabled: linear-gradient(
+    180deg,
+    color-mix(in srgb, hsl(var(--red-600)) 45%, black) 0%,
+    color-mix(in srgb, hsl(var(--red-600)) 28%, black) 100%
+  );
+
+  /* Charts */
+  --color-chart-track:   hsl(var(--neutral-400)); /* one step above the raised surface (neutral-700), so a bar's track reads on a popover */
+  --color-chart-cursor:  hsl(var(--neutral-400));
+  --color-chart-neutral: hsl(var(--neutral-700));
+  --color-chart-agents-bar:        hsl(var(--purple-500));
+  --color-chart-agents-bar-active: hsl(var(--purple-600));
+}

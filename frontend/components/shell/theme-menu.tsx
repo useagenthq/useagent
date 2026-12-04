@@ -21,8 +21,8 @@ import { cx } from '@/utils/cx';
  * as "Dark Green" / "Light Green" and the red pair (blush light + plum-night
  * dark) as "Light Red" / "Dark Red" - the token classes on <html> stay
  * `dark` / `aura` / `harbor` / `phosphor` / `phosphor-light` / `sakura` /
- * `sakura-night` / `slate` / `ember` (see globals.css). `swatch` is a fixed per-theme
- * preview class defined in globals.css.
+ * `sakura-night` / `slate` / `ember` (see styles/themes/<theme>.css). `swatch`
+ * is a fixed per-theme preview class defined in globals.css.
  */
 export const THEME_OPTIONS = [
   { value: 'light', label: 'Light', swatch: 'theme-swatch-light' },

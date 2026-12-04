@@ -1,0 +1,421 @@
+/* Aura violet dark ramp and un-layered token overlay. See app/globals.css
+ * above the theme imports for the shared cascade explanation. */
+
+@layer base {
+
+  .aura {
+    /* -------------------------------------------------------------------
+     * Aura - violet dark theme.
+     *
+     * A dark-scheme sibling of the default graphite ("Midnight") ramp, tuned to a
+     * vivid-violet accent over a violet-tinted neutral canvas. Values are
+     * translated from an OKLCH reference palette into the SAME semantic token
+     * slots the `.dark` block uses (canvas -> bg-white-0, raised -> bg-sub-300,
+     * accent -> the blue/primary ramp), so components keep consuming semantic
+     * tokens and never key on a theme name. `color-scheme` is pinned dark so
+     * native form controls and anything resolving the scheme treat Aura as
+     * dark even though the class is not `.dark`. Hex in comments is the sRGB
+     * value each HSL triple encodes.
+     * ------------------------------------------------------------------- */
+    color-scheme: dark;
+    --brand-orbit: 259.01 99.96% 73.33%; /* #a277ff vivid violet */
+
+    --neutral-0: 0 0% 100%;
+    --neutral-50: 269.96 5.63% 92.94%; /* #edecee */
+    --neutral-100: 269.98 1.2% 67.83%; /* #adacae */
+    --neutral-200: 240 0% 42.75%; /* #6d6d6d */
+    --neutral-300: 258.54 4.04% 35.39%; /* #59575e */
+    --neutral-400: 259.81 12.45% 31.53%; /* #4d465a */
+    --neutral-500: 259.73 11.8% 34.85%; /* #554e63 */
+    --neutral-600: 259.77 12.11% 33.76%; /* #534c61 */
+    --neutral-700: 266.63 13.44% 13.13%; /* #211d26 raised */
+    --neutral-800: 248.57 14.88% 9.21%; /* #15141b canvas */
+    --neutral-900: 253.37 19.61% 7.22%; /* #100f16 chrome */
+    --neutral-950: 250.67 24.67% 4.76%; /* #0a090f */
+
+    --neutral-alpha-24: 240 0% 42.75% / 24%;
+    --neutral-alpha-16: 240 0% 42.75% / 16%;
+    --neutral-alpha-10: 240 0% 42.75% / 10%;
+
+    /* Blue ramp repurposed as the violet accent (primary + information + links
+       + send/loading affordances all read the blue ramp). */
+    --blue-950: 258.84 43.39% 47.32%; /* #6544ad primary button */
+    --blue-900: 257.28 43.64% 31.33%; /* #412d73 */
+    --blue-800: 257.58 43.8% 38%; /* #4f368b primary active */
+    --blue-700: 258.89 60.57% 61.56%; /* #8762d8 */
+    --blue-600: 259.01 99.96% 73.33%; /* #a277ff vivid violet */
+    --blue-500: 259.01 99.96% 73.33%; /* #a277ff vivid violet */
+    --blue-400: 260.56 100% 80.5%; /* #be9cff */
+    --blue-300: 262.4 100% 85.11%; /* #cfb3ff */
+    --blue-200: 262.32 70.9% 73.55%; /* #af8ceb */
+    --blue-100: 258.84 43.39% 47.32% / 24%;
+    --blue-50: 258.84 43.39% 47.32% / 16%;
+
+    --blue-alpha-24: 258.84 43.39% 47.32% / 24%;
+    --blue-alpha-16: 258.84 43.39% 47.32% / 16%;
+    --blue-alpha-10: 258.84 43.39% 47.32% / 10%;
+
+    --orange-600: 31.64 83.85% 68.58%; /* #f2b36c */
+    --orange-500: 33.91 100% 76.08%; /* #ffca85 warning */
+    --orange-400: 36.17 100% 80.61%; /* #ffd89c */
+
+    --orange-alpha-24: 33.91 100% 76.08% / 24%;
+    --orange-alpha-16: 33.91 100% 76.08% / 16%;
+    --orange-alpha-10: 33.91 100% 76.08% / 10%;
+
+    --red-600: 359.98 100% 70.2%; /* #ff6767 error */
+    --red-500: 359.98 100% 70.2%; /* #ff6767 */
+    --red-400: 1.77 100% 76.05%; /* #ff8885 */
+
+    --red-alpha-24: 359.98 100% 70.2% / 24%;
+    --red-alpha-16: 359.98 100% 70.2% / 16%;
+    --red-alpha-10: 359.98 100% 70.2% / 10%;
+
+    --green-600: 163.01 75.3% 43.84%; /* #1cc494 success */
+    --green-500: 160.8 73.66% 57.58%; /* #43e3b0 */
+    --green-400: 159.9 99.98% 69.01%; /* #61ffca */
+
+    --green-alpha-24: 160.8 73.66% 57.58% / 24%;
+    --green-alpha-16: 160.8 73.66% 57.58% / 16%;
+    --green-alpha-10: 160.8 73.66% 57.58% / 10%;
+
+    --yellow-600: 37 81.87% 68.46%; /* #f0be6d */
+    --yellow-500: 33.91 100% 76.08%; /* #ffca85 */
+    --yellow-400: 37.65 100% 80.36%; /* #ffda9b */
+
+    --yellow-alpha-24: 33.91 100% 76.08% / 24%;
+    --yellow-alpha-16: 33.91 100% 76.08% / 16%;
+    --yellow-alpha-10: 33.91 100% 76.08% / 10%;
+
+    --purple-600: 264.62 77.61% 67.14%; /* #a06aec */
+    --purple-500: 265.82 93.74% 74.87%; /* #b783fb feature */
+    --purple-400: 270.04 100% 81.64%; /* #d0a1ff */
+
+    --purple-alpha-24: 265.82 93.74% 74.87% / 24%;
+    --purple-alpha-16: 265.82 93.74% 74.87% / 16%;
+    --purple-alpha-10: 265.82 93.74% 74.87% / 10%;
+
+    --sky-600: 203.09 76.93% 58.51%; /* #44a8e7 verified */
+    --sky-500: 201.13 92.64% 67.77%; /* #61c3f9 */
+    --sky-400: 200.3 97.32% 74.89%; /* #81d3fd */
+
+    --sky-alpha-24: 201.13 92.64% 67.77% / 24%;
+    --sky-alpha-16: 201.13 92.64% 67.77% / 16%;
+    --sky-alpha-10: 201.13 92.64% 67.77% / 10%;
+
+    --pink-600: 297.98 70.5% 69.87%; /* #e57ce8 highlighted */
+    --pink-500: 294.97 99.95% 79.01%; /* #f694ff secondary pink */
+    --pink-400: 294.97 99.95% 79.01%; /* #f694ff */
+
+    --pink-alpha-24: 294.97 99.95% 79.01% / 24%;
+    --pink-alpha-16: 294.97 99.95% 79.01% / 16%;
+    --pink-alpha-10: 294.97 99.95% 79.01% / 10%;
+
+    --teal-600: 166.99 53.49% 48.23%; /* #39bda0 stable */
+    --teal-500: 163.6 62.09% 59.32%; /* #57d8b4 */
+    --teal-400: 161.26 81.07% 68.52%; /* #6ef0c7 */
+
+    --teal-alpha-24: 163.6 62.09% 59.32% / 24%;
+    --teal-alpha-16: 163.6 62.09% 59.32% / 16%;
+    --teal-alpha-10: 163.6 62.09% 59.32% / 10%;
+
+    --primary-dark: var(--blue-950);
+    --primary-darker: var(--blue-800);
+    --primary-base: var(--blue-950);
+    --primary-alpha-24: var(--blue-alpha-24);
+    --primary-alpha-16: var(--blue-alpha-16);
+    --primary-alpha-10: var(--blue-alpha-10);
+
+    --bg-strong-950: var(--neutral-50);
+    --bg-surface-800: var(--neutral-100);
+    --bg-sub-300: var(--neutral-700);
+    --bg-soft-200: var(--neutral-900);
+    --bg-weak-50: 250.8 21.4% 6.08%; /* #0d0c13 - Aura muted row */
+    --bg-white-0: var(--neutral-800);
+
+    --text-strong-950: var(--neutral-50);
+    --text-sub-600: var(--neutral-100);
+    --text-soft-400: var(--neutral-200);
+    --text-disabled-300: var(--neutral-300);
+    --text-white-0: var(--neutral-800);
+
+    --stroke-strong-950: var(--neutral-50);
+    --stroke-sub-300: var(--neutral-400);
+    --stroke-soft-200: 259.96 19.06% 24.71%; /* #3b334b - Aura border */
+    --stroke-white-0: var(--neutral-800);
+
+    --faded-dark: var(--neutral-100);
+    --faded-base: var(--neutral-200);
+    --faded-light: var(--neutral-alpha-24);
+    --faded-lighter: var(--neutral-alpha-16);
+
+    --information-dark: var(--blue-400);
+    --information-base: var(--blue-950);
+    --information-light: var(--blue-alpha-24);
+    --information-lighter: var(--blue-alpha-16);
+
+    --warning-dark: var(--orange-400);
+    --warning-base: var(--orange-500);
+    --warning-light: var(--orange-alpha-24);
+    --warning-lighter: var(--orange-alpha-16);
+
+    --error-dark: var(--red-400);
+    --error-base: var(--red-600);
+    --error-light: var(--red-alpha-24);
+    --error-lighter: var(--red-alpha-16);
+
+    --success-dark: var(--green-400);
+    --success-base: var(--green-600);
+    --success-light: var(--green-alpha-24);
+    --success-lighter: var(--green-alpha-16);
+
+    --away-dark: var(--yellow-400);
+    --away-base: var(--yellow-600);
+    --away-light: var(--yellow-alpha-24);
+    --away-lighter: var(--yellow-alpha-16);
+
+    --feature-dark: var(--purple-400);
+    --feature-base: var(--purple-500);
+    --feature-light: var(--purple-alpha-24);
+    --feature-lighter: var(--purple-alpha-16);
+
+    --verified-dark: var(--sky-400);
+    --verified-base: var(--sky-600);
+    --verified-light: var(--sky-alpha-24);
+    --verified-lighter: var(--sky-alpha-16);
+
+    --highlighted-dark: var(--pink-400);
+    --highlighted-base: var(--pink-600);
+    --highlighted-light: var(--pink-alpha-24);
+    --highlighted-lighter: var(--pink-alpha-16);
+
+    --stable-dark: var(--teal-400);
+    --stable-base: var(--teal-600);
+    --stable-light: var(--teal-alpha-24);
+    --stable-lighter: var(--teal-alpha-16);
+
+    --overlay: 250.67 24.67% 4.76% / 72%; /* #0a090f scrim */
+
+    --social-apple: 0 0% 100%;
+    --social-twitter: 0 0% 100%;
+    --social-github: 0 0% 100%;
+    --social-notion: 0 0% 100%;
+    --social-tidal: 0 0% 100%;
+    --social-amazon: 0 0% 100%;
+    --social-zendesk: 0 0% 100%;
+  }
+}
+
+.aura {
+  /* Accent ramp -> Aura violet. Re-points everything accent-driven (primary
+   * button gradients, focus ring, nav-selected/checkbox shadows, switch-on
+   * chips) at the AlignUI violet ramp. 500 mirrors AlignUI --primary-base
+   * (blue-950 #6544ad: the vivid #a277ff is too light under white text). */
+  --color-accent-50:  hsl(var(--blue-50));
+  --color-accent-100: hsl(var(--blue-100));
+  --color-accent-200: hsl(var(--blue-200));
+  --color-accent-300: hsl(var(--blue-300));
+  --color-accent-400: hsl(var(--blue-700));  /* #8762d8 hover-top */
+  --color-accent-500: hsl(var(--blue-950));  /* #6544ad primary base */
+  --color-accent-600: hsl(var(--blue-800));  /* #4f368b */
+  --color-accent-700: hsl(var(--blue-900));  /* #412d73 */
+  --color-accent-800: hsl(var(--blue-800));
+  --color-accent-900: hsl(var(--blue-900));
+  --color-accent-950: hsl(var(--blue-950));
+  --color-border-focus-ring: var(--color-accent-400);
+
+  /* Foreground */
+  --color-foreground-full:            hsl(var(--neutral-400));
+  --color-foreground-icon-primary:    hsl(var(--neutral-50));
+  --color-foreground-icon-hover:      hsl(var(--neutral-0));
+  --color-foreground-icon-error:      hsl(var(--red-400));
+  --color-foreground-icon-tertiary:   hsl(var(--neutral-200));
+  --color-foreground-icon-quaternary: hsl(var(--neutral-300));
+  --color-foreground-icon-disabled:   hsl(259.96 19.06% 24.71%); /* #3b334b */
+  --color-foreground-disabled:        hsl(var(--neutral-400));
+  --color-foreground-disabled-danger: hsl(var(--red-400));
+  --color-input-disabled-foreground:  hsl(var(--neutral-300));
+  --color-icon-button-disabled-foreground: hsl(var(--neutral-200));
+  --color-button-primary-disabled-foreground: hsl(var(--neutral-200));
+
+  /* Text (secondary is not in theme.css's .dark - its light value is a mid
+   * gray that survives Midnight - but Aura's tinted secondary must land). */
+  --color-text-primary:   hsl(var(--neutral-50));
+  --color-text-secondary: hsl(var(--neutral-100));
+  --color-text-tertiary:  hsl(var(--neutral-200));
+  --color-text-accent:    var(--color-accent-300);
+  --color-text-disabled:  hsl(259.96 19.06% 24.71%); /* #3b334b */
+  --color-text-error-primary: hsl(var(--red-400));
+  --color-input-disabled-text: color-mix(in srgb, hsl(var(--neutral-200)) 40%, transparent);
+
+  /* Background */
+  --color-background-full:              hsl(var(--neutral-800));
+  --color-background-primary-default:   hsl(var(--neutral-700));
+  --color-background-inner-default:     color-mix(in srgb, hsl(var(--neutral-700)) 60%, transparent);
+  --color-background-primary-hover:     color-mix(in srgb, hsl(var(--neutral-400)) 60%, transparent);
+  --color-background-primary-active:    hsl(var(--neutral-700));
+  --color-background-primary-disabled:  hsl(var(--neutral-700));
+  --color-input-disabled-background:    color-mix(in srgb, hsl(var(--neutral-700)) 30%, transparent);
+  --color-switch-off-chip-start:        var(--color-background-tertiary-default);
+  --color-switch-off-chip-end:          var(--color-background-tertiary-default);
+  --color-background-secondary-default: hsl(var(--neutral-900));
+  --color-background-secondary-hover:   hsl(var(--neutral-700));
+  --color-background-tertiary-default:  hsl(var(--neutral-900)); /* #16161e inset fills, between backdrop and panel */
+  --color-background-tertiary-hover:    hsl(var(--neutral-400));
+  --color-background-tertiary-error:    hsl(var(--red-alpha-16));
+  --color-background-quaternary-default: hsl(var(--neutral-400));
+  --color-background-quaternary-hover:   hsl(var(--neutral-300));
+  --color-background-recent-hire-role:  color-mix(in srgb, hsl(var(--neutral-900)) 60%, transparent);
+  --color-avatar-neutral-background:    var(--color-background-primary-default);
+  --color-file-upload-icon-background:  hsl(var(--neutral-300));
+  --color-file-upload-icon-foreground:  hsl(var(--neutral-100));
+  --color-file-upload-icon-foreground-hover: hsl(var(--neutral-50));
+  --color-stat-card-icon-background:    hsl(var(--neutral-700));
+  --color-segmented-control-background:          hsl(var(--neutral-800));
+  --color-segmented-control-selected-background: hsl(var(--neutral-700));
+  --color-theme-toggle-sidebar-background:       hsl(var(--neutral-700));
+  --color-theme-toggle-sidebar-selected-background: hsl(var(--neutral-400));
+  --color-ai-chat-composer-add-background:       hsl(var(--neutral-400));
+  --color-ai-chat-composer-add-hover-background: hsl(var(--neutral-300));
+  --color-composer-panel-tab-background:         hsl(var(--neutral-700) / 0.5);
+  --color-composer-panel-add-background:         hsl(var(--neutral-400));
+  --color-composer-panel-add-hover-background:   hsl(var(--neutral-300));
+  --color-composer-panel-tile-border:            hsl(var(--neutral-400));
+  --color-agent-progress-ring:                   color-mix(in srgb, hsl(var(--neutral-0)) 50%, transparent);
+  --color-questionnaire-key-background:          hsl(var(--neutral-400));
+  --color-questionnaire-key-hover-background:    hsl(var(--neutral-300));
+  --color-button-ghost-background:               transparent;
+  --color-button-ghost-hover:                    color-mix(in srgb, var(--color-text-primary) 12%, transparent);
+  --color-button-ghost-active:                   color-mix(in srgb, var(--color-text-primary) 20%, transparent);
+  --color-button-ghost-disabled:                 transparent;
+  --color-button-ghost-foreground:               var(--color-text-secondary);
+  --color-button-ghost-disabled-foreground:      var(--color-text-disabled);
+  --color-dropdown-item-hover-background:        color-mix(in srgb, hsl(var(--neutral-400)) 60%, transparent);
+  --color-kbd-background:                        hsl(var(--neutral-400));
+  --color-kbd-foreground:                        hsl(var(--neutral-100));
+  --color-docs-file-chip-background:             hsl(var(--purple-alpha-16));
+  --color-docs-file-chip-border:                 color-mix(in srgb, hsl(var(--purple-500)) 40%, transparent);
+  --color-docs-file-chip-foreground:             hsl(var(--purple-400));
+  --color-docs-code-background:                  var(--color-background-full);
+  --color-docs-install-rail:                     color-mix(in srgb, hsl(var(--neutral-700)) 60%, transparent);
+
+  /* Elevation: same raised-black-alpha recipe as theme.css `.dark` (Aura's
+   * canvas is darker still, so the geometry/alpha pairing carries over). */
+  --shadow-2xs: 0 1px rgb(0 0 0 / 0.16);
+  --shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.18);
+  --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.12), 0 1px 3px 0 rgb(0 0 0 / 0.16);
+  --shadow-md: 0 2px 4px -1px rgb(0 0 0 / 0.12), 0 4px 6px -1px rgb(0 0 0 / 0.18);
+  --shadow-lg: 0 4px 6px -2px rgb(0 0 0 / 0.10), 0 10px 15px -3px rgb(0 0 0 / 0.18);
+  --shadow-xl: 0 10px 10px -5px rgb(0 0 0 / 0.08), 0 20px 25px -5px rgb(0 0 0 / 0.20);
+  --shadow-card: 0 1px 1px 0 rgb(0 0 0 / 0.14);
+  --shadow-dropdown:
+    0 1px 1px 0 rgb(0 0 0 / 0.14),
+    0 4px 4px 0 rgb(0 0 0 / 0.10);
+  --shadow-sidebar:
+    0 1px 0 0 rgb(0 0 0 / 0.10),
+    0 1px 12px 0 rgb(0 0 0 / 0.16),
+    0 0 1px 0 rgb(0 0 0 / 0.42);
+  --shadow-waitlist:
+    0 0 6px 0 rgb(0 0 0 / 0.12),
+    0 0 64px 0 rgb(0 0 0 / 0.22),
+    0 0 1px 0 rgb(0 0 0 / 0.42),
+    0 1px 12px 0 rgb(0 0 0 / 0.14),
+    0 1px 0 0 rgb(0 0 0 / 0.08);
+
+  /* Badges */
+  --color-badge-neutral-background: hsl(var(--neutral-700));
+  --color-team-menu-count-background: hsl(var(--neutral-400));
+  --color-team-menu-count-foreground: hsl(var(--neutral-100));
+  --color-badge-new-background: hsl(var(--blue-alpha-24));
+  --color-badge-new-text:       hsl(var(--blue-400));
+  --color-tab-count-selected-background: color-mix(in srgb, hsl(var(--blue-800)) 60%, transparent);
+
+  /* Status discs: translucent theme-accent washes with the ramp's bright step
+   * as foreground (Aura's ramps have no /800-/950 stops to mix from). */
+  --color-notification-information-background: color-mix(in srgb, hsl(var(--blue-800)) 50%, transparent);
+  --color-notification-information-foreground: hsl(var(--blue-300));
+  --color-notification-success-background:     hsl(var(--green-alpha-24));
+  --color-notification-success-foreground:     hsl(var(--green-400));
+  --color-notification-error-background:       hsl(var(--red-alpha-24));
+  --color-notification-error-foreground:       hsl(var(--red-400));
+  --color-notification-center-background:      hsl(var(--neutral-900));
+
+  /* Borders and separators */
+  --color-border-button-default:   hsl(var(--neutral-400));
+  --color-border-button-hover:     hsl(var(--neutral-200));
+  --color-border-button-active:    hsl(var(--neutral-300));
+  --color-border-button-white:     hsl(259.96 19.06% 24.71%); /* #3b334b */
+  --color-border-error-default:    hsl(var(--red-400));
+  --color-border-checkbox-default: hsl(var(--neutral-400));
+  --color-border-checkbox-hover:   hsl(var(--neutral-200));
+  --color-border-checkbox-active:  hsl(var(--neutral-200));
+  --color-border-component-detail-container: hsl(259.96 19.06% 24.71%);
+  --color-border-ai-profile-card:  hsl(259.96 19.06% 24.71%);
+  --color-border-table:            hsl(259.96 19.06% 24.71%);
+  --color-border-button-group:     color-mix(in srgb, hsl(var(--neutral-300)) 60%, transparent);
+  --color-border-sidebar-profile-hover: hsl(var(--neutral-300));
+  --color-separator-border:        hsl(259.96 19.06% 24.71%); /* #3b334b Aura border */
+  --color-separator-border-strong: color-mix(in srgb, hsl(var(--neutral-400)) 60%, transparent);
+
+  /* Table status chips (lime->green, rose->red, cyan->sky, indigo->purple:
+   * the Aura ramp's nearest families). */
+  --color-status-lime-background:   hsl(var(--green-alpha-24));
+  --color-status-lime-text:         hsl(var(--green-400));
+  --color-status-yellow-background: hsl(var(--yellow-alpha-24));
+  --color-status-yellow-text:       hsl(var(--yellow-400));
+  --color-status-orange-background: hsl(var(--orange-alpha-24));
+  --color-status-orange-text:       hsl(var(--orange-400));
+  --color-status-rose-background:   hsl(var(--red-alpha-24));
+  --color-status-rose-text:         hsl(var(--red-400));
+  --color-status-cyan-background:   hsl(var(--sky-alpha-24));
+  --color-status-cyan-text:         hsl(var(--sky-400));
+  --color-status-blue-background:   hsl(var(--blue-alpha-24));
+  --color-status-blue-text:         hsl(var(--blue-300));
+  --color-status-purple-background: hsl(var(--purple-alpha-24));
+  --color-status-purple-text:       hsl(var(--purple-400));
+  --color-status-dot-green-halo:    hsl(var(--green-alpha-24));
+  --color-status-dot-yellow-halo:   hsl(var(--yellow-alpha-24));
+  --color-status-dot-indigo-halo:   hsl(var(--purple-alpha-24));
+
+  --color-date-range-background:      hsl(var(--blue-alpha-24));
+  --color-date-range-edge-background: hsl(var(--blue-800));
+
+  --color-pill-tab-blue-selected-background: color-mix(in srgb, hsl(var(--blue-900)) 60%, transparent);
+  --color-pill-tab-blue-hover-background: hsl(var(--neutral-700));
+
+  /* Calendar event chips: alpha washes + bright ramp steps. */
+  --color-calendar-event-blue-background:    hsl(var(--blue-alpha-24));
+  --color-calendar-event-blue-title:         hsl(var(--blue-300));
+  --color-calendar-event-blue-time:          hsl(var(--blue-300));
+  --color-calendar-event-pink-background:    hsl(var(--pink-alpha-24));
+  --color-calendar-event-pink-title:         hsl(var(--pink-400));
+  --color-calendar-event-pink-time:          hsl(var(--pink-400));
+  --color-calendar-event-purple-background:  hsl(var(--purple-alpha-24));
+  --color-calendar-event-purple-title:       hsl(var(--purple-400));
+  --color-calendar-event-purple-time:        hsl(var(--purple-400));
+  --color-calendar-event-lime-background:    hsl(var(--green-alpha-24));
+  --color-calendar-event-lime-title:         hsl(var(--green-400));
+  --color-calendar-event-lime-time:          hsl(var(--green-400));
+  --color-calendar-event-emerald-background: hsl(var(--teal-alpha-24));
+  --color-calendar-event-emerald-title:      hsl(var(--teal-400));
+  --color-calendar-event-emerald-time:       hsl(var(--teal-400));
+
+  /* Disabled CTAs: low-emphasis dark fills on the Aura neutral ladder. */
+  --gradient-button-primary-disabled: linear-gradient(
+    180deg,
+    hsl(var(--neutral-400)) 0%,
+    hsl(var(--neutral-700)) 100%
+  );
+  --gradient-button-danger-disabled: linear-gradient(
+    180deg,
+    color-mix(in srgb, hsl(var(--red-600)) 45%, black) 0%,
+    color-mix(in srgb, hsl(var(--red-600)) 28%, black) 100%
+  );
+
+  /* Charts */
+  --color-chart-track:   hsl(var(--neutral-400)); /* one step above the raised surface (neutral-700), so a bar's track reads on a popover */
+  --color-chart-cursor:  hsl(var(--neutral-400));
+  --color-chart-neutral: hsl(var(--neutral-700));
+  --color-chart-agents-bar:        hsl(var(--purple-500));
+  --color-chart-agents-bar-active: hsl(var(--purple-600));
+}
