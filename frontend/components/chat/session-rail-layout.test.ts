@@ -26,7 +26,7 @@ describe("session workspace rail expand mode", () => {
     expect(sessionView).toContain(`Restore ${railPanelInterpolation} to side rail`);
     expect(sessionView).toContain("aria-pressed={railExpanded}");
     expect(sessionView).toContain('aria-keyshortcuts={railExpanded ? "Escape" : undefined}');
-    expect(sessionView).toContain('if (event.key === "Escape") setRailExpanded(false)');
+    expect(sessionView).toContain('if (matchesShortcut("restore-conversation", event)) setRailExpanded(false)');
   });
 
   test("disables resize while expanded and resets expansion before collapse", () => {

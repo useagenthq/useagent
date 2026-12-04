@@ -4,3 +4,6 @@
 [install]
 exact = true
 minimumReleaseAge = 259200
+
+[test]
+preload = ["./test/happy-dom-preload.ts"]

@@ -59,6 +59,7 @@ import { BeuiAgentShowcase } from "./beui-agent-showcase";
 import { AnnouncerShowcase } from "./announcer-showcase";
 import { ComposerRetrievalShowcase } from "./composer-retrieval-showcase";
 import { ModelPickerShowcase } from "./model-picker-showcase";
+import { KeyboardShortcutsShowcase } from "./keyboard-shortcuts-showcase";
 import { ProductTourShowcase } from "./product-tour-showcase";
 import { TimelineShowcase } from "./session-ui-showcase";
 
@@ -330,6 +331,10 @@ export function ComponentLab() {
 
         <Section label="Product tour - invitation and introduction">
           <ProductTourShowcase />
+        </Section>
+
+        <Section label="Keyboard shortcuts - shell dialog">
+          <KeyboardShortcutsShowcase />
         </Section>
 
         {/* Motion primitives */}
