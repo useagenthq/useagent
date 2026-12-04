@@ -40,7 +40,8 @@ import {
   visibleProjectGroups,
 } from "./sidebar-project-groups";
 import { SidebarProjectMenu } from "./sidebar-project-menu";
-import { useSidebarThreads } from "./sidebar-threads-provider";
+import { SidebarThreadListLoading } from "./sidebar-thread-list-loading";
+import { useSidebarThreads, useSidebarThreadsLoading } from "./sidebar-threads-provider";
 import { useSidebarThreadRelationships } from "./sidebar-threads-provider";
 import { effectiveThreadStatus } from "./thread-discovery";
 
@@ -101,6 +102,7 @@ export function SidebarProjects() {
   const { session, loading: sessionLoading } = useSession();
   const [projects, setProjects] = useState<ProjectRepo[]>([]);
   const runs = useSidebarThreads();
+  const threadsLoading = useSidebarThreadsLoading();
   const relationships = useSidebarThreadRelationships();
   const [overrides, setOverrides] = useState<Record<string, boolean>>({});
   const [showEmptyProjects, setShowEmptyProjects] = useState(false);
@@ -284,6 +286,8 @@ export function SidebarProjects() {
     [],
   );
 
+  // Until the shell's first thread snapshot answers, hold the rows' space.
+  if (threadsLoading) return <SidebarThreadListLoading />;
   if (groups.length === 0) return null;
 
   const visibleThreads = showAllThreads

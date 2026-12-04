@@ -19,6 +19,13 @@ test("while the workspace list loads the row shows nothing rather than a wrong n
   expect(html).not.toContain("<input");
 });
 
+test("while the workspace list loads, its value row holds a skeleton line", () => {
+  const html = renderToStaticMarkup(<GeneralCard />);
+  const row = html.slice(html.indexOf("Workspace name"));
+  expect(row).toContain('aria-hidden="true"');
+  expect(row).toContain("bg-text-primary/10");
+});
+
 test("a member sees the workspace name as text, with no field or Save", () => {
   const html = renderToStaticMarkup(<GeneralCard initialWorkspace={{ ...acme, role: "member" }} />);
   expect(html).toContain(">Acme Robotics</p>");
