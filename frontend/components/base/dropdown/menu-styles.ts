@@ -3,7 +3,7 @@
  *
  * Select and Dropdown intentionally keep their distinct React Aria semantics
  * (single-value listbox vs. action menu), while consuming the same panel,
- * motion, and row treatments from here.
+ * motion, and row primitives from here. Select marks its chosen row with a check.
  */
 export const MENU_POPOVER_SURFACE = [
   "max-w-[calc(100vw-32px)] overflow-y-auto",

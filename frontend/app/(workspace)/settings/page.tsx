@@ -101,11 +101,11 @@ export default function SettingsPage() {
                 <GeneralCard />
               </Section>
 
-              {/* Provider connections */}
+              {/* Model keys */}
               <Section
                 id="providers"
-                title="Provider connections"
-                description="Your model provider accounts and write-only API keys."
+                title="Model keys"
+                description="Add your own model keys or use an included key."
               >
                 <div className="flex flex-col gap-4">
                   <ProviderConnectionsCard />

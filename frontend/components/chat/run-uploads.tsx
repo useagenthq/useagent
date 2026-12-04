@@ -53,6 +53,8 @@ export function uploadFailureReason(status: number | null, serverError?: unknown
     return "is over the 25 MB limit";
   if (serverError === "file is empty") return "is empty";
   if (serverError === "invalid file name") return "has a name that cannot be uploaded";
+  if (serverError === "upload_scanner_unavailable")
+    return "did not upload because the upload scanner is unavailable";
   if (serverError === "upload_scan_failed" || status === 422) return "did not pass the upload scan";
   if (status === 401) return "did not upload because you are signed out";
   return DID_NOT_UPLOAD;
@@ -124,9 +126,11 @@ export function attachmentKind(name: string, contentType = ""): AttachmentKind {
   const mime = contentType.toLowerCase();
   if (mime.startsWith("image/")) return "image";
   if (mime.startsWith("video/")) return "video";
-  if (mime === "text/csv" || mime.includes("spreadsheet") || mime.includes("excel")) return "spreadsheet";
+  if (mime === "text/csv" || mime.includes("spreadsheet") || mime.includes("excel"))
+    return "spreadsheet";
   if (mime.includes("presentation") || mime.includes("powerpoint")) return "presentation";
-  if (mime === "application/pdf" || mime.includes("word") || mime.startsWith("text/")) return "document";
+  if (mime === "application/pdf" || mime.includes("word") || mime.startsWith("text/"))
+    return "document";
   return "file";
 }
 

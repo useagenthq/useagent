@@ -12,6 +12,36 @@ import {
 
 const POLL_INTERVAL_MS = 1_000;
 
+export type IntegrationActionErrorKind =
+  | "popup_blocked"
+  | "timed_out"
+  | "connect_failed"
+  | "disconnect_failed";
+
+export interface IntegrationActionError {
+  readonly provider: string;
+  readonly kind: IntegrationActionErrorKind;
+  readonly message: string;
+}
+
+const INTEGRATION_ACTION_ERROR_MESSAGES: Record<IntegrationActionErrorKind, string> = {
+  popup_blocked:
+    "Your browser blocked the sign-in window. Allow pop-ups for this site, then try again.",
+  timed_out: "The sign-in window wasn't finished in time.",
+  connect_failed: "Couldn't complete the connection flow.",
+  disconnect_failed: "Couldn't disconnect that integration.",
+};
+
+class PopupBlockedError extends Error {}
+class ConnectTimedOutError extends Error {}
+
+function createActionError(
+  provider: string,
+  kind: IntegrationActionErrorKind,
+): IntegrationActionError {
+  return { provider, kind, message: INTEGRATION_ACTION_ERROR_MESSAGES[kind] };
+}
+
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
 }
@@ -21,7 +51,7 @@ export function useIntegrations() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<IntegrationActionError | null>(null);
   const [busyProvider, setBusyProvider] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -61,7 +91,8 @@ export function useIntegrations() {
     );
     let cancelled = false;
     void (async () => {
-      setBusyProvider(params.has("installation_id") ? "github" : "integration");
+      const provider = params.has("installation_id") ? "github" : "integration";
+      setBusyProvider(provider);
       setActionError(null);
       try {
         const connection = await completeIntegrationConnect(state, callback);
@@ -70,7 +101,7 @@ export function useIntegrations() {
         window.history.replaceState({}, "", `${window.location.pathname}#integrations`);
         if (window.opener) window.close();
       } catch {
-        if (!cancelled) setActionError("Couldn't complete the connection flow.");
+        if (!cancelled) setActionError(createActionError(provider, "connect_failed"));
       } finally {
         if (!cancelled) setBusyProvider(null);
       }
@@ -95,7 +126,7 @@ export function useIntegrations() {
           `useagent-connect-${provider}`,
           "popup,width=640,height=760",
         );
-        if (!popup) throw new Error("popup blocked");
+        if (!popup) throw new PopupBlockedError();
         const expiresAt = started.expiresAt ? Date.parse(started.expiresAt) : NaN;
         const deadline = Number.isFinite(expiresAt) ? expiresAt : Date.now() + 10 * 60_000;
         while (Date.now() < deadline) {
@@ -110,9 +141,15 @@ export function useIntegrations() {
             return;
           }
         }
-        throw new Error("authorization did not complete");
-      } catch {
-        setActionError("Couldn't complete the connection flow.");
+        throw new ConnectTimedOutError();
+      } catch (caught) {
+        const kind =
+          caught instanceof PopupBlockedError
+            ? "popup_blocked"
+            : caught instanceof ConnectTimedOutError
+              ? "timed_out"
+              : "connect_failed";
+        setActionError(createActionError(provider, kind));
       } finally {
         setBusyProvider(null);
       }
@@ -128,7 +165,7 @@ export function useIntegrations() {
         await disconnectIntegration(provider, connectionId);
         await load();
       } catch {
-        setActionError("Couldn't disconnect that integration.");
+        setActionError(createActionError(provider, "disconnect_failed"));
       } finally {
         setBusyProvider(null);
       }

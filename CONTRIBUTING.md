@@ -6,8 +6,8 @@ Thanks for helping. This page gets you from a fresh clone to a merged pull reque
 
 - Browse [`good first issue`](https://github.com/useagenthq/useagent/issues?q=is%3Aopen+label%3A%22good+first+issue%22)
   for something you can finish in a few hours, or
-  [`hacktoberfest`](https://github.com/useagenthq/useagent/issues?q=is%3Aopen+label%3Ahacktoberfest)
-  for the full Hacktoberfest list.
+  [`help wanted`](https://github.com/useagenthq/useagent/issues?q=is%3Aopen+label%3A%22help+wanted%22)
+  for bigger pieces.
 - Comment on the issue that you're taking it. If nobody has pushed anything after a week,
   the issue is open again.
 - Something not listed? Open an issue first and describe the change, so we can agree on the
@@ -55,15 +55,11 @@ cd frontend && bun run test && bun run lint
 AI help is fine. Blind AI output is not.
 
 - Understand every line you submit, run it yourself, and show it working in the app with your own screenshots or recording.
-- Pull requests that look generated and untested are closed without a reply and labeled `spam`, so they don't count for Hacktoberfest. Signs we look for: no proof from a real run, code that ignores this repo's patterns or reinvents helpers that already exist, unrelated files changed, a description that only restates the issue, and failing checks nobody looked at.
+- Pull requests that look generated and untested are closed without a reply and labeled `spam`. Signs we look for: no proof from a real run, code that ignores this repo's patterns or reinvents helpers that already exist, unrelated files changed, a description that only restates the issue, and failing checks nobody looked at.
 - One pull request per issue, by the person who claimed it. Pull requests on issues someone else has taken, or several near-identical pull requests for the same bounty, count as farming.
 - Bounties are paid only for the verified outcome the issue describes, never for a write-up, a plan, or an unfinished attempt.
 - Answer review questions in your own words. If you can't explain your change, we can't merge it.
-
-## Hacktoberfest
-
-Merged, approved or `hacktoberfest-accepted` pull requests count. Pull requests that only
-reformat, rename or add noise get the `spam` label and do not count.
+- Pull requests that only reformat, rename or add noise are closed with the `spam` label.
 
 ## License and CLA
 

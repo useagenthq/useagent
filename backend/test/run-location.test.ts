@@ -5,7 +5,7 @@ import type { RunCommandIntent } from "../src/commands/types";
 import { db } from "../src/db/client";
 import { runs } from "../src/db/schema";
 import { acceptRunCommand } from "../src/commands";
-import { MACHINE_NOT_CONNECTED_REASON, machineUnavailable, runLocationChoice } from "../src/runs/run-location";
+import { machineUnavailable, runLocationChoice } from "../src/runs/run-location";
 import { createOrgSession, json, uid } from "./helpers";
 
 // Where a thread runs is a choice made on its root run: absent is the cloud (the
@@ -31,15 +31,24 @@ describe("run location choice", () => {
   });
 
   test("the machine takes the work only when the deployment and the organisation allow it and it is connected", async () => {
-    const deps = { env: {}, policy: allow, machineOnline: () => true };
+    const deps = { env: {}, policy: allow, machineOnline: () => true, machinePreparing: () => false };
     expect(await machineUnavailable(scope, deps)).toBeNull();
     expect(await machineUnavailable(scope, { ...deps, machineOnline: () => false })).toEqual({
       status: 409,
-      body: { error: "machine_not_connected", reason: MACHINE_NOT_CONNECTED_REASON },
+      body: { error: "machine_not_connected", reason: "Your machine is not connected. Open the desktop app to connect it. You can also run this on the cloud." },
     });
-    expect(await machineUnavailable({ ...scope, userId: null }, deps)).toMatchObject({
+    expect(await machineUnavailable(scope, { ...deps, machineOnline: () => false, machinePreparing: () => true })).toEqual({
+      status: 409,
+      body: { error: "machine_preparing", reason: "Your machine is connected and still getting its sandbox image ready. Try again in a few minutes. You can also run this on the cloud." },
+    });
+    // An injected online check without a preparing one never asks this process's runner registry.
+    expect(await machineUnavailable(scope, { env: {}, policy: allow, machineOnline: () => false })).toMatchObject({
       status: 409,
       body: { error: "machine_not_connected" },
+    });
+    expect(await machineUnavailable({ ...scope, userId: null }, { ...deps, machinePreparing: () => true })).toEqual({
+      status: 409,
+      body: { error: "machine_not_connected", reason: "Your machine is not connected. Open the desktop app to connect it. You can also run this on the cloud." },
     });
     expect(await machineUnavailable(scope, { ...deps, policy: async () => ({ allowLocalExecution: false }) })).toEqual({
       status: 409,
@@ -82,7 +91,10 @@ describe("POST /api/runs run_location", () => {
       method: "POST", cookies, body: { prompt: "x", engine: "mock", run_location: "local" },
     });
     expect(away.status).toBe(409);
-    expect(away.body).toEqual({ error: "machine_not_connected", reason: MACHINE_NOT_CONNECTED_REASON });
+    expect(away.body).toEqual({
+      error: "machine_not_connected",
+      reason: "Your machine is not connected. Open the desktop app to connect it. You can also run this on the cloud.",
+    });
   });
 
   test("the choice is recorded on the root run, absent means none, every reply copies its thread's, and the API reports it", async () => {

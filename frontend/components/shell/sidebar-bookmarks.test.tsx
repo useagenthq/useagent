@@ -30,6 +30,19 @@ describe("BookmarksSection", () => {
     expect(html).toContain(">Fix the login bug<");
     expect(html).toContain('aria-label="Unpin Fix the login bug"');
     expect(html).toContain('aria-current="page"');
+    expect(
+      html.match(/\[&amp;:has\(&gt;a:focus-visible\)\]:bg-background-secondary-hover/g),
+    ).toHaveLength(2);
+    expect(html.match(/\[&amp;:has\(&gt;a:focus-visible\)\]:text-text-primary/g)).toHaveLength(2);
+    expect(html.match(/\[&amp;:has\(&gt;a:focus-visible\)\]:ring-2/g)).toHaveLength(2);
+    expect(html.match(/\[&amp;:has\(&gt;a:focus-visible\)\]:ring-inset/g)).toHaveLength(2);
+    expect(html.match(/\[&amp;:has\(&gt;a:focus-visible\)\]:ring-border-focus-ring/g)).toHaveLength(
+      2,
+    );
+    expect(html.match(/text-body-2-medium outline-hidden/g)).toHaveLength(2);
+    const bookmarkRows = html.match(/<li data-session-ui="bookmark-row"[^>]*>/g) ?? [];
+    expect(bookmarkRows).toHaveLength(2);
+    for (const row of bookmarkRows) expect(row).not.toContain("outline-none");
     expect(html).not.toContain("Drag chats here to pin them");
   });
 });
@@ -45,4 +58,12 @@ test("a long list of pins folds behind Show N more", () => {
   );
   expect(html.match(/data-session-ui="bookmark-row"/g)).toHaveLength(24);
   expect(html).toContain(">Show 6 more<");
+  const showMore = html.match(/<button[^>]*>Show 6 more<\/button>/)?.[0] ?? "";
+  expect(showMore).toContain("outline-hidden");
+  expect(showMore).not.toContain("outline-none");
+  expect(showMore).toContain("focus-visible:bg-background-secondary-hover");
+  expect(showMore).toContain("focus-visible:text-text-primary");
+  expect(showMore).toContain("focus-visible:ring-2");
+  expect(showMore).toContain("focus-visible:ring-inset");
+  expect(showMore).toContain("focus-visible:ring-border-focus-ring");
 });

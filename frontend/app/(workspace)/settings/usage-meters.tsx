@@ -7,6 +7,7 @@ import { modelStyle } from "@/components/shared/model-mark";
 import { cx } from "@/utils/cx";
 import { compactNumber } from "@/utils/format";
 import { extractFleet, type FleetData, type ModelBurn } from "@/components/fleet/fleet-data";
+import { SettingsRowsLoading } from "./settings-loading";
 
 // Real per-model consumption for the Settings > Usage card, from GET /api/fleet
 // (the same live source as the workspace Limits card). Every figure is real:
@@ -78,8 +79,8 @@ export function UsageMeters() {
 
   if (state === "loading") {
     return (
-      <div className="rounded-xl border border-border-button-default bg-background-secondary-default px-4 py-6 text-center">
-        <p className="text-caption-1-regular text-text-tertiary">Loading usage...</p>
+      <div className="rounded-xl border border-border-button-default bg-background-secondary-default px-4 py-3">
+        <SettingsRowsLoading label="Loading usage..." rows={3} />
       </div>
     );
   }

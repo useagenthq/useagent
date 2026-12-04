@@ -1,6 +1,6 @@
 ---
 title: Settings
-description: Workspace configuration in one place. General settings, usage, the team, and the provider connections that authenticate engines.
+description: The Settings sections for workspace details, connections, usage, infrastructure, machines, secrets, API keys, and the team.
 sidebar:
   order: 12
 ---
@@ -8,26 +8,37 @@ sidebar:
 `/settings` is the workspace's control panel. It holds the configuration that
 spans the whole organization rather than a single run.
 
+<div style={{ background: "#ffffff", border: "1px solid #ebebeb", borderRadius: "12px", padding: "12px", margin: "16px 0 8px" }}>
+  <img
+    src="/screenshots/settings.png"
+    alt="The General settings with the name, email, workspace name and theme, above the Model keys section."
+    style={{ display: "block", width: "100%", height: "auto" }}
+    width="1280"
+    height="700"
+  />
+</div>
+
 ## What lives here
 
-<CardGroup cols={2}>
-  <Card title="General and usage" icon="sliders-horizontal">
-    Workspace settings and usage meters, backed by `GET /api/config` and
-    `GET /api/settings`. Owners and admins rename the workspace here; members
-    see its name.
-  </Card>
-  <Card title="Team" icon="users">
-    The members of the organization.
-  </Card>
-  <Card title="Provider connections" icon="plug-zap">
-    Managed accounts and API keys that authenticate engines. See below.
-  </Card>
-  <Card title="Machine snapshots" icon="server-cog">
-    The current sandbox and machine footprint.
-  </Card>
-</CardGroup>
+The rail has eight sections, plus **Infrastructure** for operator accounts
+(nine in all). Their link ids are included here so a direct link such as
+`/settings#usage` lands on the same section the rail names; `#infrastructure`
+only exists for operators. **Machines** opens the more descriptive **Your
+machines** page heading.
 
-## Provider connections
+| Rail section | Page heading | What it controls and who can change it | API |
+| --- | --- | --- | --- |
+| **General** (`#general`) | **General** | Profile details, the active workspace name, and the interface theme. Every member can view the workspace name. Owners and admins can rename it. | Session details come from `GET /api/auth/get-session`; workspace details come from `GET /api/team/workspaces`; renaming uses `POST /api/auth/organization/update`. |
+| **Model keys** (`#providers`) | **Model keys** | Model provider API keys, the Codex ChatGPT account, and login availability reported by enrolled machines. Each signed-in member manages their own model keys and ChatGPT account. | Connections use `GET /api/provider-connections`, `PUT /api/provider-connections/:provider/api-key`, `POST /api/provider-connections/:provider/revoke`, and the ChatGPT OAuth routes below that path. Deployment availability uses `GET /api/config`; machine login availability uses `GET /api/runners` and `GET /api/runners/policy`. |
+| **Integrations** (`#integrations`) | **Integrations** | Tools that agents can use. Members can manage supported personal connections. Owners and admins manage workspace GitHub and Slack connections. | Reads use `GET /api/integrations`; a connect starts at `POST /api/integrations/:provider/connect` and finishes at `POST /api/integrations/callback`; a disconnect uses `DELETE /api/integrations/:provider`. Workspace GitHub and Slack use the `/org` variants of those routes, which only owners and admins can call. |
+| **Usage** (`#usage`) | **Usage** | The plan, settled model cost, sandbox minutes, ChatGPT subscription limits, and model consumption. This section is read-only. | It reads `GET /api/spend`, `GET /api/sandbox-minutes`, `GET /api/provider-connections/openai/chatgpt-oauth/limits`, and `GET /api/fleet`. |
+| **Infrastructure** (`#infrastructure`) | **Infrastructure** | The managed sandbox runtime, a preferred sandbox provider, and personal Daytona or Box credentials. Only operator accounts see this section and manage their own preference and connections. | Operator details use `GET /api/operator/sandbox`; the preference uses `GET /api/sandbox-preference` and `PUT /api/sandbox-preference`; computer credentials use the provider connection routes. |
+| **Machines** (`#machines`) | **Your machines** | Enrolled computers and the workspace policy for local execution and logins. Members can enroll and revoke their own machine. Owners and admins can change the policy and revoke another member's machine. | Machines use `GET /api/runners`, `POST /api/runners/enrol`, and `DELETE /api/runners/:id`; policy uses `GET /api/runners/policy` and `PUT /api/runners/policy`. Whether machines are offered at all comes from `runner.enabled` in `GET /api/config`. |
+| **Secrets** (`#secrets`) | **Secrets** | Write-only workspace secrets injected into future sandboxes. Members can see secret names and metadata. Owners and admins can add, update, or delete secrets. | Metadata uses `GET /api/secrets`; write-only changes use `PUT /api/secrets/:name` and `DELETE /api/secrets/:name`. |
+| **API keys** (`#apikeys`) | **API keys** | Bearer keys for dispatching and reading runs from a local script. Each signed-in member can list, create, and revoke only their own keys. | Session-authenticated key management uses `GET /api/api-keys`, `POST /api/api-keys`, and `DELETE /api/api-keys/:id`. |
+| **Team** (`#team`) | **Team** | Members, invitations, roles, and Slack access requests. Everyone can view the member list. Owners and admins manage the team; only owners can grant or manage the owner role. | Members come from `GET /api/auth/organization/list-members`; invitations from `GET /api/team/invitations`; Slack access requests from `GET /api/team/access-requests`, answered with `POST /api/team/access-requests/:id/allow` or `/deny`. Invites, role changes and removals use `POST /api/auth/organization/invite-member`, `cancel-invitation`, `update-member-role` and `remove-member`. |
+
+## Model keys
 
 An engine needs credentials, and there are two ways to supply them, both stored
 by the trusted backend:

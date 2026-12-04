@@ -16,7 +16,7 @@ import { cx, sortCx } from "@/utils/cx";
  *
  * Status pairs are semantic so the same component follows both Figma modes:
  *   lime    light 200/800 · dark 950 @ 60% / 500
- *   rose    light 200/800 · dark 950 @ 60% / 500
+ *   rose    light 200/800 · dark 950 @ 60% / 400
  *   yellow  light 200/800 · dark 950 @ 60% / 500
  *   orange  light 200/800 · dark 950 @ 60% / 500 (failed / stale states)
  *   cyan    light 200/800 · dark 950 @ 60% / 400

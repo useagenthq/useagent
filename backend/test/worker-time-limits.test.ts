@@ -14,13 +14,30 @@ import { DEV_ORG_ID } from "../src/dev-org";
 const engines = { ...(await import("../src/engines")) };
 const login = { ...(await import("../src/engines/sandbox-login")) };
 const bots = { ...(await import("../src/bots/prompt-context")) };
+const chatTurn = { ...(await import("../src/chat/turn")) };
+const chatContext = { ...(await import("../src/chat/context")) };
 
 const previousSilence = process.env.ENGINE_TIMEOUT_MS;
 const previousCeiling = process.env.ENGINE_MAX_MS;
 
 type Adapter = (ctx: EngineRunContext) => Promise<void>;
 let adapter: Adapter = async () => {};
+/** The chat model's answer: its words, ending only when the turn is aborted. */
+let chatWords: (signal: AbortSignal) => AsyncGenerator<string, void, unknown> = async function* () {};
 const threads: string[] = [];
+
+/** Never finishes on its own; one word every `everyMs`, or silence when null. */
+async function* answerUntilAborted(signal: AbortSignal, everyMs: number | null): AsyncGenerator<string, void, unknown> {
+  while (!signal.aborted) {
+    if (everyMs === null) {
+      await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
+      break;
+    }
+    await Bun.sleep(everyMs);
+    if (!signal.aborted) yield "word ";
+  }
+  throw new Error("turn aborted");
+}
 
 /** Never finishes on its own: waits for the worker to abort the turn. */
 function hangUntilAborted(ctx: EngineRunContext, heartbeatMs: number | null = null): Promise<void> {
@@ -55,6 +72,15 @@ beforeAll(() => {
     ...bots,
     botContextForTurn: async () => ({ identity: "", delegation: "" }),
   }));
+  mock.module("../src/chat/turn", () => ({
+    ...chatTurn,
+    chatTurnCredential: async () => ({ source: "backend_env", value: "test-key", payer: null }),
+    chatTurnStream: (_run: unknown, _messages: unknown, _credential: unknown, signal: AbortSignal) => chatWords(signal),
+  }));
+  mock.module("../src/chat/context", () => ({
+    ...chatContext,
+    buildChatContext: async () => ({ messages: [], citations: [] }),
+  }));
 });
 
 afterEach(() => {
@@ -66,17 +92,19 @@ afterAll(async () => {
   mock.module("../src/engines", () => engines);
   mock.module("../src/engines/sandbox-login", () => login);
   mock.module("../src/bots/prompt-context", () => bots);
+  mock.module("../src/chat/turn", () => chatTurn);
+  mock.module("../src/chat/context", () => chatContext);
   await Promise.all(threads.map((threadId) => rm(join(RUNS_ROOT, threadId), { recursive: true, force: true })));
 });
 
-async function runTurn(): Promise<{ summary: string | null; status: string | undefined; doneLabel: string | undefined }> {
+async function runTurn(engine = "opencode"): Promise<{ summary: string | null; status: string | undefined; doneLabel: string | undefined }> {
   const id = crypto.randomUUID();
   threads.push(id);
   await createRun({
     id,
     prompt: "inspect the repository",
     model: "test-model",
-    engine: "opencode",
+    engine,
     orgId: DEV_ORG_ID,
     userId: null,
     parentRunId: null,
@@ -144,5 +172,31 @@ describe("turn time limits name the limit that fired", () => {
     const result = await runTurn();
     expect(result.status).toBe("completed");
     expect(result.summary).toBe("done");
+  });
+});
+
+describe("a chat turn answers to the same limits", () => {
+  test("a silent chat model: the silence window's time", async () => {
+    process.env.ENGINE_TIMEOUT_MS = "120";
+    delete process.env.ENGINE_MAX_MS;
+    chatWords = (signal) => answerUntilAborted(signal, null);
+
+    expect(await runTurn("chat")).toEqual({
+      status: "failed",
+      summary: "timed out after 0.12s",
+      doneLabel: "Timed out after 0.12s",
+    });
+  });
+
+  test("each streamed word restarts the silence window; the ceiling still holds", async () => {
+    process.env.ENGINE_TIMEOUT_MS = "150";
+    process.env.ENGINE_MAX_MS = "400";
+    chatWords = (signal) => answerUntilAborted(signal, 40);
+
+    expect(await runTurn("chat")).toEqual({
+      status: "failed",
+      summary: "timed out after 0.4s",
+      doneLabel: "Timed out after 0.4s",
+    });
   });
 });

@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { renderToStaticMarkup } from "react-dom/server";
 import type { ApiNativeChildSummary } from "@useagent/agent-client/wire";
+import { renderToStaticMarkup } from "react-dom/server";
 
 import { NativeAgentRows, nativeAgentRowState, sidebarNativeAgentRows } from "./native-agent-rows";
 
@@ -83,6 +83,13 @@ test("rows render inspect-only links with truthful state dots and an overflow li
   expect(html).toContain('aria-label="Failed"');
   expect(html).toContain('aria-label="Done"');
   expect(html).toContain("+2 more");
+  expect(html.match(/outline-hidden/g) ?? []).toHaveLength(3);
+  expect(html).not.toContain("outline-none");
+  expect(html.match(/focus-visible:bg-background-secondary-hover/g) ?? []).toHaveLength(3);
+  expect(html.match(/focus-visible:text-text-primary/g) ?? []).toHaveLength(3);
+  expect(html.match(/focus-visible:ring-2/g) ?? []).toHaveLength(3);
+  expect(html.match(/focus-visible:ring-inset/g) ?? []).toHaveLength(3);
+  expect(html.match(/focus-visible:ring-border-focus-ring/g) ?? []).toHaveLength(3);
   // Inspect-only rows are NEVER thread rows.
   expect(html).not.toContain('data-session-ui="thread-row"');
 });

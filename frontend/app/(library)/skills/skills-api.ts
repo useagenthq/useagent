@@ -11,6 +11,29 @@ import { recordToSkill, type Skill, type SkillKind, type SkillRecord } from "./s
 
 const jsonHeaders = { "content-type": "application/json" } as const;
 
+/** A refused create or edit: `status` is the HTTP status (409 when the name is
+ *  already taken) and the message is the server's `error` text when it sent one. */
+export class SkillSaveError extends Error {
+  constructor(
+    public readonly status: number,
+    message: string,
+  ) {
+    super(message);
+    this.name = "SkillSaveError";
+  }
+}
+
+async function saveError(res: Response, fallback: string): Promise<SkillSaveError> {
+  let message = fallback;
+  try {
+    const body = (await res.json()) as { error?: unknown };
+    if (typeof body.error === "string") message = body.error;
+  } catch {
+    // Keep the established status message when the response is not JSON.
+  }
+  return new SkillSaveError(res.status, message);
+}
+
 /** List skills of a given kind (omit `kind` for every kind). */
 export async function fetchSkills(kind?: SkillKind): Promise<Skill[]> {
   const path = kind ? `/api/skills?kind=${kind}` : "/api/skills";
@@ -53,7 +76,7 @@ export async function createSkill(input: SkillInput): Promise<Skill> {
     headers: jsonHeaders,
     body: JSON.stringify(input),
   });
-  if (!res.ok) throw new Error(`create skill ${res.status}`);
+  if (!res.ok) throw await saveError(res, `create skill ${res.status}`);
   return recordToSkill((await res.json()) as SkillRecord);
 }
 
@@ -68,7 +91,7 @@ export async function updateSkill(
     headers: jsonHeaders,
     body: JSON.stringify(patch),
   });
-  if (!res.ok) throw new Error(`update skill ${res.status}`);
+  if (!res.ok) throw await saveError(res, `update skill ${res.status}`);
   return recordToSkill((await res.json()) as SkillRecord);
 }
 

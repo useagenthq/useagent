@@ -12,11 +12,40 @@ import type { VerificationNotice } from "@/components/auth/verification-notice";
 import { Button } from "@/components/base/buttons/button";
 import { Divider } from "@/components/base/divider/divider";
 import { Input } from "@/components/base/input/input";
-import { type AuthConfig, invalidateSession, useAuthConfig } from "@/lib/auth";
+import { type AuthConfig, invalidateSession, useAuthConfigState } from "@/lib/auth";
 import { backendFetch } from "@/lib/backend-fetch";
 import { desktopBridge, type DesktopBridge } from "@/lib/desktop-bridge";
 
 export type AuthMode = "signin" | "signup";
+
+// This is better-auth's default minPasswordLength; backend/src/auth.ts does not override it.
+const SIGNUP_MIN_PASSWORD_LENGTH = 8;
+
+type SignupFieldProblems = {
+  name?: string;
+  email?: string;
+  password?: string;
+};
+
+export function signupFieldProblems({
+  name,
+  email,
+  password,
+}: {
+  name: string;
+  email: string;
+  password: string;
+}): SignupFieldProblems {
+  const problems: SignupFieldProblems = {};
+  if (!name.trim()) problems.name = "Enter your name.";
+  if (!email.trim() || !email.includes("@")) {
+    problems.email = "Enter an email address with an @, like you@company.com.";
+  }
+  if (password.length < SIGNUP_MIN_PASSWORD_LENGTH) {
+    problems.password = `Use at least ${SIGNUP_MIN_PASSWORD_LENGTH} characters.`;
+  }
+  return problems;
+}
 
 /** The server's word on the mail a refused sign-in asked for. */
 function signInMailStatus(mail: { sent?: boolean; reason?: string; retryAfterSeconds?: number } | undefined): MailStatus {
@@ -64,8 +93,16 @@ export function AuthForm({
   notice?: VerificationNotice | null;
 }) {
   const router = useRouter();
-  const fetchedConfig = useAuthConfig();
-  const authConfig = initialAuthConfig ?? fetchedConfig;
+  const {
+    config: fetchedAuthConfig,
+    retry: retryAuthConfig,
+    pending: authConfigPending,
+    retried: authConfigRetried,
+  } = useAuthConfigState(initialAuthConfig != null);
+  // Until the first Try again the prop wins; after it, the latest read (the prop meanwhile).
+  const authConfig = authConfigRetried
+    ? (fetchedAuthConfig ?? initialAuthConfig ?? null)
+    : (initialAuthConfig ?? fetchedAuthConfig);
   const [desktop, setDesktop] = useState<DesktopBridge | null | undefined>(initialDesktopBridge);
 
   const [mode, setMode] = useState<AuthMode>(initialMode);
@@ -74,6 +111,7 @@ export function AuthForm({
   const [password, setPassword] = useState("");
   const [inviteCode, setInviteCode] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [fieldProblems, setFieldProblems] = useState<SignupFieldProblems>({});
   const [pending, setPending] = useState(false);
   /** An account whose address is unconfirmed, what the server said about the
    *  mail, and the request that asks for it again. */
@@ -89,6 +127,15 @@ export function AuthForm({
   const copy = COPY[kind];
   // The identity providers this deployment offers, shown above the password form.
   const providers = kind === "signin" && Boolean(authConfig?.google || authConfig?.oidc);
+  // Field problems belong to the sign-up card they were found on.
+  useEffect(() => {
+    setFieldProblems({});
+  }, [kind]);
+  // Read aloud too: focus may already be on the first field with a problem (Enter in it).
+  const fieldProblemSummary = (["name", "email", "password"] as const)
+    .map((field) => fieldProblems[field])
+    .filter(Boolean)
+    .join(" ");
 
   /** One attempt of either kind: the card is now waiting for mail (and what
    *  the server said about it), or a problem to show, or null once signed in. */
@@ -126,6 +173,18 @@ export function AuthForm({
     event.preventDefault();
     if (pending) return;
     setError(null);
+    if (kind === "signup") {
+      const problems = signupFieldProblems({ name, email, password });
+      setFieldProblems(problems);
+      const firstProblem = (["name", "email", "password"] as const).find((field) => problems[field]);
+      if (firstProblem) {
+        const field = event.currentTarget.elements.namedItem(firstProblem);
+        queueMicrotask(() => {
+          if (field instanceof HTMLElement) field.focus();
+        });
+        return;
+      }
+    }
     setPending(true);
     try {
       const outcome = await attempt(kind);
@@ -202,7 +261,12 @@ export function AuthForm({
                 autoComplete="name"
                 leadingIcon={RiUserLine}
                 value={name}
-                onChange={setName}
+                onChange={(value) => {
+                  setName(value);
+                  setFieldProblems((problems) => ({ ...problems, name: undefined }));
+                }}
+                isInvalid={Boolean(fieldProblems.name)}
+                hint={fieldProblems.name}
                 isRequired
               />
             )}
@@ -214,9 +278,15 @@ export function AuthForm({
               autoComplete="email"
               leadingIcon={RiMailLine}
               value={email}
-              onChange={setEmail}
+              onChange={(value) => {
+                setEmail(value);
+                setFieldProblems((problems) => ({ ...problems, email: undefined }));
+              }}
+              isInvalid={kind === "signup" && Boolean(fieldProblems.email)}
               hint={
-                kind === "signup" && signup?.domains.length
+                kind === "signup" && fieldProblems.email
+                  ? fieldProblems.email
+                  : kind === "signup" && signup?.domains.length
                   ? `Only ${signup.domains.map((domain) => `@${domain}`).join(", ")} addresses can sign up.`
                   : undefined
               }
@@ -230,7 +300,12 @@ export function AuthForm({
               autoComplete={kind === "signup" ? "new-password" : "current-password"}
               leadingIcon={RiLockLine}
               value={password}
-              onChange={setPassword}
+              onChange={(value) => {
+                setPassword(value);
+                setFieldProblems((problems) => ({ ...problems, password: undefined }));
+              }}
+              isInvalid={kind === "signup" && Boolean(fieldProblems.password)}
+              hint={kind === "signup" ? (fieldProblems.password ?? `At least ${SIGNUP_MIN_PASSWORD_LENGTH} characters`) : undefined}
               isRequired
             />
             {kind === "signup" && signup?.inviteCode && (
@@ -245,6 +320,12 @@ export function AuthForm({
                 onChange={setInviteCode}
                 isRequired
               />
+            )}
+
+            {kind === "signup" && (
+              <p role="status" className="sr-only">
+                {fieldProblemSummary}
+              </p>
             )}
 
             {error && (
@@ -274,11 +355,27 @@ export function AuthForm({
           </div>
         )}
 
-        {authConfig && !authConfig.google && !authConfig.oidc && !authConfig.emailPassword && (
+        {authConfig?.unreachable ? (
+          <div className="mt-8">
+            <p role="alert" className="text-body-2-regular text-text-error-primary">
+              Couldn&rsquo;t reach UseAgent. Check your connection and try again.
+            </p>
+            <Button
+              variant="secondary"
+              size="small"
+              className="mt-3"
+              onClick={retryAuthConfig}
+              // aria-disabled, not disabled: keyboard focus stays on the button while the read runs.
+              aria-disabled={authConfigPending || undefined}
+            >
+              {authConfigPending ? "Trying again…" : "Try again"}
+            </Button>
+          </div>
+        ) : authConfig && !authConfig.google && !authConfig.oidc && !authConfig.emailPassword ? (
           <p role="alert" className="mt-8 text-body-2-regular text-text-error-primary">
             Sign-in is unavailable on this server.
           </p>
-        )}
+        ) : null}
       </div>
     </AuthScreen>
   );

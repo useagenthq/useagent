@@ -40,9 +40,10 @@ in `.github/workflows/ci.yml`), and the root typecheck covers them too.
   in the `SandboxProviderKind` union; nothing else in the backend may switch on a
   vendor name. Run the shared conformance suite (`sandboxProviderConformance`) in
   the plugin's tests.
-- The engine list is `ENGINE_IDS` in `agent-client/src/wire.ts`, the one source
-  for the backend schema and the frontend picker. `daytona` and `claude-sdk` are
-  legacy aliases kept so old rows resolve; never reuse them for anything new.
+- The engine list is `ENGINE_IDS` in `agent-client/src/wire-sets.ts` (re-exported
+  from `wire.ts`), the one source for the backend schema and the frontend picker.
+  `daytona` and `claude-sdk` are legacy aliases kept so old rows resolve; never
+  reuse them for anything new.
 - Changing the wire contract: the deployed web client may be older than the
   backend during a release, so keep decoding what the released client reads.
 - A deadline signal shared by several waits must not be `AbortSignal.timeout`:

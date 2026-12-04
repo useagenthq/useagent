@@ -430,8 +430,8 @@ test("a run that failed at boot traces its category with the full reason and cop
     created_at: "2030-01-01T00:00:00.000Z",
   });
   const turn = makeTurn("run-boot-failed", "failed", undefined, [
-    boot(0, "task", "Preparing context and runtime…", "boot"),
-    boot(1, "task", "Provisioning cloud sandbox…", "claude"),
+    boot(0, "task", "Getting ready…", "boot"),
+    boot(1, "task", "Starting a computer for this task…", "claude"),
     boot(2, "task", "Sandbox sandbox-demo-02 ready in 4s (4 CPU / 8 GiB)", "claude"),
     boot(3, "task", "Preparing browser, tools, and integrations…", "claude"),
     boot(4, "done", "Engine error", null),

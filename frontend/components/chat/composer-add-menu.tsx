@@ -2,7 +2,8 @@
 
 import { RiAttachment2, RiGithubLine, RiRobot2Line } from "@remixicon/react";
 import { AnimatePresence, motion } from "motion/react";
-import type { ReactNode } from "react";
+import Link from "next/link";
+import { type ReactNode, type RefObject, useEffect, useRef } from "react";
 import { cx } from "@/utils/cx";
 
 /**
@@ -99,16 +100,33 @@ export function HandToBotRow({ onPick, inline = false }: { onPick: () => void; i
   );
 }
 
-/** GitHub is connected server-side via the GitHub App - a status row, not an
- *  action. New-run shelf only (a reply reuses the thread's sandbox). */
-export function GithubConnectedRow({ inline = false }: { inline?: boolean }) {
+/** GitHub's server-side setup (`configured` from GET /api/repos) - a status row,
+ *  not an action. `null` (still loading, or the request failed) shows no status.
+ *  New-run shelf only (a reply reuses the thread's sandbox). */
+export function GithubConnectedRow({
+  configured,
+  inline = false,
+}: {
+  configured: boolean | null;
+  inline?: boolean;
+}) {
   return (
     <div className={cx(ADD_MENU_ROW, "cursor-default hover:bg-transparent")}>
       <RiGithubLine className="size-4 shrink-0 text-foreground-icon-secondary" aria-hidden />
       <RowText inline={inline} title="GitHub" description={<>Read pull requests &amp; issues</>} />
-      <span className="shrink-0 rounded-full bg-background-secondary-default px-2 py-0.5 text-caption-1-medium text-text-secondary">
-        Connected
-      </span>
+      {configured === null ? null : configured ? (
+        <span className="shrink-0 rounded-full bg-background-secondary-default px-2 py-0.5 text-caption-1-medium text-text-secondary">
+          Connected
+        </span>
+      ) : (
+        <Link
+          href="/settings#integrations"
+          aria-label="Not connected. Set up GitHub in Settings"
+          className="shrink-0 cursor-pointer rounded-full bg-background-secondary-default px-2 py-0.5 text-caption-1-medium text-text-secondary outline-none hover:text-text-primary focus-visible:ring-2 focus-visible:ring-border-focus-ring"
+        >
+          Not connected
+        </Link>
+      )}
     </div>
   );
 }
@@ -116,6 +134,39 @@ export function GithubConnectedRow({ inline = false }: { inline?: boolean }) {
 /** Full-bleed section divider inside the add-context menu. */
 export function AddMenuDivider() {
   return <div className="my-1 border-t border-border-button-default" />;
+}
+
+export function useAddMenuDismiss({
+  open,
+  onClose,
+  containerRef,
+  triggerRef,
+}: {
+  open: boolean;
+  onClose: () => void;
+  containerRef: RefObject<HTMLElement | null>;
+  triggerRef: RefObject<HTMLButtonElement | null>;
+}) {
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  useEffect(() => {
+    if (!open) return;
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+      const activeElement = document.activeElement;
+      // containerRef wraps both the + button and the popover. Focus moves back to
+      // + only from there (or from the page body), never out of another field.
+      const focusWasInMenu =
+        activeElement === document.body || containerRef.current?.contains(activeElement);
+      onCloseRef.current();
+      if (focusWasInMenu) triggerRef.current?.focus();
+    };
+
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [containerRef, open, triggerRef]);
 }
 
 /**
@@ -156,7 +207,7 @@ export function AddContextMenu({
           />
           <div className="absolute bottom-full left-0 z-30 mb-2 w-full">
             <motion.div
-              role="menu"
+              role="group"
               aria-label="Add context"
               initial={{ opacity: 0, scale: 0.96, y: 4 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}

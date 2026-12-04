@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { createOrgSession, json, uid } from "./helpers";
+import { createOrgSession, json, uid, waitFor } from "./helpers";
+import { countOrgOpenAdmissions, countOrgQueuedAdmissions } from "../src/fleet/admission-repo";
 import { createChildSession } from "../src/runs/child-sessions";
 import { getRunForOrg } from "../src/runs/repo";
 import { db } from "../src/db/client";
@@ -8,6 +9,7 @@ import { CANONICAL_SCHEMA_VERSION } from "@useagent/agent-harness/canonical";
 import { persistCanonicalEvents } from "../src/runs/canonical-events";
 import { createArtifactRecord } from "../src/artifacts/repo";
 import { and, eq, sql } from "drizzle-orm";
+import { setRunAdmission } from "../src/commands/admission";
 
 const rolloutEnv = new Map<string, string | undefined>();
 beforeAll(() => {
@@ -135,6 +137,42 @@ describe("thread relationship routes", () => {
     expect((await json(`/api/threads/${childA.child.threadId}/continue-native-child`, {
       method: "POST",
       cookies: owner.cookies,
+      body: { executionId: "nope", title: "Invalid execution", idempotencyKey: "continue-invalid-execution" },
+    }))).toEqual({
+      status: 400,
+      body: { error: "invalid_body", field: "executionId", message: "executionId must be the id of a native child execution." },
+    });
+    expect((await json(`/api/threads/${childA.child.threadId}/continue-native-child`, {
+      method: "POST",
+      cookies: owner.cookies,
+      body: { executionId: execution!.id, title: "", idempotencyKey: "continue-empty-title" },
+    }))).toEqual({
+      status: 400,
+      body: { error: "invalid_body", field: "title", message: "title is required." },
+    });
+    expect((await json(`/api/threads/${childA.child.threadId}/continue-native-child`, {
+      method: "POST",
+      cookies: owner.cookies,
+      body: { executionId: execution!.id, title: "x".repeat(161), idempotencyKey: "continue-long-title" },
+    }))).toEqual({
+      status: 400,
+      body: { error: "invalid_body", field: "title", message: "title can be up to 160 characters." },
+    });
+    expect((await json(`/api/threads/${childA.child.threadId}/continue-native-child`, {
+      method: "POST",
+      cookies: owner.cookies,
+      body: { executionId: execution!.id, title: "Missing key" },
+    }))).toEqual({
+      status: 400,
+      body: {
+        error: "invalid_body",
+        field: "idempotencyKey",
+        message: "Send an idempotencyKey field or Idempotency-Key header of 1 to 240 characters.",
+      },
+    });
+    expect((await json(`/api/threads/${childA.child.threadId}/continue-native-child`, {
+      method: "POST",
+      cookies: owner.cookies,
       body: { executionId: rootExecution!.id, title: "Invalid root", idempotencyKey: "continue-root" },
     })).status).toBe(404);
     await db.insert(agentExecutions).values({
@@ -172,6 +210,71 @@ describe("thread relationship routes", () => {
         text: "must not leak from another execution",
       },
     ]);
+
+    const previousGlobal = process.env.FLEET_GLOBAL_MAX_ACTIVE_SANDBOXES;
+    const previousDepth = process.env.FLEET_ORG_MAX_QUEUE_DEPTH;
+    process.env.FLEET_GLOBAL_MAX_ACTIVE_SANDBOXES = "0";
+    try {
+      // This family's earlier turns may still hold queue places. Nothing new starts
+      // at 0 sandboxes, so once none is leased or running, the filler takes the last place.
+      const { open } = await waitFor(async () => {
+        const held = await countOrgOpenAdmissions(owner.orgId);
+        return held === (await countOrgQueuedAdmissions(owner.orgId)) ? { open: held } : null;
+      });
+      const limit = open + 1;
+      process.env.FLEET_ORG_MAX_QUEUE_DEPTH = String(limit);
+      await json("/api/runs", {
+        method: "POST",
+        cookies: owner.cookies,
+        headers: { "Idempotency-Key": uid("continue-queue-filler") },
+        body: { prompt: "fill the queue", engine: "mock" },
+      });
+      const full = await json<{ error: string; retryable: boolean; limit: number }>(
+        `/api/threads/${childA.child.threadId}/continue-native-child`,
+        {
+          method: "POST",
+          cookies: owner.cookies,
+          body: { executionId: execution!.id, title: "Queue refusal", idempotencyKey: "continue-full-queue" },
+        },
+      );
+      expect(full).toEqual({
+        status: 429,
+        body: { error: "fleet_queue_full", retryable: true, limit },
+      });
+    } finally {
+      if (previousGlobal === undefined) delete process.env.FLEET_GLOBAL_MAX_ACTIVE_SANDBOXES;
+      else process.env.FLEET_GLOBAL_MAX_ACTIVE_SANDBOXES = previousGlobal;
+      if (previousDepth === undefined) delete process.env.FLEET_ORG_MAX_QUEUE_DEPTH;
+      else process.env.FLEET_ORG_MAX_QUEUE_DEPTH = previousDepth;
+    }
+
+    const admissionOperation = `continue-route:${crypto.randomUUID()}`;
+    await setRunAdmission({
+      open: false,
+      operationId: admissionOperation,
+      actor: "test",
+      reason: "route test",
+    });
+    try {
+      const closed = await json<{ error: string; retryable: boolean; message: string }>(
+        `/api/threads/${childA.child.threadId}/continue-native-child`,
+        {
+          method: "POST",
+          cookies: owner.cookies,
+          body: { executionId: execution!.id, title: "Admission refusal", idempotencyKey: "continue-admission-closed" },
+        },
+      );
+      expect(closed.status).toBe(503);
+      expect(closed.body).toMatchObject({ error: "run_admission_closed", retryable: true });
+    } finally {
+      await setRunAdmission({
+        open: true,
+        operationId: admissionOperation,
+        actor: "test",
+        reason: "route test cleanup",
+      });
+    }
+
     const continued = await json<{
       thread_id: string;
       replayed: boolean;
@@ -286,7 +389,13 @@ describe("thread relationship routes", () => {
       headers: { "Idempotency-Key": forgedHandoffKey },
       body: { text: "Forge a parent receipt" },
     });
-    expect(forged).toEqual({ status: 400, body: { error: "reserved_idempotency_key" } });
+    expect(forged).toEqual({
+      status: 400,
+      body: {
+        error: "reserved_idempotency_key",
+        message: "Idempotency keys that start with bot-handoff:, bot-handoff-followup: or cancel: are reserved. Use a different key.",
+      },
+    });
     expect(await db.select({ id: commands.id }).from(commands).where(and(
       eq(commands.orgId, owner.orgId),
       eq(commands.idempotencyKey, forgedHandoffKey),
@@ -299,7 +408,96 @@ describe("thread relationship routes", () => {
         text: "Forge server metadata",
         botHandoff: { sourceRunId: root.body.id },
       },
-    })).toEqual({ status: 400, body: { error: "invalid_body" } });
+    })).toEqual({
+      status: 400,
+      body: {
+        error: "invalid_body",
+        field: "botHandoff",
+        message: "Unknown field \"botHandoff\". Send only text, attachments and permission_mode.",
+      },
+    });
+    expect(await json(`/api/threads/${childB.child.threadId}/messages`, {
+      method: "POST",
+      cookies: owner.cookies,
+      headers: { "Idempotency-Key": uid("empty-unknown-field") },
+      body: { "": "x", text: "hello" },
+    })).toEqual({
+      status: 400,
+      body: {
+        error: "invalid_body",
+        field: "",
+        message: "Unknown field \"\". Send only text, attachments and permission_mode.",
+      },
+    });
+    const longUnknownField = "x".repeat(100);
+    expect(await json(`/api/threads/${childB.child.threadId}/messages`, {
+      method: "POST",
+      cookies: owner.cookies,
+      headers: { "Idempotency-Key": uid("long-unknown-field") },
+      body: { [longUnknownField]: "x", text: "hello" },
+    })).toEqual({
+      status: 400,
+      body: {
+        error: "invalid_body",
+        field: `${"x".repeat(64)}...`,
+        message: `Unknown field \"${"x".repeat(64)}...\". Send only text, attachments and permission_mode.`,
+      },
+    });
+    expect(await json(`/api/threads/${childB.child.threadId}/messages`, {
+      method: "POST",
+      cookies: owner.cookies,
+      headers: { "Idempotency-Key": uid("empty-text") },
+      body: { text: "" },
+    })).toEqual({ status: 400, body: { error: "invalid_body", field: "text", message: "text is required." } });
+    expect(await json(`/api/threads/${childB.child.threadId}/messages`, {
+      method: "POST",
+      cookies: owner.cookies,
+      headers: { "Idempotency-Key": uid("too-many-attachments") },
+      body: { text: "Attach files", attachments: Array.from({ length: 11 }, () => crypto.randomUUID()) },
+    })).toEqual({
+      status: 400,
+      body: { error: "invalid_body", field: "attachments", message: "Send at most 10 attachments." },
+    });
+    expect(await json(`/api/threads/${childB.child.threadId}/messages`, {
+      method: "POST",
+      cookies: owner.cookies,
+      headers: { "Idempotency-Key": uid("attachments-not-list") },
+      body: { text: "Attach files", attachments: "x" },
+    })).toEqual({
+      status: 400,
+      body: { error: "invalid_body", field: "attachments", message: "attachments must be a list of upload ids." },
+    });
+    expect(await json(`/api/threads/${childB.child.threadId}/messages`, {
+      method: "POST",
+      cookies: owner.cookies,
+      headers: { "Idempotency-Key": uid("attachment-not-uuid") },
+      body: { text: "Attach files", attachments: ["not-a-uuid"] },
+    })).toEqual({
+      status: 400,
+      body: { error: "invalid_body", field: "attachments", message: "Each attachment must be an upload id." },
+    });
+    expect(await json(`/api/threads/${childB.child.threadId}/messages`, {
+      method: "POST",
+      cookies: owner.cookies,
+      headers: { "Idempotency-Key": uid("bad-permission-mode") },
+      body: { text: "Use a mode", permission_mode: "bogus" },
+    })).toEqual({
+      status: 400,
+      body: {
+        error: "invalid_body",
+        field: "permission_mode",
+        message: "permission_mode must be one of: read-only, approval-required, auto-accept-edits, auto, full-access.",
+      },
+    });
+    expect(await json(`/api/threads/${childB.child.threadId}/messages`, {
+      method: "POST",
+      cookies: owner.cookies,
+      headers: { "Idempotency-Key": uid("array-body") },
+      body: [],
+    })).toEqual({
+      status: 400,
+      body: { error: "invalid_body", field: "body", message: "Send a JSON object." },
+    });
     const ordinary = await json<{ id: string }>("/api/runs", {
       method: "POST",
       cookies: owner.cookies,

@@ -1,0 +1,74 @@
+name: UseAgent
+description: Start a UseAgent run and post the result on an issue or pull request.
+
+inputs:
+  api-key:
+    description: UseAgent workspace API key.
+    required: true
+  prompt:
+    description: Prompt for the run.
+    required: true
+  engine:
+    description: Agent engine. Uses the workspace default when empty.
+    required: false
+    default: ""
+  model:
+    description: Model. Uses the workspace default when empty.
+    required: false
+    default: ""
+  base-url:
+    description: Self-hosted UseAgent origin. Uses the client default when empty.
+    required: false
+    default: ""
+  timeout-minutes:
+    description: Minutes to wait for the run. Uses the client default of 15 when empty.
+    required: false
+    default: ""
+  github-token:
+    description: GitHub token used to post the result comment.
+    required: false
+    default: ${{ github.token }}
+
+outputs:
+  run-id:
+    description: UseAgent run ID.
+    value: ${{ steps.run.outputs.run-id }}
+  status:
+    description: completed, failed, timeout, unknown, or not-started.
+    value: ${{ steps.run.outputs.status }}
+  url:
+    description: Link to the UseAgent thread.
+    value: ${{ steps.run.outputs.url }}
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Bun
+      uses: oven-sh/setup-bun@v2
+      with:
+        bun-version: 1.3.14
+    - name: Install agent client dependencies
+      shell: bash
+      working-directory: ${{ github.action_path }}/../..
+      run: bun scripts/install-package.ts agent-client
+    - name: Install action dependencies
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: bun install --frozen-lockfile
+    - name: Start UseAgent run
+      id: run
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      env:
+        USEAGENT_API_KEY: ${{ inputs.api-key }}
+        USEAGENT_PROMPT: ${{ inputs.prompt }}
+        USEAGENT_ENGINE: ${{ inputs.engine }}
+        USEAGENT_MODEL: ${{ inputs.model }}
+        USEAGENT_BASE_URL: ${{ inputs.base-url }}
+        USEAGENT_TIMEOUT_MINUTES: ${{ inputs.timeout-minutes }}
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        GITHUB_API_URL: ${{ github.api_url }}
+        GITHUB_REPOSITORY: ${{ github.repository }}
+        GITHUB_EVENT_NAME: ${{ github.event_name }}
+        GITHUB_EVENT_PATH: ${{ github.event_path }}
+      run: bun run src/main.ts

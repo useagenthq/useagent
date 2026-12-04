@@ -1,4 +1,4 @@
-import { EventEmitter } from "node:events";
+import { keyedPubSub } from "../util/keyed-pubsub";
 
 // ---------------------------------------------------------------------------
 // Thread-change signal — a narrowly scoped, IN-PROCESS wake for connected thread
@@ -27,30 +27,18 @@ export interface ThreadChange {
 
 export type ThreadChangeListener = (change: ThreadChange) => void;
 
-const threadBus = new EventEmitter();
-threadBus.setMaxListeners(0); // any number of concurrent thread-stream connections
-
-const threadChannel = (threadId: string): string => `thread:${threadId}`;
+const threadBus = keyedPubSub<ThreadChange>("thread-signals", "thread");
 
 /**
- * Subscribe to a thread's change signals. The listener is wrapped so a throwing
- * listener can never break the emitting lifecycle path (run acceptance / finalize
- * must not fail because one connection's handler threw). Returns an unsubscribe.
+ * Subscribe to a thread's change signals. A throwing listener can never break
+ * the emitting lifecycle path: run acceptance and finalize must not fail because
+ * one connection's handler threw. Returns an unsubscribe.
  */
 export function subscribeThread(
   threadId: string,
   listener: ThreadChangeListener,
 ): () => void {
-  const ch = threadChannel(threadId);
-  const guarded: ThreadChangeListener = (change) => {
-    try {
-      listener(change);
-    } catch (err) {
-      console.error(`[thread-signals] listener threw for thread ${threadId}:`, err);
-    }
-  };
-  threadBus.on(ch, guarded);
-  return () => threadBus.off(ch, guarded);
+  return threadBus.subscribe(threadId, listener);
 }
 
 /**
@@ -60,9 +48,5 @@ export function subscribeThread(
  * into the caller, so a lifecycle seam can publish without a guard of its own.
  */
 export function publishThreadChange(threadId: string, change: ThreadChange): void {
-  try {
-    threadBus.emit(threadChannel(threadId), change);
-  } catch (err) {
-    console.error(`[thread-signals] publish failed for thread ${threadId}:`, err);
-  }
+  threadBus.publish(threadId, change);
 }

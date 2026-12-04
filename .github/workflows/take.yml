@@ -21,7 +21,7 @@ jobs:
             const login = context.payload.comment.user.login;
             const repo = context.repo;
             const reply = (body) => github.rest.issues.createComment({ ...repo, issue_number: issue.number, body });
-            const open = `https://github.com/${repo.owner}/${repo.repo}/issues?q=is%3Aopen+no%3Aassignee+label%3Ahacktoberfest`;
+            const open = `https://github.com/${repo.owner}/${repo.repo}/issues?q=is%3Aopen+no%3Aassignee+label%3A%22help+wanted%22`;
             if (issue.state !== "open") return;
             if (issue.labels.some((label) => label.name.toLowerCase().startsWith("bounty"))) {
               await reply(`@${login} this one has a bounty, so a maintainer picks who takes it. Tell us here how you would approach it.`);

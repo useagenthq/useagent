@@ -21,16 +21,15 @@ export function AppsMarketplace() {
           </p>
         </div>
         <Input
-          aria-label="Search marketplace"
+          aria-label="Search apps"
           leadingIcon={RiSearchLine}
-          placeholder="Search marketplace..."
+          placeholder="Search apps"
           value={query}
           onChange={setQuery}
         />
       </div>
 
-      <section className="flex flex-col gap-5">
-        <h2 className="text-body-2-medium text-text-primary">Featured</h2>
+      <section>
         <IntegrationConnections query={query} />
       </section>
     </div>

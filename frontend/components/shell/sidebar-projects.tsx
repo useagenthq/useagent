@@ -40,7 +40,8 @@ import {
   visibleProjectGroups,
 } from "./sidebar-project-groups";
 import { SidebarProjectMenu } from "./sidebar-project-menu";
-import { useSidebarThreads } from "./sidebar-threads-provider";
+import { SidebarThreadListLoading } from "./sidebar-thread-list-loading";
+import { useSidebarThreads, useSidebarThreadsLoading } from "./sidebar-threads-provider";
 import { useSidebarThreadRelationships } from "./sidebar-threads-provider";
 import { effectiveThreadStatus } from "./thread-discovery";
 
@@ -101,6 +102,7 @@ export function SidebarProjects() {
   const { session, loading: sessionLoading } = useSession();
   const [projects, setProjects] = useState<ProjectRepo[]>([]);
   const runs = useSidebarThreads();
+  const threadsLoading = useSidebarThreadsLoading();
   const relationships = useSidebarThreadRelationships();
   const [overrides, setOverrides] = useState<Record<string, boolean>>({});
   const [showEmptyProjects, setShowEmptyProjects] = useState(false);
@@ -284,6 +286,8 @@ export function SidebarProjects() {
     [],
   );
 
+  // Until the shell's first thread snapshot answers, hold the rows' space.
+  if (threadsLoading) return <SidebarThreadListLoading />;
   if (groups.length === 0) return null;
 
   const visibleThreads = showAllThreads
@@ -321,7 +325,7 @@ export function SidebarProjects() {
         <button
           type="button"
           onClick={() => setShowEmptyProjects((value) => !value)}
-          className="flex w-full items-center gap-1 rounded-lg px-2.5 py-1 text-caption-1-regular text-text-secondary transition-colors hover:bg-background-secondary-hover hover:text-text-primary"
+          className="flex w-full items-center gap-1 rounded-lg px-2.5 py-1 text-caption-1-regular text-text-secondary outline-hidden transition-colors hover:bg-background-secondary-hover hover:text-text-primary focus-visible:bg-background-secondary-hover focus-visible:text-text-primary focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-border-focus-ring"
         >
           <RiArrowDownSLine aria-hidden className={cx("size-3.5 shrink-0", showEmptyProjects && "rotate-180")} />
           {showEmptyProjects ? "Show fewer" : `Show ${emptyProjectVisibility.hiddenCount} more`}
@@ -356,7 +360,7 @@ export function SidebarProjects() {
                     <button
                       type="button"
                       onClick={() => setShowAllThreads((value) => !value)}
-                      className="flex w-full items-center gap-1 rounded-lg px-2.5 py-1 text-caption-1-regular text-text-secondary transition-colors hover:bg-background-secondary-hover hover:text-text-primary"
+                      className="flex w-full items-center gap-1 rounded-lg px-2.5 py-1 text-caption-1-regular text-text-secondary outline-hidden transition-colors hover:bg-background-secondary-hover hover:text-text-primary focus-visible:bg-background-secondary-hover focus-visible:text-text-primary focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-border-focus-ring"
                     >
                       <RiArrowDownSLine aria-hidden className={cx("size-3.5 shrink-0", showAllThreads && "rotate-180")} />
                       {showAllThreads ? "Show fewer" : `Show ${threadOverflow} more`}

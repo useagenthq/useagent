@@ -67,7 +67,7 @@ describe("lost workspace notice", () => {
     await enqueue(reply, root, root);
     const lost = await describeLostWorkspace(root, reply);
     expect(lost?.label).toBe(
-      "Earlier workspace is no longer available; starting a fresh sandbox, earlier files are gone",
+      "Earlier workspace is no longer available; starting a fresh computer, earlier files are gone",
     );
     expect(lost?.note).toContain("released or expired while idle");
   });
@@ -88,7 +88,7 @@ describe("lost workspace notice", () => {
       {
         kind: "task",
         chip: "warning",
-        label: "Workspace was reclaimed while idle; starting a fresh sandbox, earlier files are gone",
+        label: "Workspace was reclaimed while idle; starting a fresh computer, earlier files are gone",
       },
     ]);
     // Its own field: the worker's turn context may still be in flight while the

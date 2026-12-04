@@ -21,13 +21,36 @@ import { createTokenStore } from "./token-store";
 import { createDesktopWindow } from "./window";
 import { createDesktopSignIn, desktopOrganizationLabel, type DesktopOrganization } from "./sign-in";
 import { createDesktopAuthClient } from "./auth-client";
-
+import {
+  afterSingleInstanceLock,
+  createLogFileWriter,
+  createMainProcessFailureReporter,
+  handleStartupFailure,
+  mirrorConsoleToFile,
+  registerMainProcessFailureMonitor,
+  type MainProcessFailureReporter,
+} from "./log-file";
+import { BUILD_STAMP } from "./build-info";
+import {
+  aboutPanelOptions,
+  applicationMenuTemplate,
+  logsDirectoryError,
+  openLogsDirectory,
+  trayMenuTemplate,
+} from "./desktop-menu";
 const keepRunningInBackground = process.env.USEAGENT_KEEP_RUNNING_IN_BACKGROUND === "1";
 let mainWindow: BrowserWindow | undefined;
 let tray: Tray | undefined;
 let quitting = false;
 let quitAfterRunnerStops = false;
 let signIn: ReturnType<typeof createDesktopSignIn> | undefined;
+
+function openLogsFolder(logsDirectory: string): void {
+  void openLogsDirectory(logsDirectory, (path) => shell.openPath(path)).then((opened) => {
+    const error = logsDirectoryError(logsDirectory, opened);
+    if (error) dialog.showErrorBox(error.title, error.message);
+  });
+}
 
 function completeSignIn(url: string): void {
   if (!signIn) { dialog.showErrorBox("Sign-in expired", "Open UseAgent and start sign-in again."); return; }
@@ -64,19 +87,21 @@ async function loadManifest(origin: string): Promise<{ image: string }> {
   }
 }
 
-function configureUpdater(): void {
-  const reportFailure = (): void => console.error("[desktop:update] UPDATE_FAILED");
+function configureUpdater(failures: MainProcessFailureReporter): void {
   autoUpdater.autoDownload = true;
   autoUpdater.autoInstallOnAppQuit = true;
   autoUpdater.allowDowngrade = false;
-  autoUpdater.on("error", reportFailure);
+  autoUpdater.on("error", failures.update);
   if (!app.isPackaged) return;
-  const check = () => void autoUpdater.checkForUpdatesAndNotify().catch(reportFailure);
+  const check = () => void autoUpdater.checkForUpdatesAndNotify().catch(failures.update);
   check();
   setInterval(check, 4 * 60 * 60_000).unref();
 }
 
-async function startDesktop(): Promise<void> {
+async function startDesktop(logsDirectory: string, failures: MainProcessFailureReporter): Promise<void> {
+  app.setAboutPanelOptions(aboutPanelOptions(app.getVersion(), BUILD_STAMP, process.versions.electron, process.platform));
+  const showLogs = (): void => openLogsFolder(logsDirectory);
+  Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenuTemplate(process.platform, showLogs)));
   const plane = planeUrl(process.env.USEAGENT_PLANE_URL);
   const manifest = await loadManifest(plane.origin);
   const runnerStore = createTokenStore(join(app.getPath("userData"), "runner-token"), plane.origin, safeStorage);
@@ -170,23 +195,34 @@ async function startDesktop(): Promise<void> {
   const refreshTray = (): void => {
     const status = shellStatus ?? runner.getStatus();
     tray?.setContextMenu(
-      Menu.buildFromTemplate([
-        { label: `Runner: ${status.state}`, enabled: false },
-        { label: "Sandboxes: Unknown", enabled: false },
-        { label: `Image: ${manifest.image}`, enabled: false },
-        { type: "separator" },
-        { label: mainWindow?.isVisible() ? "Hide UseAgent" : "Open UseAgent", click: () => (mainWindow?.isVisible() ? mainWindow.hide() : mainWindow?.show()) },
-        { label: "Quit", click: () => app.quit() },
-      ]),
+      Menu.buildFromTemplate(trayMenuTemplate(
+        { runner: status.state, image: manifest.image, visible: mainWindow?.isVisible() ?? false },
+        {
+          openLogsFolder: showLogs,
+          toggleWindow: () => (mainWindow?.isVisible() ? mainWindow.hide() : mainWindow?.show()),
+          quit: () => app.quit(),
+        },
+      )),
     );
   };
   refreshTray();
   setInterval(refreshTray, 1_000).unref();
-  configureUpdater();
+  configureUpdater(failures);
   await mainWindow.loadURL(restored ? plane.href : new URL("/login", plane).href);
 }
 
-if (!app.requestSingleInstanceLock()) {
+const logging = afterSingleInstanceLock(app.requestSingleInstanceLock(), () => {
+  const logsDirectory = app.getPath("logs");
+  const logWriter = createLogFileWriter(join(logsDirectory, "main.log"));
+  logWriter.prepare();
+  mirrorConsoleToFile(logWriter);
+  const failures = createMainProcessFailureReporter(console.error.bind(console));
+  // The monitor event only observes: the main process keeps its default handling of an uncaught exception.
+  registerMainProcessFailureMonitor(process, failures);
+  return { failures, logsDirectory };
+});
+
+if (!logging) {
   app.quit();
 } else {
   app.on("second-instance", (_event, argv) => {
@@ -195,9 +231,13 @@ if (!app.requestSingleInstanceLock()) {
     mainWindow?.show();
     mainWindow?.focus();
   });
-  app.whenReady().then(startDesktop).catch((error: unknown) => {
-    dialog.showErrorBox("UseAgent could not start", desktopLoadErrorMessage(error));
-    app.quit();
+  app.whenReady().then(() => startDesktop(logging.logsDirectory, logging.failures)).catch((error: unknown) => {
+    handleStartupFailure(
+      error,
+      logging.failures,
+      () => dialog.showErrorBox("UseAgent could not start", desktopLoadErrorMessage(error)),
+      () => app.quit(),
+    );
   });
 }
 

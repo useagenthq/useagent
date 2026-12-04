@@ -10,6 +10,7 @@ export default defineMeta({
     "events-and-streaming",
     "engines-and-adapters",
     "sandboxes-and-desktop",
+    "add-a-sandbox-provider",
     "gateway-tools-and-approvals",
     "knowledge-and-learning",
     "artifacts-and-workpieces",

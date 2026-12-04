@@ -36,7 +36,7 @@ export interface Task {
 /** The Kanban columns rendered on the board. `archived` is a valid status but is
  *  intentionally NOT a column - archived tasks drop off the board. */
 export const BOARD_COLUMNS = [
-  { status: "todo", label: "Todo" },
+  { status: "todo", label: "To do" },
   { status: "in_progress", label: "In progress" },
   { status: "done", label: "Done" },
 ] as const satisfies readonly { status: TaskStatus; label: string }[];

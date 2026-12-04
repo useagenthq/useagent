@@ -16,7 +16,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { ArtifactDescriptor } from "@/components/artifacts/model";
 import { ArtifactsRail, ArtifactsRailView } from "./artifacts-rail";
 
-if (typeof window === "undefined") GlobalRegistrator.register();
+if (typeof window === "undefined") GlobalRegistrator.register({ url: "http://localhost:3000/" });
 
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");

@@ -136,20 +136,22 @@ describe("composer attachment row", () => {
 });
 
 describe("composer add button", () => {
-  test("is the menu trigger and reports its open state", () => {
+  test("reports its popover state without promising menu semantics", () => {
     const closed = renderToStaticMarkup(
       <ComposerAddButton aria-label="Add context" open={false} onToggle={() => {}} />,
     );
     expect(closed).toContain('aria-label="Add context"');
-    expect(closed).toContain('aria-haspopup="menu"');
+    expect(closed).not.toContain("aria-haspopup");
     expect(closed).toContain('aria-expanded="false"');
+    expect(closed).not.toContain("aria-controls");
     expect(closed).toContain("rounded-full");
     expect(closed).toContain("bg-composer-panel-add-background");
     expect(closed).not.toContain("rotate-45");
     const open = renderToStaticMarkup(
-      <ComposerAddButton aria-label="Add context" open onToggle={() => {}} />,
+      <ComposerAddButton aria-label="Add context" open controls="add-context" onToggle={() => {}} />,
     );
     expect(open).toContain('aria-expanded="true"');
+    expect(open).toContain('aria-controls="add-context"');
     expect(open).toContain("rotate-45");
   });
 });

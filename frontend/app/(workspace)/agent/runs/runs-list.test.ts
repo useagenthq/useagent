@@ -98,3 +98,20 @@ test('offers older threads only when the backend sent a next cursor', () => {
   expect(render(null)).not.toContain('Show older threads');
   expect(render()).not.toContain('Show older threads');
 });
+
+test('names the failed thread load and offers a next step', () => {
+  const html = renderToStaticMarkup(
+    createElement(
+      AppRouterContext.Provider,
+      { value: router },
+      createElement(RunsList, {
+        initialRuns: [],
+        initialError: true,
+      }),
+    ),
+  );
+
+  expect(html).toContain("Couldn&#x27;t load threads");
+  expect(html).toContain('Check your connection and try again.');
+  expect(html).toContain('Try again');
+});

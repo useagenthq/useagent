@@ -15,7 +15,7 @@
  */
 import { ingestUserUpload } from "../uploads/ingest";
 import { validateUploadName } from "../uploads/validate";
-import { UploadScanError } from "../uploads/scan";
+import { UploadScanError, UploadScannerUnavailableError } from "../uploads/scan";
 
 export const MAX_INBOUND_SLACK_FILE_BYTES = 20 * 1024 * 1024;
 export const MAX_INBOUND_SLACK_FILES = 5;
@@ -114,7 +114,9 @@ export async function stageInboundSlackFiles(opts: {
       });
       ids.push(row.id);
     } catch (err) {
-      if (err instanceof UploadScanError) {
+      if (err instanceof UploadScannerUnavailableError) {
+        console.warn(`[slack] inbound file ${label} upload scanner unavailable: ${err.message}`);
+      } else if (err instanceof UploadScanError) {
         console.warn(`[slack] inbound file ${label} rejected by the upload scanner`);
       } else {
         console.warn(`[slack] inbound file ${label} failed to stage:`, (err as Error).message);
