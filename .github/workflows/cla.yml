@@ -38,7 +38,7 @@ jobs:
           path-to-document: https://github.com/useagenthq/useagent/blob/main/CLA.md
           path-to-signatures: signatures/version1/cla.json
           branch: cla-signatures
-          allowlist: abhishekgahlot2,useagent-user,dependabot[bot]
+          allowlist: abhishekgahlot2,useagent-user,dependabot[bot],allcontributors[bot]
           # Only this exact line signs (case and outer spaces aside). Without it the
           # action accepts any one-line comment that contains the phrase.
           custom-pr-sign-comment: I have read the CLA Document and I hereby sign the CLA

@@ -73,3 +73,8 @@ so later pull requests pass without asking again. The bot matches commits to peo
 their GitHub account, so commit with an email address that is on your GitHub profile.
 It reads only the first 30 comments on a pull request; on a longer thread, ask a maintainer
 to record your signature.
+
+## Recognition
+
+After a merge, or for docs, design, translations, testing reports and bug reports, a maintainer comments `@all-contributors please add @<login> for <types>` on the issue.
+Merged pull requests are locked by the CLA action, so the bot can reply there only if a maintainer unlocks it first, as [`.github/workflows/thank.yml`](.github/workflows/thank.yml) does.

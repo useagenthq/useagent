@@ -374,6 +374,132 @@ test("the checks catch what they promise", () => {
   expect(missingPathsInDoc("backend/AGENTS.md", "`src/gateway.ts`")).toEqual([]);
 });
 
+const ALL_CONTRIBUTOR_TYPES = new Set([
+  "a11y",
+  "audio",
+  "blog",
+  "bug",
+  "business",
+  "code",
+  "content",
+  "data",
+  "design",
+  "doc",
+  "eventOrganizing",
+  "example",
+  "financial",
+  "fundingFinding",
+  "ideas",
+  "infra",
+  "maintenance",
+  "mentoring",
+  "platform",
+  "plugin",
+  "projectManagement",
+  "promotion",
+  "question",
+  "research",
+  "review",
+  "security",
+  "talk",
+  "test",
+  "tool",
+  "translation",
+  "tutorial",
+  "userTesting",
+  "video",
+]);
+
+interface AllContributor {
+  readonly login: string;
+  readonly name: string;
+  readonly avatar_url: string;
+  readonly profile: string;
+  readonly contributions: string[];
+}
+
+const CONTRIBUTION_TITLES: Readonly<Record<string, string>> = {
+  code: "Code",
+  test: "Tests",
+  doc: "Documentation",
+  design: "Design",
+  bug: "Bug reports",
+  translation: "Translation",
+  userTesting: "User Testing",
+  maintenance: "Maintenance",
+};
+
+test("the all-contributors file and README wall stay in sync", () => {
+  const configPath = resolve(ROOT, ".all-contributorsrc");
+  const readmePath = resolve(ROOT, "README.md");
+  if (!existsSync(configPath)) throw new Error("[all-contributors] required file is missing: .all-contributorsrc");
+  if (!existsSync(readmePath)) throw new Error("[all-contributors] required file is missing: README.md");
+
+  let config: { contributors?: AllContributor[]; imageSize?: number };
+  try {
+    config = JSON.parse(readFileSync(configPath, "utf8"));
+  } catch (error) {
+    throw new Error(`[all-contributors] .all-contributorsrc is not valid JSON: ${String(error)}`);
+  }
+
+  expect(Array.isArray(config.contributors)).toBe(true);
+  expect(typeof config.imageSize).toBe("number");
+  const contributors = config.contributors ?? [];
+  const imageSize = config.imageSize!;
+  expect(contributors.length).toBeGreaterThan(0);
+  const logins = contributors.map((contributor) => contributor.login);
+  expect(new Set(logins).size).toBe(logins.length);
+  for (const contributor of contributors) {
+    expect(typeof contributor.login).toBe("string");
+    expect(contributor.login.length).toBeGreaterThan(0);
+    expect(typeof contributor.name).toBe("string");
+    expect(contributor.name.length).toBeGreaterThan(0);
+    expect(typeof contributor.avatar_url).toBe("string");
+    expect(contributor.avatar_url.length).toBeGreaterThan(0);
+    expect(contributor.profile).toBe(`https://github.com/${contributor.login}`);
+    expect(Array.isArray(contributor.contributions)).toBe(true);
+    expect(contributor.contributions.length).toBeGreaterThan(0);
+    expect(contributor.contributions.every((type) => ALL_CONTRIBUTOR_TYPES.has(type))).toBe(true);
+  }
+
+  const readme = readFileSync(readmePath, "utf8");
+  const start = "<!-- ALL-CONTRIBUTORS-LIST:START - Do not remove or modify this section -->";
+  const end = "<!-- ALL-CONTRIBUTORS-LIST:END -->";
+  expect(readme.split(start).length - 1).toBe(1);
+  expect(readme.split(end).length - 1).toBe(1);
+  const startAt = readme.indexOf(start);
+  const endAt = readme.indexOf(end, startAt);
+  expect(startAt).toBeGreaterThanOrEqual(0);
+  expect(endAt).toBeGreaterThan(startAt);
+  const wall = readme.slice(startAt, endAt + end.length);
+  const cells = [...wall.matchAll(/<td\b[\s\S]*?<\/td>/g)].map((match) => match[0]);
+  expect(cells.length).toBe(contributors.length);
+
+  contributors.forEach((contributor, index) => {
+    const cell = cells[index]!;
+    const linkedLogin = /<a href="https:\/\/github\.com\/([^/"?#]+)">/.exec(cell)?.[1];
+    const image = /<img src="([^"]+)"[^>]*\balt="([^"]*)"/.exec(cell);
+    const name = /<b>([^<]*)<\/b>/.exec(cell)?.[1];
+    const nameEnd = cell.indexOf("</b>");
+    const contributionTitles = [...cell.slice(nameEnd + 4).matchAll(/<a\b[^>]*\btitle="([^"]+)"/g)].map(
+      (match) => match[1]!,
+    );
+    const expectedTitles = contributor.contributions.map((type) => {
+      const title = CONTRIBUTION_TITLES[type];
+      if (title === undefined) {
+        throw new Error(`[all-contributors] no README title mapping for contribution type "${type}"`);
+      }
+      return title;
+    });
+
+    expect(linkedLogin).toBe(contributor.login);
+    expect(image?.[1]).toBe(`${contributor.avatar_url}?s=${imageSize}`);
+    expect(image?.[2]).toBe(contributor.name);
+    expect(name).toBe(contributor.name);
+    expect(contributionTitles).toEqual(expectedTitles);
+  });
+});
+
 test("every path an agent doc or docs-site page cites exists", () => {
   const misses = missingPaths();
   if (misses.length) console.log(`[agent-docs] fix the doc or the path:\n${misses.join("\n")}`);
