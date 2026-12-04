@@ -12,7 +12,8 @@
  * so this is the ground-truth home the backend consumes.
  */
 
-import { asRecord, type ApiRunSummaryBase } from "./wire-decode";
+import { asRecord } from "./record";
+import type { ApiRunSummaryBase } from "./wire-decode";
 import type {
   EngineId,
   MemoryScope,

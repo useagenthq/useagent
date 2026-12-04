@@ -1,5 +1,7 @@
 /** Browser-safe provider-connection API and realtime wire contract. */
 
+import { isRecord } from "./record";
+
 export const MODEL_PROVIDER_CONNECTION_PROVIDERS = [
   "openai",
   "anthropic",
@@ -47,10 +49,6 @@ export interface ProviderConnectionChange {
   readonly action: ProviderConnectionChangeAction;
   readonly provider: ProviderConnectionProvider;
   readonly authMethod: ProviderConnectionAuthMethod;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 export function isProviderConnectionProvider(value: unknown): value is ProviderConnectionProvider {

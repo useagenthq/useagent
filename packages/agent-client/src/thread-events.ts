@@ -6,6 +6,7 @@
 // canonical lane (the provider-neutral render source).
 
 import type { CanonicalAgentEvent } from "@useagent/agent-harness/canonical";
+import { asRecord } from "./record";
 
 /** The `event:` names on the thread SSE. Kept in sync with the backend publisher. */
 export const THREAD_FRAME_TYPES = [
@@ -167,7 +168,7 @@ export function validateCanonicalComplete(
  *  `unknown`. */
 /** Lenient by design: a missing or junk `resume` body is a from-zero replay. */
 export function validateResume(raw: unknown): ResumeFrame {
-  const obj = raw !== null && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  const obj = asRecord(raw) ?? {};
   return {
     canonicalAfter: isFiniteNumber(obj.canonicalAfter) && obj.canonicalAfter >= 0 ? obj.canonicalAfter : 0,
     reset: obj.reset === true,
@@ -184,10 +185,8 @@ export function decodeFrame(event: string, data: string): DecodedFrame {
   }
   // A well-formed thread frame is ALWAYS a JSON object. A non-object (null, number,
   // string, boolean, or array) is malformed and must never be dereferenced.
-  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-    return { kind: "malformed", type: event };
-  }
-  const obj = parsed as Record<string, unknown>;
+  const obj = asRecord(parsed);
+  if (!obj) return { kind: "malformed", type: event };
   if (event === "canonical") {
     const ev = validateCanonicalThreadEvent(obj.event, obj.threadId);
     return ev ? { kind: "canonical", event: ev } : { kind: "malformed", type: event };

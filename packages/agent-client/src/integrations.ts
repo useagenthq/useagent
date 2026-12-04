@@ -1,5 +1,7 @@
 /** Browser-safe integration connection, catalog, and realtime wire contracts. */
 
+import { isRecord } from "./record";
+
 export const INTEGRATION_CONNECTION_STATUSES = [
   "connecting",
   "connected",
@@ -73,10 +75,6 @@ export interface IntegrationActionCatalogEntry {
   readonly timeoutMs: number;
   readonly maxResultBytes: number;
   readonly idempotent: boolean;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function nonEmptyString(value: unknown): string | null {
