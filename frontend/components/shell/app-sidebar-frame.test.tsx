@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { RiBook3Line } from "@remixicon/react";
 import {
   AppRouterContext,
@@ -56,9 +57,72 @@ describe("collapsed application sidebar", () => {
     expect(navHtml).toContain('href="/artifacts"');
     expect(navHtml).toContain('aria-label="Library"');
     expect(navHtml).toContain('aria-current="page"');
+    const railLink = navHtml.match(/<a[^>]*aria-label="Library"[^>]*>/)?.[0] ?? "";
+    expect(railLink).toContain("outline-hidden");
+    expect(railLink).not.toContain("outline-none");
+    expect(railLink).toContain("focus-visible:bg-background-secondary-hover");
+    expect(railLink).toContain("focus-visible:text-text-primary");
+    expect(railLink).toContain("focus-visible:ring-2");
+    expect(railLink).toContain("focus-visible:ring-inset");
+    expect(railLink).toContain("focus-visible:ring-border-focus-ring");
     const frameHtml = renderCollapsed(<AppSidebarFrame>Navigation</AppSidebarFrame>);
     expect(frameHtml).toContain('aria-label="Search"');
     expect(frameHtml).toContain('aria-label="Open account menu"');
+  });
+
+  test("group triggers use the same inset focus surface while expanded", () => {
+    const routes = [
+      {
+        id: "library",
+        title: "Library",
+        icon: RiBook3Line,
+        href: "/artifacts",
+        subs: [{ title: "Artifacts", href: "/artifacts", icon: RiBook3Line, active: true }],
+      },
+    ];
+    const html = renderSidebar(<NavRoutes routes={routes} />, true);
+    const trigger = html.match(/<button[^>]*aria-expanded="true"[^>]*>/)?.[0] ?? "";
+
+    expect(trigger).toContain("outline-hidden");
+    expect(trigger).not.toContain("outline-none");
+    expect(trigger).toContain("focus-visible:bg-background-secondary-hover");
+    expect(trigger).toContain("focus-visible:text-text-primary");
+    expect(trigger).toContain("focus-visible:ring-2");
+    expect(trigger).toContain("focus-visible:ring-inset");
+    expect(trigger).toContain("focus-visible:ring-border-focus-ring");
+  });
+
+  test("project disclosures and collapsed thread buttons share the inset focus recipe", () => {
+    const projects = readFileSync(new URL("./sidebar-projects.tsx", import.meta.url), "utf8");
+    const projectRows = projects
+      .split("\n")
+      .filter(
+        (line) =>
+          line.includes('className="flex w-full') && line.includes("focus-visible:ring-inset"),
+      );
+    expect(projectRows).toHaveLength(2);
+    for (const row of projectRows) {
+      expect(row).toContain("outline-hidden");
+      expect(row).not.toContain("outline-none");
+      expect(row).toContain("focus-visible:bg-background-secondary-hover");
+      expect(row).toContain("focus-visible:text-text-primary");
+      expect(row).toContain("focus-visible:ring-2");
+      expect(row).toContain("focus-visible:ring-inset");
+      expect(row).toContain("focus-visible:ring-border-focus-ring");
+    }
+
+    const threadSidebar = readFileSync(new URL("./thread-sidebar.tsx", import.meta.url), "utf8");
+    const collapsedThread =
+      threadSidebar
+        .split("\n")
+        .find((line) => line.includes('className="justify-center rounded-2lg')) ?? "";
+    expect(collapsedThread).toContain("outline-hidden");
+    expect(collapsedThread).not.toContain("outline-none");
+    expect(collapsedThread).toContain("focus-visible:bg-background-secondary-hover");
+    expect(collapsedThread).toContain("focus-visible:text-text-primary");
+    expect(collapsedThread).toContain("focus-visible:ring-2");
+    expect(collapsedThread).toContain("focus-visible:ring-inset");
+    expect(collapsedThread).toContain("focus-visible:ring-border-focus-ring");
   });
 
   test("does not advertise Bots before the capability catalog loads", () => {

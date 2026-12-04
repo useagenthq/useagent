@@ -76,6 +76,7 @@ export function createRuntimeTerminalSessionCleanup(
   sessionId: string,
   options: {
     readonly deadlineSignal?: AbortSignal;
+    readonly runId?: string;
     readonly warn?: (message: string, context: Record<string, string>) => void;
   } = {},
 ): () => Promise<void> {
@@ -89,9 +90,14 @@ export function createRuntimeTerminalSessionCleanup(
     ).then(() => {}).catch((error) => {
         if (warned) return;
         warned = true;
+        const context: Record<string, string> = {
+          sessionId,
+          error: error instanceof Error ? error.message : String(error),
+        };
+        if (options.runId) context.runId = options.runId;
         (options.warn ?? ((message, context) => console.warn(message, context)))(
           "[runtime-terminal-drain] session cleanup failed",
-          { sessionId, error: error instanceof Error ? error.message : String(error) },
+          context,
         );
       });
     inFlight = operation.finally(() => {
@@ -108,7 +114,7 @@ export async function readRuntimeTerminalSnapshot(
   signal: AbortSignal,
 ): Promise<RuntimeThreadSnapshot> {
   const sessionId = `useagent-terminal-drain-${crypto.randomUUID()}`;
-  const cleanup = createRuntimeTerminalSessionCleanup(sandbox, sessionId);
+  const cleanup = createRuntimeTerminalSessionCleanup(sandbox, sessionId, { runId: ctx.runId });
   try {
     await awaitRuntimeOperation(sandbox.process.createSession(sessionId), signal, cleanup);
     const result = await awaitRuntimeOperation(

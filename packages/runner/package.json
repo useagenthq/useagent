@@ -7,7 +7,7 @@
     "useagent-runner": "./src/main.ts"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit",
+    "typecheck": "bunx -p typescript@5.9.3 tsc --noEmit",
     "test": "bun test",
     "start": "bun run src/main.ts",
     "build": "bun run scripts/build.ts"

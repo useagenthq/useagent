@@ -79,7 +79,7 @@ export function BookmarksSection({
                 key={row.id}
                 data-session-ui="bookmark-row"
                 className={cx(
-                  "group flex h-8 items-center gap-2 rounded-2lg pl-2.5 pr-1 transition-colors duration-150 ease",
+                  "group flex h-8 items-center gap-2 rounded-2lg pl-2.5 pr-1 transition-colors duration-150 ease [&:has(>a:focus-visible)]:bg-background-secondary-hover [&:has(>a:focus-visible)]:text-text-primary [&:has(>a:focus-visible)]:ring-2 [&:has(>a:focus-visible)]:ring-inset [&:has(>a:focus-visible)]:ring-border-focus-ring",
                   active
                     ? "bg-background-secondary-hover text-text-primary"
                     : "hover:bg-background-secondary-hover",
@@ -94,7 +94,7 @@ export function BookmarksSection({
                   aria-current={active ? "page" : undefined}
                   title={row.title}
                   className={cx(
-                    "min-w-0 flex-1 truncate text-body-2-medium",
+                    "min-w-0 flex-1 truncate text-body-2-medium outline-hidden",
                     active ? "text-text-primary" : "text-text-secondary",
                   )}
                 >
@@ -116,7 +116,7 @@ export function BookmarksSection({
               <button
                 type="button"
                 onClick={() => setShowAll((value) => !value)}
-                className="flex w-full items-center gap-1 rounded-lg px-2.5 py-1 text-caption-1-regular text-text-secondary transition-colors hover:bg-background-secondary-hover hover:text-text-primary"
+                className="flex w-full items-center gap-1 rounded-lg px-2.5 py-1 text-caption-1-regular text-text-secondary outline-hidden transition-colors hover:bg-background-secondary-hover hover:text-text-primary focus-visible:bg-background-secondary-hover focus-visible:text-text-primary focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-border-focus-ring"
               >
                 {showAll ? "Show fewer" : `Show ${hidden} more`}
               </button>

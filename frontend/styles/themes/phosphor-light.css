@@ -1,0 +1,217 @@
+/* Phosphor Light mint ramp and un-layered token overlay. See app/globals.css
+ * above the theme imports for the shared cascade explanation. */
+
+@layer base {
+
+  .phosphor-light {
+    /* -------------------------------------------------------------------
+     * Phosphor Light ("Light Green") - LIGHT counterpart of Phosphor.
+     * (the Phosphor source publishes a dark palette only, so this ladder is
+     * DERIVED: mint-tinted paper canvas, the deep phosphor green as accent,
+     * a forest-green text ladder, and the source's rose error / amber
+     * warning anchors carried over)
+     *
+     * Like Sakura this is a LIGHT-scheme sibling of the `:root` ramp: the
+     * slot orientation already matches `:root`, so this block only
+     * overrides what carries the personality - mint-tinted neutrals, the
+     * blue ramp repurposed as the green accent (primary + information +
+     * links read the blue ramp), the error/warning anchors - plus the few
+     * slots whose stop mapping differs. Everything not set here inherits
+     * the `:root` light values. No `color-scheme` pin: the un-layered
+     * `html` rule already resolves light for non-dark theme classes. Hex in
+     * comments is the sRGB value each HSL triple encodes.
+     * ------------------------------------------------------------------- */
+    --brand-orbit: 144.64 85.65% 26.65%; /* #0a7e3a deep phosphor green */
+
+    --neutral-0: 0 0% 100%;
+    --neutral-50: 128.7 34.26% 97.77%; /* #f7fbf8 raised mint */
+    --neutral-100: 128.78 28.13% 95.93%; /* #f2f8f3 canvas */
+    --neutral-200: 127.08 22.31% 92.21%; /* #e7f0e8 */
+    --neutral-300: 129.39 20.58% 81.81%; /* #c7daca */
+    --neutral-400: 134.28 12.24% 50.06%; /* #708f77 */
+    --neutral-500: 135.53 19.02% 37.93%; /* #4e7358 muted text */
+    --neutral-600: 135.7 20.36% 31.63%; /* #406149 */
+    --neutral-700: 134.07 21.7% 25.62%; /* #33503a */
+    --neutral-800: 134.74 26.67% 19.53%; /* #253f2b */
+    --neutral-900: 135.3 31.34% 15.64%; /* #1b3422 */
+    --neutral-950: 135.96 37.22% 12.76%; /* #142d1b text (deep forest) */
+
+    --neutral-alpha-24: 134.28 12.24% 50.06% / 24%;
+    --neutral-alpha-16: 134.28 12.24% 50.06% / 16%;
+    --neutral-alpha-10: 134.28 12.24% 50.06% / 10%;
+
+    /* Blue ramp repurposed as the green accent, as a full light 50->950
+       ladder so `:root`'s light stop mappings (base -> 500, pastels ->
+       200/100/50) re-tint without remapping. */
+    --blue-950: 140.24 100% 10.02%; /* #003311 */
+    --blue-900: 141.88 100% 12.95%; /* #004218 */
+    --blue-800: 142.94 100% 15.99%; /* #00521f */
+    --blue-700: 144.15 100% 18.46%; /* #005e26 */
+    --blue-600: 145.98 100% 21.56%; /* #006e30 */
+    --blue-500: 144.64 85.65% 26.65%; /* #0a7e3a green accent (primary) */
+    --blue-400: 143.82 78.12% 33.77%; /* #139948 */
+    --blue-300: 135.98 47.81% 56.2%; /* #5ac576 */
+    --blue-200: 132.31 56.36% 74.28%; /* #98e2a8 */
+    --blue-100: 130.52 64.75% 86.02%; /* #c4f2cc */
+    --blue-50: 129.3 64.43% 94.04%; /* #e6fae9 */
+
+    --blue-alpha-24: 144.64 85.65% 26.65% / 24%;
+    --blue-alpha-16: 144.64 85.65% 26.65% / 16%;
+    --blue-alpha-10: 144.64 85.65% 26.65% / 10%;
+
+    --red-600: 335.82 74.44% 35.29%; /* #9d174d (source error rose) */
+    --red-500: 338.13 69.93% 46.22%; /* #c82360 error */
+    --red-400: 341.47 81.08% 65.39%; /* #ee5f8b */
+
+    --red-alpha-24: 338.13 69.93% 46.22% / 24%;
+    --red-alpha-16: 338.13 69.93% 46.22% / 16%;
+    --red-alpha-10: 338.13 69.93% 46.22% / 10%;
+
+    --orange-600: 35.13 91.18% 45.68%; /* #df870a */
+    --orange-500: 37.69 92.13% 50.2%; /* #f59e0b warning (amber) */
+    --orange-400: 43.26 96.41% 56.27%; /* #fbbf24 */
+
+    --orange-alpha-24: 37.69 92.13% 50.2% / 24%;
+    --orange-alpha-16: 37.69 92.13% 50.2% / 16%;
+    --orange-alpha-10: 37.69 92.13% 50.2% / 10%;
+
+    /* Slot deltas vs `:root` (same orientation, different stop values). */
+    --bg-white-0: var(--neutral-50); /* mint card surface, not pure white */
+    --stroke-soft-200: 129.14 19.73% 86.02%; /* #d4e2d6 - hairline */
+    --overlay: 135.96 37.22% 12.76% / 24%; /* #142d1b forest scrim */
+  }
+}
+
+.phosphor-light {
+  /* LIGHT theme: same orientation as theme.css's `:root`, so this block
+   * re-tints the light recipes through the mint AlignUI ramps instead of
+   * mirroring `.dark` (same recipe as `.sakura` above). Slots identical to
+   * the light defaults (status chips, calendar events, light shadows,
+   * danger gradients) are deliberately NOT repeated here.
+   *
+   * Accent ramp -> deep phosphor green. The AlignUI blue ramp above is
+   * already a light 50->950 ladder, so it maps 1:1 (500 = #0a7e3a). */
+  --color-accent-50:  hsl(var(--blue-50));
+  --color-accent-100: hsl(var(--blue-100));
+  --color-accent-200: hsl(var(--blue-200));
+  --color-accent-300: hsl(var(--blue-300));
+  --color-accent-400: hsl(var(--blue-400));
+  --color-accent-500: hsl(var(--blue-500));
+  --color-accent-600: hsl(var(--blue-600));
+  --color-accent-700: hsl(var(--blue-700));
+  --color-accent-800: hsl(var(--blue-800));
+  --color-accent-900: hsl(var(--blue-900));
+  --color-accent-950: hsl(var(--blue-950));
+
+  /* Foreground */
+  --color-foreground-full:            hsl(var(--neutral-0));
+  --color-foreground-icon-primary:    hsl(var(--neutral-950));
+  --color-foreground-icon-hover:      hsl(var(--neutral-950));
+  --color-foreground-icon-error:      hsl(var(--red-600));
+  --color-foreground-icon-tertiary:   hsl(var(--neutral-400));
+  --color-foreground-icon-quaternary: hsl(var(--neutral-300));
+  --color-foreground-icon-disabled:   hsl(var(--neutral-300));
+  --color-foreground-disabled:        hsl(var(--neutral-400));
+  --color-foreground-disabled-danger: hsl(var(--red-300));
+  --color-input-disabled-foreground:  hsl(var(--neutral-300));
+  --color-icon-button-disabled-foreground: hsl(var(--neutral-300));
+  --color-button-primary-disabled-foreground: hsl(var(--neutral-400));
+
+  /* Text */
+  --color-text-primary:   hsl(var(--neutral-950));
+  --color-text-secondary: hsl(var(--neutral-500));
+  --color-text-tertiary:  hsl(var(--neutral-500));
+  --color-text-disabled:  hsl(var(--neutral-300));
+  --color-text-error-primary: hsl(var(--red-500));
+  --color-input-disabled-text: hsl(var(--neutral-300));
+
+  /* Background */
+  --color-background-full:              hsl(var(--neutral-50));
+  --color-background-primary-default:   hsl(var(--neutral-50));
+  --color-background-inner-default:     hsl(var(--neutral-50));
+  --color-background-primary-hover:     hsl(var(--neutral-100));
+  --color-background-primary-active:    hsl(var(--neutral-200));
+  --color-background-primary-disabled:  hsl(var(--neutral-100));
+  --color-input-disabled-background:    hsl(var(--neutral-100));
+  --color-switch-off-chip-start:        hsl(var(--neutral-0));
+  --color-switch-off-chip-end:          hsl(var(--neutral-100));
+  --color-background-secondary-default: hsl(var(--neutral-100));
+  --color-background-secondary-hover:   hsl(var(--neutral-200));
+  --color-background-tertiary-default:  hsl(var(--neutral-200));
+  --color-background-tertiary-hover:    hsl(var(--neutral-300));
+  --color-background-tertiary-error:    hsl(var(--red-100));
+  --color-background-quaternary-default: hsl(var(--neutral-300));
+  --color-background-quaternary-hover:   hsl(var(--neutral-400));
+  --color-background-recent-hire-role:  hsl(var(--neutral-100));
+  --color-avatar-neutral-background:    hsl(var(--neutral-300));
+  --color-file-upload-icon-background:  hsl(var(--neutral-300));
+  --color-file-upload-icon-foreground:  hsl(var(--neutral-400));
+  --color-file-upload-icon-foreground-hover: hsl(var(--neutral-500));
+  --color-stat-card-icon-background:    hsl(var(--neutral-0));
+  --color-segmented-control-background:          hsl(var(--neutral-100));
+  --color-segmented-control-selected-background: hsl(var(--neutral-0));
+  --color-theme-toggle-sidebar-background:       hsl(var(--neutral-200));
+  --color-theme-toggle-sidebar-selected-background: hsl(var(--neutral-0));
+  --color-ai-chat-composer-add-background:       hsl(var(--neutral-100));
+  --color-ai-chat-composer-add-hover-background: hsl(var(--neutral-200));
+  --color-composer-panel-tab-background:         hsl(var(--neutral-200));
+  --color-composer-panel-add-background:         hsl(var(--neutral-200));
+  --color-composer-panel-add-hover-background:   hsl(var(--neutral-300));
+  --color-composer-panel-tile-border:            hsl(var(--neutral-200));
+  --color-agent-progress-ring:                   hsl(var(--neutral-700));
+  --color-questionnaire-key-background:          hsl(var(--neutral-100));
+  --color-questionnaire-key-hover-background:    hsl(var(--neutral-200));
+  --color-button-ghost-background:               transparent;
+  --color-button-ghost-hover:                    color-mix(in srgb, var(--color-text-primary) 12%, transparent);
+  --color-button-ghost-active:                   color-mix(in srgb, var(--color-text-primary) 20%, transparent);
+  --color-button-ghost-disabled:                 transparent;
+  --color-button-ghost-foreground:               var(--color-text-secondary);
+  --color-button-ghost-disabled-foreground:      var(--color-text-disabled);
+  --color-dropdown-item-hover-background:        hsl(var(--neutral-100));
+  --color-kbd-background:                        hsl(var(--neutral-300));
+  --color-kbd-foreground:                        hsl(var(--neutral-500));
+  --color-docs-code-background:                  var(--color-background-primary-default);
+  --color-docs-install-rail:                     var(--color-border-button-default);
+
+  /* Badges */
+  --color-badge-neutral-background: hsl(var(--neutral-200));
+  --color-team-menu-count-background: hsl(var(--neutral-200));
+  --color-team-menu-count-foreground: hsl(var(--neutral-500));
+
+  /* Information disc re-tints to the green accent; success/error keep
+   * theme.css's light lime/rose pastels, already at home on mint. */
+  --color-notification-information-background: hsl(var(--blue-100));
+  --color-notification-information-foreground: hsl(var(--blue-600));
+  --color-notification-center-background:      hsl(var(--neutral-0));
+
+  /* Borders and separators */
+  --color-border-button-default:   hsl(var(--neutral-200));
+  --color-border-button-hover:     hsl(var(--neutral-300));
+  --color-border-button-active:    hsl(var(--neutral-400));
+  --color-border-button-white:     hsl(var(--neutral-0));
+  --color-border-error-default:    hsl(var(--red-500));
+  --color-border-checkbox-default: hsl(var(--neutral-300));
+  --color-border-checkbox-hover:   hsl(var(--neutral-400));
+  --color-border-checkbox-active:  hsl(var(--neutral-400));
+  --color-border-component-detail-container: hsl(var(--neutral-200));
+  --color-border-ai-profile-card:  hsl(var(--neutral-200));
+  --color-border-table:            hsl(var(--neutral-200));
+  --color-border-button-group:     hsl(var(--neutral-200));
+  --color-border-sidebar-profile-hover: hsl(var(--neutral-300));
+  --color-separator-border:        hsl(var(--neutral-200));
+  --color-separator-border-strong: hsl(var(--neutral-200));
+
+  --color-pill-tab-blue-hover-background: hsl(var(--neutral-100));
+
+  /* Disabled primary CTA keeps the light recipe, tinted mint. */
+  --gradient-button-primary-disabled: linear-gradient(
+    180deg,
+    hsl(var(--neutral-200)) 0%,
+    hsl(var(--neutral-300)) 100%
+  );
+
+  /* Charts */
+  --color-chart-track:   hsl(var(--neutral-200));
+  --color-chart-cursor:  hsl(var(--neutral-300));
+  --color-chart-neutral: hsl(var(--neutral-300));
+}

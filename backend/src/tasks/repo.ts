@@ -2,6 +2,7 @@ import { and, asc, desc, eq, ne, sql } from "drizzle-orm";
 import { db } from "../db/client";
 import { tasks, type TaskStatus } from "../db/schema";
 import { ensureProject, getProjectForOrg } from "../projects/repo";
+import { isUuid } from "../util/uuid";
 
 // ---------------------------------------------------------------------------
 // Tasks data access. Every function is ORG-SCOPED and fail-closed: a cross-org
@@ -175,6 +176,8 @@ export async function listTaskPageForOrg(
 
 /** Org-scoped fetch - a cross-org (or missing) id resolves to null. */
 export async function getTaskForOrg(orgId: string, id: string): Promise<TaskRecord | null> {
+  // A malformed id cannot match a row; answer not found without asking Postgres to cast it.
+  if (!isUuid(id)) return null;
   const [row] = await db
     .select()
     .from(tasks)
@@ -191,6 +194,7 @@ export async function updateTask(
   id: string,
   patch: UpdateTaskPatch,
 ): Promise<TaskRecord | null> {
+  if (!isUuid(id)) return null;
   const set: Partial<typeof tasks.$inferInsert> = { updatedAt: new Date() };
   if (patch.title !== undefined) set.title = patch.title;
   if (patch.body !== undefined) set.body = patch.body;
@@ -207,6 +211,7 @@ export async function updateTask(
 
 /** Delete a task (org-scoped). Returns the deleted id, or null if not found. */
 export async function deleteTask(orgId: string, id: string): Promise<string | null> {
+  if (!isUuid(id)) return null;
   const [row] = await db
     .delete(tasks)
     .where(and(eq(tasks.id, id), eq(tasks.orgId, orgId)))

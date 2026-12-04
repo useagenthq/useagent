@@ -1,6 +1,6 @@
 ---
 title: Platform and integrations API
-description: GitHub repos and pulls, user provider connections, tenant integrations, Slack ingress, the dashboard, and fleet usage.
+description: GitHub repos and pulls, user provider connections, tenant integrations, Slack ingress, the dashboard, fleet usage, and fleet batches.
 sidebar:
   label: Platform
   order: 8
@@ -33,22 +33,26 @@ Values are encrypted at rest and write-only over HTTP.
 | --- | --- | --- | --- |
 | GET | `/api/provider-connections` | List the current user's connections. | `{connections}`. |
 | GET | `/api/provider-connections/:provider` | Get one provider connection. | Query `authMethod` (optional). `400 unknown provider`/`unknown auth method`, `404 provider connection not found`. |
+| ANY | `/api/provider-connections/:provider` | Apply the sandbox-provider operator gate before the method-specific route. | Requests continue to the matching route after this access check. |
 | PUT | `/api/provider-connections/:provider/api-key` | Upsert an API-key connection (write-only). | Body: `apiKey` (required), `metadata`. `{connection}`. |
 | POST | `/api/provider-connections/:provider/revoke` | Revoke a provider connection. | Query `authMethod` (required for `openai`). `404 provider connection not found`. |
 | POST | `/api/provider-connections/openai/chatgpt-oauth/start` | Start the managed Codex ChatGPT OAuth (device-code). | `{login}`. |
 | GET | `/api/provider-connections/openai/chatgpt-oauth/status` | Poll the managed Codex login. | `{status}`. |
+| GET | `/api/provider-connections/openai/chatgpt-oauth/limits` | Read the connected ChatGPT account's rolling usage windows. | `{limits}`; `limits` is `null` when no ChatGPT account is connected. |
 | POST | `/api/provider-connections/openai/chatgpt-oauth/cancel` | Cancel an in-flight login. | Body: `loginId` (required). |
 | POST | `/api/provider-connections/openai/chatgpt-oauth/revoke` | Revoke the managed Codex connection. | `404 provider connection not found`. |
 
 ## Integrations
 
-Tenant-owned SaaS connections behind a provider-neutral lifecycle. The OAuth
-callback landing is public (authenticated by the OAuth `state`); every other route
-is user-scoped, and the `/org` variants require an org admin.
+Tenant-owned SaaS connections behind a provider-neutral lifecycle. Only the two
+Slack OAuth callback paths are public and authenticated by the OAuth `state`;
+other providers require the org session. Every other route is user-scoped, and
+the `/org` variants require an org admin.
 
 | Method | Path | Description | Notes |
 | --- | --- | --- | --- |
-| GET | `/api/integrations/callback/:provider` | Public OAuth callback landing; completes the connect and redirects into the frontend. | Public (state-authenticated). `303` to the frontend on success or `/settings?integration=error` on failure. |
+| GET | `/api/integrations/callback/:provider` | Complete a provider OAuth callback and redirect into the frontend. | The Slack path is public and state-authenticated; other providers require the org session. Returns `303` on success or redirects to `/settings?integration=error` on failure. |
+| GET | `/api/integrations/:provider/callback` | Complete a provider OAuth callback using the alternate callback path. | The Slack path is public and state-authenticated; other providers require the org session. |
 | GET | `/api/integrations` | List integrations for the current org and user. | `{integrations}`. |
 | POST | `/api/integrations/:provider/connect` | Start a user-owned connect flow. | Body: `returnTo` (default `/settings#integrations`). |
 | POST | `/api/integrations/:provider/connect/org` | Start an org-owned connect flow. | Org-admin. Body: `returnTo`. |
@@ -64,11 +68,55 @@ Public and Slack-signature authenticated. See [Slack](/channels/slack).
 | --- | --- | --- | --- |
 | POST | `/api/slack/events` | The Slack Events-API receiver. | Verifies the request signature, answers `url_verification` with `{challenge}`, and ACKs `event_callback` immediately (`200`) while processing async. `404` when the adapter is disabled, `401 invalid_signature`. |
 
+## Runners
+
+Org-session scoped machine enrollment and local-execution policy.
+
+| Method | Path | Description | Notes |
+| --- | --- | --- | --- |
+| GET | `/api/runners` | List the org's enrolled machines and their current status. | Returns an array with platform, version, capacity and owner details. |
+| POST | `/api/runners/enrol` | Enroll a machine for the signed-in user. | Body: `name` and `platform`. Returns `201 {runnerId, token}`. |
+| GET | `/api/runners/policy` | Read the org's local-execution policy. | Returns the local execution and login switches. |
+| PUT | `/api/runners/policy` | Update the org's local-execution policy. | Org-admin. Body fields are optional booleans. |
+| DELETE | `/api/runners/:id` | Revoke an enrolled machine. | The machine owner or an org admin may revoke it. |
+
+## Team
+
+Workspace membership views used by the team settings and access-request flows.
+
+| Method | Path | Description | Notes |
+| --- | --- | --- | --- |
+| GET | `/api/team/invitations` | List pending, unexpired invitations for the active workspace. | Returns at most 200 invitations. |
+| GET | `/api/team/access-requests` | List open Slack access requests for a workspace. | Org-admin. Query `organizationId` to select another managed workspace. |
+| POST | `/api/team/access-requests/:id/:answer` | Allow or deny an open Slack access request. | `:answer` is `allow` or `deny`. Allowing may require the person's email address. |
+| GET | `/api/team/workspaces` | List every workspace the signed-in user belongs to. | Returns roles, member counts and the active workspace id. |
+
+## Usage and sandbox settings
+
+Member usage snapshots and operator-only sandbox selection.
+
+| Method | Path | Description | Notes |
+| --- | --- | --- | --- |
+| GET | `/api/spend` | Read the signed-in member's settled spend against their allowance. | Returns the values shown in the composer and usage settings. |
+| GET | `/api/sandbox-minutes` | Read the signed-in member's settled sandbox minutes against their cap. | Usage spans every workspace the member belongs to. |
+| GET | `/api/sandbox-preference` | Read the operator's preferred sandbox provider for new sandboxes. | Operator-only. Returns the stored preference, default and enabled providers. |
+| PUT | `/api/sandbox-preference` | Set or clear the operator's preferred sandbox provider. | Operator-only. Body: `provider`, set to an enabled provider kind or `null`. |
+
+## Lab and operator access
+
+Access checks and deployment details for restricted product views.
+
+| Method | Path | Description | Notes |
+| --- | --- | --- | --- |
+| GET | `/api/lab/access` | Check whether the signed-in user may open the experimental Lab UI. | Returns `403 lab_not_allowed` when access is denied. |
+| GET | `/api/operator/access` | Check whether the signed-in user has deployment-operator access. | Operator-only. |
+| GET | `/api/operator/sandbox` | Read the deployment's sandbox provider details. | Operator-only. |
+
 ## Dashboard
 
 | Method | Path | Description | Notes |
 | --- | --- | --- | --- |
-| GET | `/api/dashboard/summary` | Org run/skill/knowledge stats plus daily and weekly series. | `{stats, counts, daily, weekly, settlement_history_from, timezone}` over customer-visible runs. |
+| GET | `/api/dashboard/summary` | Org run/skill/knowledge stats plus daily and weekly series. Optional `tz` accepts IANA Area/Location names and defaults to UTC. | Returns `{stats, counts, daily, weekly, settlement_history_from, timezone}` over customer-visible runs, or `400 {"error":"timezone must be a valid IANA name"}`. |
 
 ## Fleet
 
@@ -78,3 +126,120 @@ Real "Limits" numbers. Org-scoped; the Daytona key stays server-side.
 | --- | --- | --- | --- |
 | GET | `/api/fleet` | Today's per-model token/cost/run burn plus the live sandbox footprint. | `{...modelBurn, machine}`. |
 | GET | `/api/fleet/capacity` | Durable queue and capacity visibility. | Active sandboxes vs limit, queued backlog vs the durable ceiling, global capacity health. |
+
+### Fleet batches
+
+Fleet batches accept an ordered group of tasks atomically and return the current
+state of each child run. Both routes accept an org API key in `Authorization:
+Bearer uak_...`.
+
+| Method | Path | Description | Notes |
+| --- | --- | --- | --- |
+| POST | `/api/fleet/batches` | Accept 1 to 20 tasks as one durable batch. | Requires `Idempotency-Key`. Returns `201` when created or `200` for an exact replay. |
+| GET | `/api/fleet/batches/:id` | Read one org-owned batch and its ordered child runs. | Returns the same response shape with `replayed: false`. |
+
+`FLEET_BATCH_ROLLOUT` controls both routes. `off`, an unset value, or an unknown
+value returns `404` for both. `read` permits GET, but POST returns `403
+fleet_batch_write_disabled`. `write` permits both.
+
+POST trims the `Idempotency-Key`, then requires 1 to 512 characters. Keys
+starting with `bot-handoff:`, `bot-handoff-followup:`, or `cancel:` are
+reserved. Keys are unique across the org. A replay returns the existing batch
+with `200` and `replayed: true` only when the same user sends the same normalized
+tasks with the same key. Reuse by another org member, or reuse with different
+normalized tasks, returns `409 {error: "idempotency_key_reused"}`.
+
+The JSON body has one `tasks` array with 1 to 20 items. Each item may contain
+only these fields:
+
+| Field | Required | Value |
+| --- | --- | --- |
+| `prompt` | Yes | A non-empty string, trimmed before validation. |
+| `engine` | No | A known engine id. The value is not trimmed. An unknown value is `400 invalid_batch_task`. A known disabled engine is `403 engine_not_enabled`; a known engine that is not ready is `403 engine_not_ready`. |
+| `model` | No | A non-empty string, trimmed before validation. Null or an empty string uses the engine default. |
+| `repos` | No | An array of non-empty repository strings, each trimmed before validation. Values must be unique after trimming. Defaults to `[]`. |
+
+Any other top-level or task key is rejected. Task validation and engine, model,
+provider, and resource checks report the zero-based task `index` when the error
+belongs to one item.
+
+When `engine` is omitted, null, or the empty string, development mode selects
+`mock`. Otherwise the server uses `DEFAULT_RUN_ENGINE` only when it names a
+ready user-facing engine. If neither applies, POST returns `400 {error: "engine
+is required", index}`.
+
+Idempotency-key failures include a stable code and message:
+
+| Error | Message |
+| --- | --- |
+| `idempotency_key_required` | `Send an Idempotency-Key header with a unique value for this request, such as a UUID, and reuse it only to retry the same request. It can be up to 512 characters.` |
+| `reserved_idempotency_key` | `Idempotency keys that start with bot-handoff:, bot-handoff-followup: or cancel: are reserved. Use a different key.` |
+| `idempotency_key_invalid` | `Send an Idempotency-Key header of 1 to 512 characters.` |
+
+| Status | Meaning |
+| --- | --- |
+| `200` | An exact POST replay. The response has `replayed: true`. GET also returns `200`, with `replayed: false`. |
+| `201` | A new batch was accepted. The response has `replayed: false`. |
+| `400` | Malformed JSON is `{error: "invalid JSON body"}`. Other errors include the three idempotency-key errors and messages above, `invalid_batch_body`, `batch_size_must_be_1_to_20`, `invalid_batch_task`, `engine is required`, `model_not_allowed`, and resource diagnostic codes. Per-task errors include `index`. |
+| `401` | An unknown or revoked API key is `{error: "unauthorized"}`. POST can return `{error: "authenticated_user_required"}` after its key and body validation if authentication supplied no user. |
+| `402` | A spend or sandbox-minutes allowance is exhausted. The body is `{error: "spend_allowance_exceeded", message, spent, allowance}` or `{error: "sandbox_minutes_exceeded", message, used, cap}`. |
+| `403` | POST is disabled in `read` mode (`fleet_batch_write_disabled`), a known engine is disabled (`engine_not_enabled`) or not ready (`engine_not_ready`), or a task's model provider or resource is unavailable. Per-task errors include `index`. |
+| `404` | Rollout off returns `{error: "not_found"}`. GET with a malformed, missing, or other-org batch id returns `{error: "fleet_batch_not_found"}`. |
+| `409` | The org-wide key was already used by another user or for different normalized tasks: `{error: "idempotency_key_reused"}`. |
+| `429` | Accepting every task atomically would exceed the org's durable queue ceiling: `{error: "fleet_queue_full", retryable: true, limit}`. Wait for queue slots or send a smaller batch. |
+| `503` | Run admission is closed during a release: `{error: "run_admission_closed", retryable: true, message}`. |
+
+```bash
+curl -X POST "$USEAGENT_BASE_URL/api/fleet/batches" \
+  -H "Authorization: Bearer uak_..." \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: docs-fleet-batch-001" \
+  --data '{
+    "tasks": [
+      {
+        "prompt": "Review the API documentation for missing fleet details.",
+        "repos": ["useagenthq/useagent"]
+      }
+    ]
+  }'
+```
+
+Trimmed `201` response:
+
+```json
+{
+  "batch_id": "b6edc9ce-8133-4f71-9102-fb18e79a3045",
+  "replayed": false,
+  "status": "queued",
+  "created_at": "2026-12-01T20:00:00.000Z",
+  "counts": {
+    "total": 1,
+    "queued": 1,
+    "running": 0,
+    "completed": 0,
+    "failed": 0,
+    "deleted": 0
+  },
+  "runs": [
+    {
+      "ordinal": 0,
+      "run_id": "c47600d8-a6e5-45f7-a9a2-29f51ca83721",
+      "status": "queued",
+      "queue": {
+        "state": "queued",
+        "reason": null
+      }
+    }
+  ]
+}
+```
+
+Child run `status` is `queued`, `running`, `completed`, `failed`, or `deleted`.
+`queue` is null when the run has no admission row. Otherwise `queue.state` is
+`queued`, `leased`, `running`, `completed`, `failed`, or `canceled`, and
+`queue.reason` is null or `global_limit`, `org_limit`, `provider_capacity`,
+`invalid_request`, or `lease_expired`.
+
+The batch-level `status` is `failed` if any child is failed or deleted,
+`completed` when every child is completed, `running` if any child is running,
+and `queued` otherwise.

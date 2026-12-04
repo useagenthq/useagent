@@ -210,7 +210,7 @@ export function GithubImportSection({
 
       {scanError && (
         <p className="mt-3 text-caption-1-regular text-text-error-primary">
-          Could not scan {repo}. Check the backend and try again.
+          Could not scan {repo}. Try again in a moment.
         </p>
       )}
 
@@ -281,7 +281,7 @@ export function GithubImportSection({
             </Button>
             {importError && (
               <p className="text-caption-1-regular text-text-error-primary">
-                Import failed. Check the backend and try again.
+                Could not import the selected skills. Try again in a moment.
               </p>
             )}
           </div>

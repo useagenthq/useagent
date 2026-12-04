@@ -81,6 +81,14 @@ test("the rail row keeps the mark alone but says the same thing on hover", () =>
   expect(html).not.toContain("<span");
   expect(html).toContain(PINWHEEL);
   expect(html).toContain('title="Slack DM from Sundar. The link opens only for them"');
+  expect(html).toContain("outline-hidden");
+  expect(html).not.toContain("outline-none");
+  expect(html).toContain("hover:bg-background-secondary-hover");
+  expect(html).toContain("focus-visible:bg-background-secondary-hover");
+  expect(html).toContain("focus-visible:text-text-primary");
+  expect(html).toContain("focus-visible:ring-2");
+  expect(html).toContain("focus-visible:ring-inset");
+  expect(html).toContain("focus-visible:ring-border-focus-ring");
 });
 
 test("no link is rendered without a permalink or for a thread typed in the product", () => {

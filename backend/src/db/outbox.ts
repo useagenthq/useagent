@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import { db } from "./client";
+export { backoffAt, backoffDelayMs, type BackoffPolicy } from "./outbox-policy";
 
 // ---------------------------------------------------------------------------
 // Shared transactional-outbox primitive.
@@ -40,23 +41,6 @@ export interface OutboxTable {
   readonly claimed: string;
   /** Terminal failure state. */
   readonly dead: string;
-}
-
-/** Exponential-backoff schedule: delay = min(baseMs*2^attempt, maxMs), optionally
- *  spread by +/- `jitter` (0..1) of the delay to avoid a retry thundering herd. */
-export interface BackoffPolicy {
-  readonly baseMs: number;
-  readonly maxMs: number;
-  readonly jitter?: number;
-}
-
-/** Next retry time for `attempt`: exponential backoff capped at maxMs. Pure (and
- *  deterministic) unless a `jitter` fraction is set - the three migrated domains
- *  omit it, so this is exactly `now + min(baseMs*2^attempt, maxMs)`. */
-export function backoffAt(policy: BackoffPolicy, now: number, attempt: number): Date {
-  const delay = Math.min(policy.baseMs * 2 ** attempt, policy.maxMs);
-  if (!policy.jitter) return new Date(now + delay);
-  return new Date(now + delay + delay * policy.jitter * (Math.random() * 2 - 1));
 }
 
 /** Whether the NEXT failure dead-letters the row: attempt+1 has reached the cap.

@@ -136,20 +136,56 @@ describe("Markdown links", () => {
     }
   });
 
-  test("keeps HTTPS and canonical artifact images renderable", () => {
-    for (const src of ["https://cdn.example.com/chart.png", "/api/artifacts/a1/content"]) {
+  test("loads the files this app stores at once", () => {
+    for (const src of [
+      "/api/artifacts/0b6f6f2e-6c64-4f1e-9d3c-1d2f3a4b5c6d/content",
+      "/api/uploads/7c1e2d3f-4a5b-4c6d-8e9f-0a1b2c3d4e5f/content",
+    ]) {
       const html = renderToStaticMarkup(<Markdown>{`![Chart](${src})`}</Markdown>);
       expect(html).toContain(`<img src="${src}"`);
       expect(html).toContain('alt="Chart"');
     }
   });
 
-  test("keeps relative wiki links and images renderable outside a session", () => {
+  test("waits for the reader on any other path of this app, such as a sandbox preview that can redirect anywhere", () => {
+    for (const src of [
+      "/api/port-proxy/thread-1/3000/chart.png",
+      "/api/desktop-proxy/thread-1/view/cap/x.png",
+      "/api/port%2Dproxy/thread-1/3000/chart.png",
+      "/api/./port-proxy/thread-1/3000/chart.png",
+      "../api/port-proxy/thread-1/3000/chart.png",
+      "/api/artifacts/../port-proxy/thread-1/3000/chart.png",
+      "/api/artifacts/0b6f6f2e-6c64-4f1e-9d3c-1d2f3a4b5c6d/content/../../x",
+      "/_next/image?url=%2Fapi%2Fport-proxy%2Fx&w=64&q=75",
+      "docs/diagram.svg",
+    ]) {
+      const html = renderToStaticMarkup(<Markdown>{`![Chart](${src})`}</Markdown>);
+      expect([src, html.includes("<img"), html.includes("Show image from this site")]).toEqual([src, false, true]);
+    }
+  });
+
+  test("fetches nothing from another host until the reader asks", () => {
+    for (const [src, host] of [
+      ["https://cdn.example.com/chart.png?q=the+secret", "cdn.example.com"],
+      ["//cdn.example.com/chart.png", "cdn.example.com"],
+      ["http://leak.example.net:8080/x.png", "leak.example.net:8080"],
+    ] as const) {
+      const html = renderToStaticMarkup(<Markdown>{`![Chart](${src})`}</Markdown>);
+      expect(html).not.toContain("<img");
+      expect(html).not.toContain('rel="preload"');
+      expect(html).not.toContain(src);
+      expect(html).toContain(`Show image from ${host}`);
+      expect(html).toContain(`aria-label="Show image &quot;Chart&quot; from ${host}"`);
+    }
+  });
+
+  test("keeps relative wiki links outside a session; their images wait for the reader", () => {
     const html = renderToStaticMarkup(
       <Markdown>{"[README](README.md)\n\n![Diagram](docs/diagram.svg)"}</Markdown>,
     );
     expect(html).toContain('href="README.md"');
-    expect(html).toContain('<img src="docs/diagram.svg"');
+    expect(html).not.toContain("<img");
+    expect(html).toContain("Show image from this site");
   });
 
   test("blocks explicit filesystem links and images outside a session", () => {
@@ -192,6 +228,15 @@ describe("Markdown links", () => {
       expect(html).toContain("Open report");
       expect(html).not.toContain("<a");
       expect(html).not.toContain(href);
+    }
+  });
+
+  test("links without fetching a favicon from the linked host", () => {
+    for (const md of ["[Docs](https://the-secret.example.com/docs/)", "[Router](http://192.168.1.1/)"]) {
+      const html = renderToStaticMarkup(<Markdown>{md}</Markdown>);
+      expect(html).toMatch(/<a href="https?:\/\/(the-secret\.example\.com\/docs\/|192\.168\.1\.1\/)"/);
+      expect(html).not.toContain("<img");
+      expect(html).not.toContain("favicon.ico");
     }
   });
 
@@ -315,6 +360,15 @@ describe("Markdown mermaid blocks", () => {
     expect(html).toContain("graph TD");
     expect(html).toContain(">Mermaid<");
     expect(html).toContain("Copy");
+  });
+
+  test("a diagram renders only when the reader asks, whatever its source names", () => {
+    for (const code of ['graph TD\n  A@{ img: "/api/port-proxy/t/3000/x.png" }', "graph TD\n  A --> B"]) {
+      const html = renderToStaticMarkup(<Markdown>{`\`\`\`mermaid\n${code}\n\`\`\``}</Markdown>);
+      expect(html).toContain("Show diagram");
+      expect(html).toContain("graph TD");
+      expect(html).not.toContain("mermaid-diagram-");
+    }
   });
 
   test("picks the mermaid palette that follows the app theme", () => {

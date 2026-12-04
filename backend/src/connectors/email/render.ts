@@ -1,6 +1,7 @@
 // Pure rendering of a completed run into an email digest. Kept separate from the
 // transport (delivery) and renderer (event accumulation) so the payload shape is
 // unit-testable without a bus, a DB, or SMTP.
+import { truncate } from "../../util/truncate";
 
 /** One accumulated trace line (a tool call or a thinking beat), in order. */
 export interface RenderedLine {
@@ -23,10 +24,6 @@ export interface RenderEmailInput {
 export interface RenderedEmail {
   subject: string;
   text: string;
-}
-
-function truncate(s: string, n: number): string {
-  return s.length <= n ? s : `${s.slice(0, n - 1).trimEnd()}…`;
 }
 
 /** Render the summary + steps digest for a completed run. */

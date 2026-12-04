@@ -375,12 +375,13 @@ export async function listArtifactPageForOrg(input: {
   };
 }
 
-/** Every artifact of one run, newest first, with only the columns an archive
- * reads. Not capped: the archive bounds the total bytes it will read, so no
- * file is left out silently. */
+/** Up to `limit` artifacts of one run, newest first, with only the columns an
+ * archive reads. The archive asks for one more than it accepts, so it can
+ * refuse a run with too many files instead of leaving any out. */
 export async function listRunArtifactFilesForOrg(input: {
   readonly orgId: string;
   readonly runId: string;
+  readonly limit: number;
 }): Promise<Pick<ArtifactRecord, "name" | "sizeBytes" | "storageKey">[]> {
   return db
     .select({
@@ -390,5 +391,6 @@ export async function listRunArtifactFilesForOrg(input: {
     })
     .from(artifacts)
     .where(and(eq(artifacts.orgId, input.orgId), eq(artifacts.runId, input.runId)))
-    .orderBy(desc(artifacts.createdAt));
+    .orderBy(desc(artifacts.createdAt))
+    .limit(input.limit);
 }

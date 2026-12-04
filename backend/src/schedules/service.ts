@@ -11,12 +11,15 @@ import {
 import { unknownRepos } from "../github/repos";
 import {
   engineModelReadyForDispatch,
+  engineReadyForDispatch,
   engineResolutionErrorBody,
+  modelRefusalFor,
+  modelProviderReadyForEngine,
+  modelProviderReadinessErrorBody,
   resolveAcceptedEngine,
   USER_FACING_ENGINES,
 } from "../runs/engine-readiness";
-import { defaultModelForEngine, isModelAllowedForEngine } from "../runs/model-policy";
-import { modelOfferedToUser } from "../provider-gateway/provider-accounts";
+import { defaultModelForEngine } from "../runs/model-policy";
 import { publishOrgChange, type OrgChange } from "../runs/org-signals";
 import { automationSlackConfigError } from "../slack/automation";
 import {
@@ -26,9 +29,7 @@ import {
 } from "../skills/pins";
 import { resolveSkillSelection } from "../skills/repo";
 import { RunIntakeError } from "../resources/run-intake";
-import { RunAdmissionClosedError } from "../commands";
-import { SpendAllowanceExceededError } from "../runs/spend";
-import { SandboxMinutesExceededError } from "../runs/sandbox-minutes";
+import { runStartRefusalResponse } from "../runs/start-refusal";
 import { BotsDisabledError } from "../bots/rollout";
 import { RoutineOwnerError } from "../bots/owner";
 import { asOrgAdmin } from "../provider-connections/repo";
@@ -94,11 +95,15 @@ function publishAutomationChange(orgId: string, change: AutomationChange): void 
 }
 
 export class ScheduleServiceError extends Error {
-  readonly status: 400 | 402 | 403 | 404 | 409 | 413 | 503;
+  readonly status: 400 | 402 | 403 | 404 | 409 | 413 | 429 | 503;
   readonly body: Record<string, unknown>;
 
-  constructor(status: 400 | 402 | 403 | 404 | 409 | 413 | 503, body: Record<string, unknown>) {
-    super(String(body.error ?? "schedule_error"));
+  constructor(
+    status: 400 | 402 | 403 | 404 | 409 | 413 | 429 | 503,
+    body: Record<string, unknown>,
+    cause?: unknown,
+  ) {
+    super(String(body.error ?? "schedule_error"), { cause });
     this.status = status;
     this.body = body;
   }
@@ -224,23 +229,38 @@ function resolveDraftEngine(rawEngine: unknown): EngineId {
   return rawEngine as EngineId;
 }
 
-function assertModelAllowed(engine: EngineId, model: string): void {
-  if (!isModelAllowedForEngine(engine, model)) {
-    throw new ScheduleServiceError(400, { error: "model_not_allowed", engine, model });
-  }
+async function assertModelAllowed(engine: EngineId, model: string, userId: string | null): Promise<void> {
+  const refusal = await modelRefusalFor(engine, model, userId);
+  if (refusal) throw new ScheduleServiceError(400, refusal);
 }
 
-/** A provider PROVIDER_ACCOUNTS withholds from the schedule's owner is no model for it, the same answer as above. */
-async function assertModelOffered(engine: EngineId, model: string, userId: string | null): Promise<void> {
-  if (!(await modelOfferedToUser(engine, model, userId))) {
-    throw new ScheduleServiceError(400, { error: "model_not_allowed", engine, model });
+/** Refuses an automation that cannot run now, with the reason in words.
+ *  Callers check the model is allowed first (assertModelAllowed). */
+export function assertDispatchReady(
+  engine: EngineId,
+  model: string,
+  env: Record<string, string | undefined> = process.env,
+): void {
+  if (!engineReadyForDispatch(engine, env)) {
+    const resolved = resolveAcceptedEngine(engine, env);
+    if (!resolved.ok) {
+      const body = engineResolutionErrorBody(resolved);
+      throw new ScheduleServiceError(resolved.status, {
+        ...body,
+        model,
+        message: body.message ?? "This automation's engine cannot run on this server. Pick another engine, then try again.",
+      });
+    }
+  } else if (!modelProviderReadyForEngine(engine, model, env)) {
+    throw new ScheduleServiceError(403, modelProviderReadinessErrorBody(engine, model, env));
   }
-}
-
-function assertDispatchReady(engine: EngineId, model: string): void {
-  assertModelAllowed(engine, model);
-  if (!engineModelReadyForDispatch(engine, model)) {
-    throw new ScheduleServiceError(403, { error: "engine_model_not_ready", engine, model });
+  if (!engineModelReadyForDispatch(engine, model, env)) {
+    throw new ScheduleServiceError(403, {
+      error: "engine_model_not_ready",
+      engine,
+      model,
+      message: "Pick another engine or model for this automation, or check Settings, then try again.",
+    });
   }
 }
 
@@ -310,8 +330,7 @@ export async function createScheduleForOrg(
   // enforced at enable and by the shared command lane at execution time.
   const engine = resolveDraftEngine(body.engine);
   const model = textField(body, "model") || defaultModelForEngine(engine);
-  assertModelAllowed(engine, model);
-  await assertModelOffered(engine, model, identity.userId);
+  await assertModelAllowed(engine, model, identity.userId);
   const skill = await parseSkillPin(identity.orgId, body.skill);
   const repos = (await parseRepos(identity.orgId, body)) ?? [];
   const tags = stringArrayField(body, "tags") ?? [];
@@ -505,8 +524,7 @@ async function updateSchedulePatch(
     if (!current) throw new ScheduleServiceError(404, { error: "schedule not found" });
     const engine = patch.engine ?? current.engine;
     const model = patch.model ?? current.model;
-    assertModelAllowed(engine, model);
-    await assertModelOffered(engine, model, current.userId);
+    await assertModelAllowed(engine, model, current.userId);
     const remainsEnabled = patch.enabled ?? current.enabled;
     if (remainsEnabled) {
       assertDispatchReady(engine, model);
@@ -601,11 +619,8 @@ async function fireSchedule(
         { error: error.code, ...error.diagnostic },
       );
     }
-    if (error instanceof RunAdmissionClosedError) {
-      throw new ScheduleServiceError(503, error.body);
-    }
-    if (error instanceof SpendAllowanceExceededError) throw new ScheduleServiceError(402, error.body);
-    if (error instanceof SandboxMinutesExceededError) throw new ScheduleServiceError(402, error.body);
+    const refusal = runStartRefusalResponse(error);
+    if (refusal) throw new ScheduleServiceError(refusal.status, refusal.body, error);
     throw error;
   }
   const { runId, firingRecorded } = fired;

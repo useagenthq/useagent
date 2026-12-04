@@ -1,11 +1,40 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { THEME_OPTIONS } from "../shell/theme-menu";
 
 type TokenMap = Record<string, string>;
 
-const globals = readFileSync(new URL("../../app/globals.css", import.meta.url), "utf8");
-const themeCss = readFileSync(new URL("../../styles/theme.css", import.meta.url), "utf8");
-const readSource = (rel: string): string => readFileSync(new URL(`../../${rel}`, import.meta.url), "utf8");
+const fixtureRoot = process.env.THEME_TOKENS_FIXTURE_ROOT;
+const fixtureUrl = (rel: string): URL =>
+  fixtureRoot ? pathToFileURL(resolve(fixtureRoot, rel)) : new URL(`../../${rel}`, import.meta.url);
+export const THEME_FILES = [
+  "light",
+  "dark",
+  "dusk",
+  "aura",
+  "harbor",
+  "phosphor",
+  "sakura",
+  "slate",
+  "ember",
+  "neobrutal",
+  "phosphor-light",
+  "sakura-night",
+] as const;
+const themeFiles = THEME_FILES.map((theme) => ({
+  theme,
+  source: readFileSync(fixtureUrl(`styles/themes/${theme}.css`), "utf8"),
+}));
+const globalsBase = readFileSync(fixtureUrl("app/globals.css"), "utf8");
+const globals = [
+  ...themeFiles.map(({ source }) => source),
+  globalsBase,
+].join("\n");
+const themeCss = readFileSync(fixtureUrl("styles/theme.css"), "utf8");
+const tailwindThemeCss = readFileSync(fixtureUrl("node_modules/tailwindcss/theme.css"), "utf8");
+const readSource = (rel: string): string => readFileSync(fixtureUrl(rel), "utf8");
 
 const extractBlock = (selector: string, source = globals): string => {
   const start = source.indexOf(selector);
@@ -68,6 +97,8 @@ const resolveToken = (tokens: TokenMap, name: string): string => {
 const lightTokens = parseTokens(extractBlock(":root,"));
 const darkTokens = parseTokens(extractBlock(".dark {"));
 const duskTokens = parseTokens(extractBlock(".dusk {"));
+const tailwindPrimitives = parseTokens(extractBlock("@theme default", tailwindThemeCss));
+const themePrimitives = parseTokens(extractBlock("\n@theme {", themeCss));
 // theme.css opens with a comment that quotes these selectors, so anchor at line start.
 const lightSemantic = parseTokens(extractBlock("\n:root {", themeCss));
 const darkSemantic = parseTokens(extractBlock("\n.dark {", themeCss));
@@ -97,7 +128,157 @@ const expectSharedDarkRuleIncludesDusk = (darkSelector: string, duskSelector: st
   expect(extractSelectorList(darkSelector)).toContain(duskSelector);
 };
 
+/** The light themes in the theme menu. Every other theme there is dark, so a theme
+ *  added to THEME_OPTIONS is checked as dark unless it is listed here. */
+const LIGHT_THEMES = new Set(["light", "phosphor-light", "sakura", "neobrutal"]);
+
+const darkThemeSelectors = (): string[] => {
+  const values: string[] = THEME_OPTIONS.map((theme) => theme.value);
+  for (const light of LIGHT_THEMES) expect(values).toContain(light);
+  return values.filter((value) => !LIGHT_THEMES.has(value)).map((value) => `.${value}`);
+};
+
+const tokensForDarkTheme = (selector: string): TokenMap => {
+  const blocks = extractBlocks(`${selector} {`).map(parseTokens);
+  const ramp = blocks.find((tokens) => tokens["--neutral-50"]);
+  if (!ramp) throw new Error(`missing ${selector} ramp`);
+  return {
+    ...tailwindPrimitives,
+    ...themePrimitives,
+    ...lightSemantic,
+    ...(selector === ".dark" ? darkSemantic : {}),
+    ...ramp,
+    ...componentOverlay(`${selector} {`),
+  };
+};
+
+const namedOverlaySelectors = (): string[] => {
+  const themeValues = new Set(THEME_OPTIONS.map((theme) => theme.value));
+  return [...globals.matchAll(/^\.([\w-]+) \{$/gm)]
+    .map((match) => match[1])
+    .filter((value): value is string => Boolean(value) && value !== "dark" && themeValues.has(value))
+    .filter((value, index, values) => values.indexOf(value) === index)
+    .filter((value) =>
+      extractBlocks(`.${value} {`)
+        .map(parseTokens)
+        .some((tokens) => tokens["--color-text-tertiary"]),
+    )
+    .map((value) => `.${value}`);
+};
+
+const tokensForTheme = (selector: ":root" | string): TokenMap => {
+  if (selector === ":root") {
+    return {
+      ...tailwindPrimitives,
+      ...themePrimitives,
+      ...lightTokens,
+      ...lightSemantic,
+    };
+  }
+  return tokensForDarkTheme(selector);
+};
+
 describe("shared theme tokens", () => {
+  test("every theme token file exists and contributes its token blocks", () => {
+    expect(themeFiles).toHaveLength(THEME_FILES.length);
+    expect(THEME_FILES.toSorted()).toEqual(
+      THEME_OPTIONS.map(({ value }) => value).toSorted(),
+    );
+    expect(
+      [...globalsBase.matchAll(/@import '\.\.\/styles\/themes\/([\w-]+)\.css';/g)].map(
+        (match) => match[1],
+      ),
+    ).toEqual([...THEME_FILES]);
+    for (const { theme, source } of themeFiles) {
+      expect(source.length, `${theme}.css must not be empty`).toBeGreaterThan(0);
+      const selector = theme === "light" ? ":root" : `.${theme}`;
+      expect(source.match(new RegExp(`${selector.replace(".", "\\.")}\\s*[,\\{]`, "g"))?.length ?? 0, `${theme}.css blocks`).toBeGreaterThanOrEqual(1);
+      if (theme !== "light") {
+        expect(source.match(new RegExp(`\\.${theme}\\s*\\{`, "g"))?.length ?? 0, `${theme}.css ramp and overlay`).toBeGreaterThanOrEqual(2);
+      }
+    }
+    expect(themeFiles[0]?.source).toContain(":root,\n  .theme-light {");
+  });
+
+  test("ghost buttons stay unfilled and readable in every theme", () => {
+    const namedOverlays = namedOverlaySelectors();
+    const ghostTokens = {
+      "--color-button-ghost-background": "transparent",
+      "--color-button-ghost-hover":
+        "color-mix(in srgb, var(--color-text-primary) 12%, transparent)",
+      "--color-button-ghost-active":
+        "color-mix(in srgb, var(--color-text-primary) 20%, transparent)",
+      "--color-button-ghost-disabled": "transparent",
+      "--color-button-ghost-foreground": "var(--color-text-secondary)",
+      "--color-button-ghost-disabled-foreground": "var(--color-text-disabled)",
+    } as const;
+    expect(namedOverlays.length).toBeGreaterThan(0);
+    expect(namedOverlays.toSorted()).toEqual(
+      THEME_OPTIONS.map((theme) => theme.value)
+        .filter((value) => value !== "light" && value !== "dark")
+        .map((value) => `.${value}`)
+        .toSorted(),
+    );
+
+    for (const selector of [".dark", ...namedOverlays]) {
+      const overlay = componentOverlay(`${selector} {`);
+      for (const [token, value] of Object.entries(ghostTokens)) {
+        expect(overlay[token], `${selector} must declare ${token}`).toBe(value);
+      }
+    }
+
+    for (const selector of [":root", ".dark", ...namedOverlays]) {
+      const tokens = tokensForTheme(selector);
+      expect(resolveToken(tokens, "--color-button-ghost-background"), selector).toBe(
+        "transparent",
+      );
+      expect(resolveToken(tokens, "--color-button-ghost-foreground"), selector).toBe(
+        resolveToken(tokens, "--color-text-secondary"),
+      );
+      expect(resolveToken(tokens, "--color-button-ghost-disabled"), selector).toBe(
+        "transparent",
+      );
+      expect(resolveToken(tokens, "--color-button-ghost-disabled-foreground"), selector).toBe(
+        resolveToken(tokens, "--color-text-disabled"),
+      );
+      expect(
+        opaqueColor(tokens, "--color-button-ghost-disabled-foreground"),
+        `${selector} disabled ghost must be dimmer than enabled`,
+      ).not.toBe(opaqueColor(tokens, "--color-button-ghost-foreground"));
+
+      const restingForeground = opaqueColor(tokens, "--color-button-ghost-foreground");
+      const interactiveForeground = opaqueColor(tokens, "--color-text-primary");
+      const hover = cssColor(tokens, "--color-button-ghost-hover");
+      const active = cssColor(tokens, "--color-button-ghost-active");
+      expect(hover.alpha, `${selector} hover alpha`).toBe(0.12);
+      expect(active.alpha, `${selector} active alpha`).toBe(0.2);
+
+      for (const surfaceToken of [
+        "--color-background-full",
+        "--color-background-primary-default",
+        "--color-background-secondary-default",
+      ]) {
+        const surface = opaqueColor(tokens, surfaceToken);
+        const hoverSurface = mix(hover.hex, hover.alpha, surface);
+        const activeSurface = mix(active.hex, active.alpha, surface);
+        expect(hoverSurface, `${selector} hover on ${surfaceToken}`).not.toBe(surface);
+        expect(activeSurface, `${selector} active on ${surfaceToken}`).not.toBe(hoverSurface);
+        expect(
+          contrast(restingForeground, surface),
+          `${selector} resting ghost foreground on ${surfaceToken}`,
+        ).toBeGreaterThanOrEqual(4.5);
+        expect(
+          contrast(interactiveForeground, hoverSurface),
+          `${selector} hover ghost foreground on ${surfaceToken}`,
+        ).toBeGreaterThanOrEqual(4.5);
+        expect(
+          contrast(interactiveForeground, activeSurface),
+          `${selector} active ghost foreground on ${surfaceToken}`,
+        ).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+
   test("light theme maps the achromatic neutral ramp through the legacy semantic tokens", () => {
     expect(lightTokens["--neutral-950"]).toBe("0 0% 3.92%");
     expect(lightTokens["--neutral-200"]).toBe("0 0% 92.16%");
@@ -267,6 +448,53 @@ describe("shared theme tokens", () => {
     }
   });
 
+  test("every dark theme keeps status chips and focus rings above their contrast floors", () => {
+    const selectors = darkThemeSelectors();
+    const failures: string[] = [];
+    expect(selectors.length).toBeGreaterThan(0);
+    for (const required of [".aura", ".slate", ".ember", ".sakura-night"]) {
+      expect(selectors).toContain(required);
+    }
+
+    for (const selector of selectors) {
+      expect(
+        extractBlocks(`${selector} {`).length,
+        `${selector} has no CSS block`,
+      ).toBeGreaterThan(0);
+      const tokens = tokensForDarkTheme(selector);
+      const raised = opaqueColor(tokens, "--color-background-primary-default");
+      const statusTextTokens = Object.keys(tokens).filter((token) =>
+        /^--color-status-[\w-]+-text$/.test(token),
+      );
+      expect(statusTextTokens.length, `${selector} has no status chip text tokens`).toBeGreaterThan(0);
+
+      for (const textToken of statusTextTokens) {
+        const backgroundToken = textToken.replace(/-text$/, "-background");
+        expect(tokens[backgroundToken], `${selector} lacks ${backgroundToken}`).toBeDefined();
+        const text = opaqueColor(tokens, textToken);
+        const fill = cssColor(tokens, backgroundToken);
+        const compositedFill = fill.alpha === 1 ? fill.hex : mix(fill.hex, fill.alpha, raised);
+        const ratio = contrast(text, compositedFill);
+        if (ratio < 4.5) {
+          failures.push(`${selector} ${textToken} on ${backgroundToken}: ${ratio.toFixed(2)}:1`);
+        }
+      }
+
+      const focusRing = opaqueColor(tokens, "--color-border-focus-ring");
+      for (const surfaceToken of [
+        "--color-background-full",
+        "--color-background-primary-default",
+        "--color-background-secondary-default",
+      ]) {
+        const ratio = contrast(focusRing, opaqueColor(tokens, surfaceToken));
+        if (ratio < 3) {
+          failures.push(`${selector} focus ring on ${surfaceToken}: ${ratio.toFixed(2)}:1`);
+        }
+      }
+    }
+    expect(failures).toEqual([]);
+  });
+
   test("primary CTA label preserves readable contrast", () => {
     // White label on the primary CTA gradient's darker stop (blue-600 #155dfc).
     expect(contrast("#ffffff", "#155dfc")).toBeGreaterThanOrEqual(4.5);
@@ -300,6 +528,24 @@ describe("shared theme tokens", () => {
     expect(contrast("#8a6675", "#fbf3f5")).toBeGreaterThanOrEqual(3);
     expect(contrast("#4e7358", "#f2f8f3")).toBeGreaterThanOrEqual(3);
     expect(contrast("#d4d4d4", "#262626")).toBeGreaterThanOrEqual(3);
+  });
+
+  test("the backend-unreachable warning icon clears non-text contrast on its panel", () => {
+    const source = readSource("components/shared/backend-unreachable.tsx");
+    expect(source).toContain("text-status-yellow-text");
+    expect(source).not.toContain("text-warning-base");
+    expect(lightSemantic["--color-status-yellow-text"]).toBe("var(--color-yellow-800)");
+    expect(darkSemantic["--color-status-yellow-text"]).toBe("var(--color-yellow-500)");
+    expect(lightSemantic["--color-background-secondary-default"]).toBe(
+      "var(--color-neutral-100)",
+    );
+    expect(darkSemantic["--color-background-secondary-default"]).toBe(
+      "var(--color-neutral-900)",
+    );
+    // yellow-800 (#894b00) on neutral-100 (#f5f5f5), and yellow-500
+    // (#f0b100) on neutral-900 (#171717).
+    expect(contrast("#894b00", "#f5f5f5")).toBeGreaterThanOrEqual(3);
+    expect(contrast("#f0b100", "#171717")).toBeGreaterThanOrEqual(3);
   });
 
   test("every standalone dark overlay defines the same component token set as Dusk", () => {
@@ -438,6 +684,53 @@ const relativeLuminance = (hex: string): number => {
   }
 
   return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+};
+
+const cssColor = (tokens: TokenMap, name: string): { hex: string; alpha: number } => {
+  const value = tokens[name];
+  if (!value) throw new Error(`missing token ${name}`);
+
+  const reference = value.match(/^var\((--[\w-]+)\)$/)?.[1];
+  if (reference) return cssColor(tokens, reference);
+  if (/^#[\da-f]{3}(?:[\da-f]{3})?$/i.test(value)) {
+    return { hex: Bun.color(value, "hex"), alpha: 1 };
+  }
+
+  const transparentMix = value.match(
+    /^color-mix\(in srgb, var\((--[\w-]+)\) ([\d.]+)%, transparent\)$/,
+  );
+  if (transparentMix?.[1] && transparentMix[2]) {
+    const color = cssColor(tokens, transparentMix[1]);
+    return { hex: color.hex, alpha: color.alpha * (Number(transparentMix[2]) / 100) };
+  }
+
+  const hsl = value.match(/^hsl\((?:var\((--[\w-]+)\)|([\d.]+) ([\d.]+)% ([\d.]+)%)(?: \/ ([\d.]+)(%?))?\)$/);
+  const oklch = value.match(/^oklch\(([\d.]+)% ([\d.]+) ([\d.]+|none)\)$/);
+  if (oklch?.[1] && oklch[2] && oklch[3]) {
+    return { hex: Bun.color(value, "hex"), alpha: 1 };
+  }
+  if (!hsl) throw new Error(`unsupported color ${name}: ${value}`);
+  const channels = hsl[1] ? tokens[hsl[1]] : `${hsl[2]} ${hsl[3]}% ${hsl[4]}%`;
+  if (!channels) throw new Error(`missing HSL channels for ${name}`);
+  const parsedChannels = channels.match(/^([\d.]+) ([\d.]+)% ([\d.]+)%(?: \/ ([\d.]+)(%?))?$/);
+  if (!parsedChannels?.[1] || !parsedChannels[2] || !parsedChannels[3]) {
+    throw new Error(`unsupported HSL channels for ${name}: ${channels}`);
+  }
+  const alphaValue = hsl[5] ?? parsedChannels[4];
+  const alphaUnit = hsl[6] ?? parsedChannels[5];
+  return {
+    hex: Bun.color(
+      `hsl(${parsedChannels[1]} ${parsedChannels[2]}% ${parsedChannels[3]}%)`,
+      "hex",
+    ),
+    alpha: alphaValue ? Number(alphaValue) / (alphaUnit === "%" ? 100 : 1) : 1,
+  };
+};
+
+const opaqueColor = (tokens: TokenMap, name: string): string => {
+  const color = cssColor(tokens, name);
+  if (color.alpha !== 1) throw new Error(`${name} must be opaque`);
+  return color.hex;
 };
 
   test("the composer panel tokens are defined in light, dark and every component overlay", () => {

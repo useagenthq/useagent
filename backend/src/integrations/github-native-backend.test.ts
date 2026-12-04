@@ -5,6 +5,7 @@ import {
   createGithubDelegatedConnectionBackend,
   createGithubNativeConnectionBackend,
 } from "./github-native-backend";
+import { IntegrationServiceError } from "./errors";
 
 const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const PRIVATE_KEY = privateKey.export({ format: "pem", type: "pkcs8" }).toString();
@@ -192,6 +193,17 @@ describe("GitHub native connection backend", () => {
         `unsupported permissions: ${permission}:write`,
       );
     }
+  });
+
+  test("a removed installation is a typed 404", async () => {
+    const instance = backend(async () => response(404));
+    const failure = await instance.inspectInstallation(901).catch((error: unknown) => error);
+    expect(failure).toBeInstanceOf(IntegrationServiceError);
+    expect(failure).toMatchObject({
+      status: 404,
+      code: "github_installation_not_found",
+      message: "GitHub installation was not found or has been removed",
+    });
   });
 
   test("disconnect is idempotent when GitHub already removed the installation", async () => {

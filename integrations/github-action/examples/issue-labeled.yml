@@ -1,0 +1,23 @@
+name: UseAgent for agent issues
+
+on:
+  issues:
+    types: [labeled]
+
+permissions:
+  issues: write
+  pull-requests: write
+
+jobs:
+  run:
+    if: github.event.label.name == 'agent'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ask UseAgent to work on the issue
+        uses: useagenthq/useagent/integrations/github-action@main
+        with:
+          api-key: ${{ secrets.USEAGENT_API_KEY }}
+          prompt: |-
+            ${{ github.event.issue.title }}
+
+            ${{ github.event.issue.body }}

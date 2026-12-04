@@ -35,6 +35,17 @@ describe("renderEmail", () => {
     expect(subject.endsWith("…")).toBe(true);
   });
 
+  it("does not split an emoji at the subject cut point", () => {
+    const { subject } = renderEmail({
+      ...base,
+      prompt: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa😀bbb",
+    });
+    expect(subject).toBe(
+      "[UseAgent] Run completed - aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa…",
+    );
+    expect(subject).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+  });
+
   it("renders prompt, summary, engine, duration and the ordered step list", () => {
     const { text } = renderEmail(base);
     expect(text).toContain("Run run-123");

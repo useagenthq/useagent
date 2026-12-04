@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import type { AppEnv } from "../http";
 import { orgScope } from "../middleware/org";
+import { isPgInteger } from "../util/pg-integer";
 import {
   ensureProject,
   getProjectForOrg,
@@ -55,10 +56,16 @@ projectsRoutes.patch("/:id", async (c) => {
   if (body.display_name !== undefined && !displayName) {
     return c.json({ error: "display_name cannot be empty" }, 400);
   }
+  if (body.sort_order !== undefined && body.sort_order !== null && !isPgInteger(body.sort_order)) {
+    return c.json(
+      { error: "sort_order must be a whole number from -2147483648 to 2147483647" },
+      400,
+    );
+  }
   const project = await updateProjectForOrg(c.get("orgId"), current.id, {
     displayName,
     archived: typeof body.archived === "boolean" ? body.archived : undefined,
-    sortOrder: typeof body.sort_order === "number" ? body.sort_order : undefined,
+    sortOrder: isPgInteger(body.sort_order) ? body.sort_order : undefined,
   });
   if (!project) return c.json({ error: "project not found" }, 404);
   return c.json(toProject(project));

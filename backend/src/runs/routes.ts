@@ -8,26 +8,20 @@ import {
 import type { RunLocation } from "@useagent/agent-client/wire";
 import { PermissionModeUnsupportedError } from "../engines/permission-mode";
 import { acceptedRunHandoffs, runBotMentions } from "../bots/handoffs";
-import { isReservedIdempotencyKey } from "../bots/handoff-keys";
+import { idempotencyKeyRefusal, isReservedIdempotencyKey } from "../bots/handoff-keys";
 import { orgScope } from "../middleware/org";
 import {
-  getRun,
   getCustomerRunForOrg,
   getRunForOrg,
   getRunWithSteps,
-  getStepsApi,
   getThreadForRun,
 } from "./repo";
 import {
   BotHomeThreadTakenError,
   acceptRunCommand,
   preflightRunCommandReplay,
-  RunAdmissionClosedError,
-  RunPromptTooLargeError,
   type RunCommandIntent,
 } from "../commands";
-import { FleetQueueLimitError } from "../fleet/intake";
-import { SandboxMinutesExceededError } from "./sandbox-minutes";
 import { runQueueView } from "../fleet/view";
 import {
   acceptInternalRunCommand,
@@ -38,7 +32,6 @@ import { expectedSandboxRunOrigin, type InternalRunOrigin } from "./origin";
 import { resolveSkillSelection } from "../skills/repo";
 import { buildNativeCommandPrompt, validateCommandIntent, type CommandIntent } from "./command-intent";
 import { readSessionCommandCatalog } from "./command-catalog";
-import { formatRepoRef } from "../github/repo-ref";
 import { createRunResourceAuthorization } from "../resources/authorization";
 import {
   explicitRepositoryResources,
@@ -66,9 +59,9 @@ import { completeCanonicalRuns } from "./canonicalization-outbox";
 import { subscribeThread } from "./thread-signals";
 import { registerRunChangesRoute } from "./changes-route";
 import type { ApiStep } from "./repo";
-import { defaultModelForEngine, isReplyModelAllowedForEngine, replyModelAdmittedForUser } from "./model-policy";
+import { defaultModelForEngine, isReplyModelAllowedForEngine } from "./model-policy";
 import {
-  engineResolutionErrorBody,
+  engineResolutionErrorBody, replyModelRefusalFor,
   modelProviderReadinessErrorBody,
   modelProviderReadyForEngine,
 } from "./engine-readiness";
@@ -76,17 +69,17 @@ import { resolveEngineForUser, sandboxLoginOffered } from "../engines/sandbox-lo
 import { registerRunCancelRoute } from "./cancel-route";
 import { registerSandboxReleaseRoute } from "./sandbox-release";
 import { parseProviderSessionBinding } from "@useagent/agent-harness/canonical";
-import { UploadClaimError } from "../uploads/repo";
 import { registerRunReadRoutes } from "./read-routes.js";
 import { registerExecutionGraphRoutes } from "./execution-graph-routes.js";
 import { registerProviderSessionRoutes } from "./provider-session-routes.js";
 import { enqueueSlackUserMirrorForRun } from "../slack/user-mirror";
 import { kickSlackOutbox } from "../slack/outbox";
-import { boundedRunPrompt, runAttachmentIds, runCreateBodyLimit, runMemoryScope, runModelAndEngine, runPermissionMode, type RunCreateBody } from "./run-create-policy";
+import { boundedRunPrompt, runAttachmentIds, runCreateBodyLimit, runMemoryScope, runModelAndEngine, runPermissionMode, runRepoSelection, runSkillSelection, type RunCreateBody } from "./run-create-policy";
 import { reasoningEffortSupportForRun, resolveReasoningEffort } from "./reasoning-effort";
 import { acceptExistingThreadFollowup, ThreadFollowupTargetError } from "./thread-followups";
 import { machineUnavailable, runLocationChoice } from "./run-location";
-import { SpendAllowanceExceededError } from "./spend";
+import { runStartRefusalResponse } from "./start-refusal";
+import { MAX_QUEUE, startRunEventStream } from "./run-events-stream";
 export type { RunCreateBody } from "./run-create-policy";
 export const runsRoutes = new Hono<AppEnv>();
 runsRoutes.use("*", orgScope);
@@ -174,41 +167,18 @@ export async function handleRunCreate(
     activeSessionId = parseProviderSessionBinding(parent.providerSession)?.nativeSessionId ??
       parent.engineSessionId ?? null;
   }
-  // Repo scope: a ROOT run may pick REPOSITORIES (each validated against the set
-  // GET /api/repos actually offers — an unknown/malformed value is a client
-  // error, never silently dropped). A REPLY inherits its thread's repos (the
-  // sandbox already holds the clones) and ignores any repos in its own body.
-  // Accepts `repos: string[]` (preferred) or a single `repo` string (back-compat),
-  // plus an optional `branches: { "owner/name": branch }` map — a repo with no
-  // entry (or a bare payload) clones its default branch. The chosen branch is
-  // encoded onto the stored ref (see repo-ref.ts) so replay/reconnect clones the
-  // SAME branch; the validated set stays clean "owner/name".
+  // Repo scope: a ROOT run may pick repositories (runRepoSelection rejects a
+  // malformed value with a 400). A REPLY inherits its thread's repos (the sandbox
+  // already holds the clones) and ignores any repos in its own body.
   let repos: string[] = [];
   let requestedRepos: string[] = [];
   if (parentRunId) {
     repos = inheritedRepos;
   } else {
-    const raw = Array.isArray(body.repos)
-      ? body.repos
-      : body.repo !== undefined && body.repo !== null
-        ? [body.repo]
-        : [];
-    const wanted = [
-      ...new Set(
-        raw.map((r) => (typeof r === "string" ? r.trim() : "")).filter((r) => r.length > 0),
-      ),
-    ];
-    if (wanted.length > 0) {
-      const branchMap =
-        body.branches && typeof body.branches === "object" && !Array.isArray(body.branches)
-          ? (body.branches as Record<string, unknown>)
-          : {};
-      requestedRepos = wanted.map((r) => {
-        const b = branchMap[r];
-        return formatRepoRef(r, typeof b === "string" ? b : null);
-      });
-      repos = requestedRepos;
-    }
+    const selection = runRepoSelection(body);
+    if (!selection.ok) return c.json({ error: selection.error }, 400);
+    requestedRepos = selection.repos;
+    repos = requestedRepos;
   }
 
   // Memory scope: an explicit choice from the authenticated user (validated) wins;
@@ -233,19 +203,10 @@ export async function handleRunCreate(
   let skillContentHash: string | null = null;
   let requestedSkillId: string | null = null;
   let requestedSkillVersion: number | null = null;
-  if (body.skill !== undefined && body.skill !== null) {
-    const sel = body.skill as { id?: unknown; version?: unknown };
-    const rawId = typeof sel.id === "string" ? sel.id.trim() : "";
-    if (!rawId) return c.json({ error: "skill.id must be a skill id string" }, 400);
-    const version =
-      typeof sel.version === "number" &&
-      Number.isInteger(sel.version) &&
-      sel.version > 0
-        ? sel.version
-        : undefined;
-    requestedSkillId = rawId;
-    requestedSkillVersion = version ?? null;
-  }
+  const skillSelection = runSkillSelection(body.skill);
+  if (!skillSelection.ok) return c.json({ error: skillSelection.error }, 400);
+  requestedSkillId = skillSelection.skill?.id ?? null;
+  requestedSkillVersion = skillSelection.skill?.version ?? null;
 
   // Parse the typed native-command request without authorizing it yet. Building
   // its intended provider prompt is pure and preserves the exact argument bytes,
@@ -283,7 +244,7 @@ export async function handleRunCreate(
 
   const idempotencyKey = c.req.header("Idempotency-Key")?.trim() || null;
   if (!options.origin && idempotencyKey && isReservedIdempotencyKey(idempotencyKey)) {
-    return c.json({ error: "reserved_idempotency_key" }, 400);
+    return c.json(idempotencyKeyRefusal("reserved_idempotency_key", { optional: true }), 400);
   }
   const intent: RunCommandIntent = {
     prompt: finalPrompt,
@@ -323,9 +284,8 @@ export async function handleRunCreate(
           intent,
         });
   } catch (error) {
-    if (error instanceof RunAdmissionClosedError) {
-      return c.json(error.body, 503);
-    }
+    const refusal = runStartRefusalResponse(error);
+    if (refusal) return c.json(refusal.body, refusal.status);
     if (error instanceof ExpectedSandboxMismatchError) return c.json({ error: error.code }, 409);
     throw error;
   }
@@ -350,9 +310,8 @@ export async function handleRunCreate(
       ? parentModel
       : defaultModelForEngine(engine);
   const model = requestedModel ?? inheritedModel;
-  if (!(await replyModelAdmittedForUser(engine, model, parentModel, c.get("userId")))) {
-    return c.json({ error: "model_not_allowed", engine, model }, 400);
-  }
+  const refusal = await replyModelRefusalFor(engine, model, parentModel, c.get("userId"));
+  if (refusal) return c.json(refusal, 400);
   const actor = c.get("userId") ? { orgId: c.get("orgId"), userId: c.get("userId") as string } : null;
   const effort = resolveReasoningEffort(body.reasoning_effort, await reasoningEffortSupportForRun(engine, model, actor), parentReasoningEffort);
   if (!effort.ok) return c.json({ error: effort.error, engine, efforts: effort.efforts }, 400);
@@ -440,11 +399,9 @@ export async function handleRunCreate(
         ? await acceptInternalRunCommand({ ...commandInput, origin: options.origin })
         : await acceptRunCommand(commandInput);
   } catch (error) {
-    if (error instanceof RunPromptTooLargeError) {
-      return c.json({ error: error.code }, 413);
-    }
+    const refusal = runStartRefusalResponse(error);
+    if (refusal) return c.json(refusal.body, refusal.status);
     if (error instanceof PermissionModeUnsupportedError) return c.json({ error: error.code, engine: error.engine }, 400);
-    if (error instanceof UploadClaimError) return c.json({ error: "upload_unavailable" }, 409);
     if (error instanceof ThreadFollowupTargetError) return c.json({ error: error.code }, error.status);
     if (error instanceof ExpectedSandboxMismatchError) return c.json({ error: error.code }, 409);
     if (error instanceof BotHomeThreadTakenError) {
@@ -453,11 +410,6 @@ export async function handleRunCreate(
         409,
       );
     }
-    if (error instanceof RunAdmissionClosedError) return c.json(error.body, 503);
-    if (error instanceof SpendAllowanceExceededError || error instanceof SandboxMinutesExceededError) return c.json(error.body, 402);
-    // Durable per-org queue ceiling exceeded — the server-side fan-out authority.
-    if (error instanceof FleetQueueLimitError)
-      return c.json({ error: error.code, retryable: true, limit: error.limit }, 429);
     throw error;
   }
 
@@ -507,14 +459,6 @@ runsRoutes.get("/:id/events", async (c) => {
     return c.json({ error: "run not found" }, 404);
   }
 
-  // A live assistant-text delta AND a versioned native frame are multiplexed
-  // onto the SAME queue as bus events, so ALL frames are written by the single
-  // drain loop below in order.
-  type OutEvent =
-    | BusEvent
-    | { type: "delta"; delta: string; kind?: DeltaKind }
-    | { type: "native"; frame: NativeFrame };
-
   // Native-frame lane cursor: replay lossless native events with seq strictly
   // greater than `?cursor=` (default -1 → from the start; seq begins at 0). A
   // malformed cursor is ignored (treated as absent) rather than erroring.
@@ -523,114 +467,7 @@ runsRoutes.get("/:id/events", async (c) => {
     ? Number(cursorRaw)
     : -1;
 
-  return sseResponse({ signal: c.req.raw.signal }, (stream) => {
-    // idx → content fingerprint of the LAST version sent. Updates (same idx,
-    // enriched code_json) must pass; only true duplicates are suppressed.
-    const emitted = new Map<number, string>();
-    // Native-frame dedupe: eventId → the highest seq already sent. A revision
-    // (same eventId, higher seq) passes; a replay/live overlap is suppressed.
-    const nativeSeen = new Map<string, number>();
-    const queue: OutEvent[] = [];
-    let wake: (() => void) | null = null;
-
-    const wakeUp = (): void => {
-      if (wake) {
-        wake();
-        wake = null;
-      }
-    };
-    const push = (ev: OutEvent): void => {
-      queue.push(ev);
-      wakeUp();
-    };
-    bus.on(channel(id), push);
-    // Live-typing narration: each delta an engine publishes is forwarded as a
-    // distinct `event: delta` frame. Old clients (which only listen for `step`
-    // / `done`) ignore it — contract-compatible.
-    const unsubscribeDeltas = turnStream.subscribe(id, (delta, kind) =>
-      push({ type: "delta", delta, kind }),
-    );
-    // Live native frames (lossless capture projection). Old clients ignore the
-    // `event: native` type — additive, contract-compatible.
-    const unsubscribeNative = subscribeNative(id, (frame) =>
-      push({ type: "native", frame }),
-    );
-
-    // Emit a native frame if it advances its eventId's seq (dedupe overlap).
-    const sendNative = (frame: NativeFrame): void => {
-      if ((nativeSeen.get(frame.eventId) ?? -1) >= frame.seq) return;
-      nativeSeen.set(frame.eventId, frame.seq);
-      stream.sendEvent("native", frame);
-    };
-
-    // Drive replay + the live loop OUTSIDE start() so the response streams
-    // immediately (start resolving isn't gated on the whole run finishing).
-    void (async () => {
-      // Replay everything already persisted (subscribed first, so no gap).
-      for (const step of await getStepsApi(id)) {
-        if (stream.closed) return;
-        emitted.set(step.idx, `${step.id}|${step.code_json ?? ""}`);
-        stream.sendEvent("step", step);
-      }
-
-      // Replay the native lane from the client's cursor (ordered by seq;
-      // already deduped by native id in the store). Subscribed before this, so
-      // a frame persisted during replay arrives on the live queue and the
-      // seq-dedupe suppresses the overlap.
-      for (const frame of await getNativeFramesSince(id, cursorSeq)) {
-        if (stream.closed) return;
-        sendNative(frame);
-      }
-
-      // If the run already finished, close immediately after replay.
-      const snapshot = await getRun(id);
-      if (snapshot && (snapshot.status === "completed" || snapshot.status === "failed")) {
-        stream.sendEvent("done", { id, status: snapshot.status });
-        return stream.close();
-      }
-
-      // Live loop.
-      while (!stream.closed) {
-        if (queue.length === 0) {
-          await new Promise<void>((resolve) => {
-            wake = resolve;
-          });
-        }
-        while (queue.length > 0 && !stream.closed) {
-          const ev = queue.shift()!;
-          switch (ev.type) {
-            case "step": {
-              // Same idx may arrive again with enriched code_json (tool output
-              // attached in place) — forward it; skip only true duplicates.
-              const fp = `${ev.step.id}|${ev.step.code_json ?? ""}`;
-              if (emitted.get(ev.step.idx) === fp) continue;
-              emitted.set(ev.step.idx, fp);
-              stream.sendEvent("step", ev.step);
-              continue;
-            }
-            case "delta":
-              stream.sendEvent("delta", { delta: ev.delta, kind: ev.kind });
-              continue;
-            case "native":
-              sendNative(ev.frame);
-              continue;
-            case "end":
-              stream.sendEvent("done", { id, status: ev.status });
-              return stream.close();
-            default:
-              assertNever(ev);
-          }
-        }
-      }
-    })();
-
-    return () => {
-      bus.off(channel(id), push);
-      unsubscribeDeltas();
-      unsubscribeNative();
-      wakeUp();
-    };
-  });
+  return sseResponse({ signal: c.req.raw.signal }, (stream) => startRunEventStream(stream, id, cursorSeq));
 });
 
 // ADDITIVE thread SSE stream (final_fix.md): ONE realtime subscription for a whole
@@ -650,13 +487,8 @@ runsRoutes.get("/:id/events", async (c) => {
 //   done     { threadId, runId, status }   settles ONE run; does NOT close the stream
 //
 // Reconnect replays the snapshot plus, per thread-resume.ts, the native frames and canonical
-// rows the browser's cursors do not cover. The old per-run `/:id/events` route is untouched.
+// rows the browser's cursors do not cover.
 //
-// A cap of MAX_QUEUE queued live frames bounds memory: on overflow the connection
-// closes so the browser reconnects to a fresh authoritative snapshot rather than
-// growing without limit.
-const MAX_QUEUE = 20_000;
-
 runsRoutes.get("/:rootRunId/thread-events", async (c) => {
   const orgId = c.get("orgId");
   const rootRunId = c.req.param("rootRunId");

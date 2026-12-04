@@ -45,9 +45,9 @@ export interface LostWorkspace {
 }
 
 const RECLAIMED_LABEL =
-  "Workspace was reclaimed while idle; starting a fresh sandbox, earlier files are gone";
+  "Workspace was reclaimed while idle; starting a fresh computer, earlier files are gone";
 const GONE_LABEL =
-  "Earlier workspace is no longer available; starting a fresh sandbox, earlier files are gone";
+  "Earlier workspace is no longer available; starting a fresh computer, earlier files are gone";
 
 function workspaceNote(reason: string): string {
   return "<workspace_notice>\n" +

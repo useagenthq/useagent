@@ -22,7 +22,7 @@ export const TOUR_STEPS = [
   },
   {
     title: "Connect a model",
-    body: "Open Settings, then Provider connections, to connect an account or add an API key. A provider marked Provided by this deployment is already available. You can take this tour again from the account menu.",
+    body: 'Open Settings, then Model keys, to connect an account or add an API key. A provider marked "Included, no key needed" is ready to use. You can take this tour again from the account menu.',
   },
 ] as const;
 

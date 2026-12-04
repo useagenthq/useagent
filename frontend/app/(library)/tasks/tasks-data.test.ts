@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
   ALL_PROJECTS,
-  BOARD_COLUMNS,
   groupTasksByColumn,
   initialProjectFilter,
   projectOptions,
@@ -28,7 +27,7 @@ describe("groupTasksByColumn", () => {
   test("always returns the three board columns in order", () => {
     const cols = groupTasksByColumn([]);
     expect(cols.map((c) => c.status)).toEqual(["todo", "in_progress", "done"]);
-    expect(cols.map((c) => c.label)).toEqual(BOARD_COLUMNS.map((c) => c.label));
+    expect(cols.map((c) => c.label)).toEqual(["To do", "In progress", "Done"]);
     expect(cols.every((c) => c.tasks.length === 0)).toBe(true);
   });
 

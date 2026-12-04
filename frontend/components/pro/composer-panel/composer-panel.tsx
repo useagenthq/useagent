@@ -14,7 +14,7 @@ import {
   RiSpeedUpFill,
 } from "@remixicon/react";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
-import { type KeyboardEvent, useState } from "react";
+import { type KeyboardEvent, type Ref, useState } from "react";
 import { CloseButton } from "@/components/base/buttons/close-button";
 import { Dropdown, DropdownPopover, DropdownTrigger } from "@/components/base/dropdown/dropdown";
 import { ADD_MENU_ROW, AddMenuDivider, RowText } from "@/components/chat/composer-add-menu";
@@ -343,20 +343,25 @@ export function ComposerAttachmentStrip({
 export function ComposerAddButton({
   open,
   onToggle,
+  controls,
   className,
+  ref,
   "aria-label": label,
 }: {
   open: boolean;
   onToggle: () => void;
+  controls?: string;
   className?: string;
+  ref?: Ref<HTMLButtonElement>;
   "aria-label": string;
 }) {
   return (
     <button
+      ref={ref}
       type="button"
       aria-label={label}
-      aria-haspopup="menu"
       aria-expanded={open}
+      aria-controls={open ? controls : undefined}
       onClick={onToggle}
       className={cx(
         "button-press-motion flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-composer-panel-add-background text-text-primary hover:bg-composer-panel-add-hover-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring",

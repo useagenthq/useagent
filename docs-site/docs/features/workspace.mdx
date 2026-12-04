@@ -6,7 +6,8 @@ sidebar:
 ---
 
 Sandboxed engines do work inside an isolated Linux computer. Chat is the
-exception: it is a no-sandbox, read-only conversational surface. For a
+exception: it is an engine choice whose runs answer with read-only retrieval
+and no sandbox. For a
 sandboxed thread, the backend retains a filesystem and working directory across
 turns and exposes terminal, desktop, recording, and repository controls only
 when the selected provider/runtime capability is ready.
@@ -35,6 +36,24 @@ recording, and guarded login controls are advertised only when the current run
 supports them. A completed recording can be published as an MP4 artifact; the
 live desktop connection itself is not a replayed canonical event. See
 [Sandboxes and desktop](/concepts/sandboxes-and-desktop).
+
+## Open what the agent serves
+
+Agents running in a thread's sandbox are given this URL shape when the backend
+has `FRONTEND_ORIGIN` set:
+
+`<FRONTEND_ORIGIN>/api/port-proxy/<threadId>/<port>/`
+
+The agent is told to bind a server to `0.0.0.0` and, when it starts a dev server,
+serves a directory, or exposes a preview, to print that URL with the real port
+instead of a `localhost` link. Opening it wakes a stopped, paused, or archived
+sandbox when needed, then forwards the HTTP method, path, query, and body to that
+port. It works when the thread has a sandbox and a process is listening on a
+port from 1 through 65535.
+
+The browser treats the served page as an opaque, isolated origin. It cannot read
+product cookies, storage, or same-origin APIs. Provider preview credentials stay
+on the trusted side and are injected by the proxy.
 
 ## Repositories without pasted tokens
 

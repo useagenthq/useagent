@@ -1,3 +1,5 @@
+import { isUuid } from "../util/uuid";
+
 /**
  * The cursor a newest-first list hands back as `next_cursor` (`GET
  * /api/artifacts`, an automation's history): the sort key of the last row on a
@@ -20,7 +22,6 @@ export class InvalidListCursorError extends Error {
 }
 
 const MAX_CURSOR_LENGTH = 512;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const POSTGRES_TIMESTAMP = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d{1,6})?[+-]\d{2}(?::?\d{2})?$/;
 
 /** Postgres rejects a calendar date or clock time that does not exist (and
@@ -60,6 +61,6 @@ export function parseListCursor(value: string): ListCursor {
   if (keys.join(",") !== "created_at,id,v" || wire.v !== 1) throw new InvalidListCursorError();
   const { created_at: createdAt, id } = wire;
   if (typeof createdAt !== "string" || !isRealTimestamp(createdAt)) throw new InvalidListCursorError();
-  if (typeof id !== "string" || !UUID.test(id)) throw new InvalidListCursorError();
+  if (typeof id !== "string" || !isUuid(id)) throw new InvalidListCursorError();
   return { createdAt, id: id.toLowerCase() };
 }

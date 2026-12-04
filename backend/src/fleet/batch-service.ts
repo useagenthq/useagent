@@ -17,11 +17,10 @@ import {
 import { createRunResourceAuthorization } from "../resources/authorization";
 import {
   defaultModelForEngine,
-  isModelAllowedForEngine,
 } from "../runs/model-policy";
-import { modelOfferedToUser } from "../provider-gateway/provider-accounts";
 import {
   engineResolutionErrorBody,
+  modelRefusalFor,
   modelProviderReadinessErrorBody,
   modelProviderReadyForEngine,
   resolveAcceptedEngine,
@@ -154,9 +153,8 @@ export async function resolveFleetBatchTasks(
     }
     const engine = engineResolution.engine;
     const model = task.model ?? defaultModelForEngine(engine);
-    if (!isModelAllowedForEngine(engine, model) || !(await modelOfferedToUser(engine, model, actorId))) {
-      return { ok: false, status: 400, body: { error: "model_not_allowed", engine, model, index } };
-    }
+    const refusal = await modelRefusalFor(engine, model, actorId);
+    if (refusal) return { ok: false, status: 400, body: { ...refusal, index } };
     if (!modelProviderReadyForEngine(engine, model)) {
       return {
         ok: false,

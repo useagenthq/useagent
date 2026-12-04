@@ -34,8 +34,7 @@ export function LocalLoginAvailability() {
       <div className="border-b border-separator-border py-3">
         <p className="text-body-2-medium text-text-primary">Logins from your machines</p>
         <p className="text-caption-1-regular text-text-tertiary">
-          Availability is reported by each runner. Per-engine opt-in is not available in this
-          version.
+          Each machine reports sign-in availability, but separate controls are not available in this version.
         </p>
       </div>
       {ENGINE_LOGINS.map(({ label, login }) => {

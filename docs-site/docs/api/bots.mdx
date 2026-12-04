@@ -77,7 +77,7 @@ On import:
 | POST | `/api/bots/:id/routines` | Create a routine from `name`, `cron`, `timezone` (IANA, `UTC` when omitted), `prompt`, and optional `enabled`. Engine, model, repos, and skill come from the bot preset. The bot's creator only; a routine anyone else added earlier answers `403 routine_not_bot_owner` and is never run with the bot's setup (once the bot is archived, its routines run as plain automations of their creator). |
 | PATCH | `/api/bots/:id/routines/:routineId` | Update name, cron, timezone, prompt, or enabled state. |
 | DELETE | `/api/bots/:id/routines/:routineId` | Delete the routine. Returns `204`. |
-| POST | `/api/bots/:id/routines/:routineId/run-now` | Fire immediately. Returns `202` with `runId` and the updated routine. |
+| POST | `/api/bots/:id/routines/:routineId/run-now` | Fire immediately. Returns `202` with `runId` and the updated routine. Run-start refusals are `402 spend_allowance_exceeded` or `sandbox_minutes_exceeded`, `413 prompt_too_large`, `429 fleet_queue_full`, and `503 run_admission_closed`. |
 | GET | `/api/bots/:id/routines/:routineId/history` | List recorded firings, newest first, a page at a time: `limit` (1 to 200, default 50) and `cursor` (the page before's `next_cursor`). Returns `{firings, has_more, next_cursor}`, the same as an automation's history; `400` for a cursor it did not hand out. |
 
 ## Mention handoffs

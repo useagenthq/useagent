@@ -16,6 +16,7 @@ import { cx } from "@/utils/cx";
 import { relativeTime } from "@/utils/format";
 import { createApiKey, fetchApiKeys, revokeApiKey } from "./api-keys-api";
 import type { ApiKeyMeta, CreatedApiKey } from "./api-keys-data";
+import { SettingsRowsLoading } from "./settings-loading";
 
 const COPIED_RESET_MS = 1000;
 const MAX_NAME_LEN = 100;
@@ -209,10 +210,7 @@ export function ApiKeysCard() {
       {error && keys.length === 0 ? (
         <BackendUnreachable onRetry={refetch} />
       ) : loading && keys.length === 0 ? (
-        <div className="flex items-center gap-2 py-6 text-body-2-regular text-text-secondary">
-          <RiLoader4Line aria-hidden className="size-4 animate-spin" />
-          Loading API keys...
-        </div>
+        <SettingsRowsLoading label="Loading API keys..." rows={2} />
       ) : keys.length === 0 ? (
         <p className="py-6 text-body-2-regular text-text-secondary">
           No API keys yet. Create one above to dispatch runs from a local script.

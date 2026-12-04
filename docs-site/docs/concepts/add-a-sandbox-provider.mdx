@@ -1,0 +1,167 @@
+---
+title: Add a sandbox provider
+description: Build, register, and test a sandbox provider plugin.
+sidebar:
+  order: 5.5
+---
+
+Sandbox vendors live in separate packages behind one contract. Start with the
+Box package, keep vendor code inside the new package, and register one plugin
+with the backend.
+
+## The plugin shape
+
+`SandboxProviderPlugin` in `packages/sandbox-contract/src/index.ts` defines the
+complete plugin contract. `boxPlugin` in
+`packages/sandbox-box/src/plugin.ts` shows one implementation:
+
+| Field | What it is | Box example |
+| --- | --- | --- |
+| `kind` | The stable provider id. It must be a `SandboxProviderKind`. | `"box"` |
+| `label` | The product name used in the UI and logs. | `"Box"` |
+| `credentialEnv` | The deployment environment variable that carries the API key. | `"BOX_API_KEY"` |
+| `credentialRequired` | Whether the provider cannot run without that key. | `true` |
+| `templateEnv` | The optional environment variable that names the starting snapshot or template. | `"BOX_SNAPSHOT"` |
+| `baseImageResources` | Optional CPU and memory values for a provider base image. | Omitted because Box reports the created machine's resources. |
+| `interactiveTerminalProblem` | An optional check that returns `null` when an interactive terminal is available, or a reason when it is not. | Calls `boxCliProblem()` because Box terminals use the Box CLI. |
+| `home` | The runtime user's home directory inside the sandbox. | `"/home/user"` |
+| `runsAsRoot` | Whether commands run as root. | `false` |
+| `runtime` | The exact resident-runtime `home`, `workdir`, and optional verified `bunExecutable`. | `{ home: "/home/user", workdir: "/home/user/work", bunExecutable: "/usr/local/bin/bun" }` |
+| `previewAuthHeaders` | Maps a preview token to the headers sent to a preview URL. | Returns the `_port_auth` cookie. |
+| `configFromEnv` | Validates provider settings and builds the vendor config. | `boxApiConfig` validates the machine type and reads the API URL and environment. |
+| `template` | Returns the snapshot or template for a lane. An empty string selects the base image. | Reads `BOX_SNAPSHOT` and otherwise returns `""`. |
+| `createProvider` | Builds the provider-neutral `SandboxProvider` from vendor config and optional control-plane ports. | Calls `boxSandboxProvider(config, ports)`. |
+| `validateCredential` | Optionally checks a user-supplied key and optional snapshot before the connection is saved. It rejects with `SandboxCredentialError`. | Calls `validateBoxConnection`. |
+| `previewHostProblem` | Returns `null` for an allowed preview URL, or a reason it is refused. | Requires HTTPS on the configured Box hosting domain. |
+
+The provider returned by `createProvider` implements the runtime interfaces in
+`packages/sandbox-contract/src/index.ts`. The shared conformance test covers its
+`create`, `get`, and `list` methods. Provider-specific tests must cover the
+remaining process, file, preview, and lifecycle behavior that the package
+supports.
+
+## Start from sandbox-box
+
+Copy `packages/sandbox-box` to `packages/sandbox-<name>`. Then make these
+changes inside the copy:
+
+1. In `packages/sandbox-<name>/package.json`, change the package name to `@useagent/sandbox-<name>`. Keep it private, ESM, and dependent on `@useagent/sandbox-contract`.
+2. Rename the Box types, functions, files, and environment variables under `packages/sandbox-<name>/src`. Export the new plugin from `packages/sandbox-<name>/src/index.ts`.
+3. Replace `packages/sandbox-<name>/src/provider.ts` with the vendor API mapping. Keep vendor SDKs and API types inside this package.
+4. Replace `packages/sandbox-<name>/src/validate.ts` and `packages/sandbox-<name>/src/validate.test.ts`. These files check the user-supplied API key and optional snapshot before the connection is saved, without creating a sandbox.
+5. Replace the Box fixtures in `packages/sandbox-<name>/src/plugin.test.ts` and `packages/sandbox-<name>/src/provider.test.ts`. Tests must use fakes and must not need live credentials.
+6. Update `packages/sandbox-<name>/README.md`, `packages/sandbox-<name>/tsconfig.json`, and `packages/sandbox-<name>/bun.lock` for the new package name and dependencies.
+
+Do not add vendor switches to general backend code when the plugin field already
+owns the decision.
+
+## Register the provider
+
+Add the new package to every place that builds, validates, or ships the
+provider:
+
+1. Add the id to `SandboxProviderKind` in `packages/sandbox-contract/src/index.ts`.
+2. Import the plugin and add its keyed entry to `SANDBOX_PLUGINS` in `backend/src/sandboxes/plugins.ts`.
+3. Add the id to the accepted persisted-binding list in `backend/src/sandboxes/expected-binding.ts`.
+4. Add the `file:../packages/sandbox-<name>` dependency to `backend/package.json` and regenerate `backend/bun.lock`.
+5. Add the package to the `package-test` matrix in `.github/workflows/ci.yml`.
+6. Add its package manifest, source directory, and symlink-loop name to `Dockerfile.backend`.
+7. Make the same three additions to `Dockerfile.gateway`.
+8. Add the provider's runtime snapshot or template selection to `backend/src/engines/runtime-snapshot.ts`. A new kind must not fall through to Daytona's snapshot logic.
+9. In `backend/src/sandboxes/provider.ts`, extend `withoutSandboxVendor` so member-visible text replaces the new vendor name with Cloud. Verify that `sandboxProviderLabel` returns the new plugin's label; the registry already provides that behavior unless the vendor needs special endpoint-based naming. Add both cases to `backend/src/sandboxes/provider.test.ts`.
+10. Add the provider's display name to `PROVIDER_NAMES` in `frontend/components/runners/runner-data.ts`. Without it, the app shows the raw lowercase id where it names a recorded provider.
+11. Add the package to the inventories in `packages/AGENTS.md` and `docs-site/docs/architecture/shared-packages.mdx`. Also update the package list and accepted `SANDBOX_PROVIDER` values in `backend/README.md`.
+
+The root `scripts/typecheck.ts` discovers package directories. A new package
+with a `package.json` is included by `bun run typecheck` without another
+registration entry.
+
+If the provider uses a deployment credential or other provider settings, add
+documented placeholders to `deploy/compose/env.example` and pass the variables
+to both services in `compose.local.yaml`.
+
+### Personal provider connections
+
+If users can save a personal credential for the provider, register that path as
+well:
+
+1. Add the provider to `COMPUTER_PROVIDER_CONNECTION_PROVIDERS` in `packages/agent-client/src/provider-connections.ts`.
+2. Add the provider to `COMPUTER_PROVIDER_KINDS` and the personal-binding logic in `backend/src/sandboxes/binding.ts`.
+3. Add a provider-specific metadata reader for its optional snapshot in `backend/src/provider-connections/types.ts`.
+4. Use that reader and call the plugin's credential validation before saving in `backend/src/provider-connections/routes.ts`.
+5. Extend the provider-specific `snapshotName` filter in `backend/src/provider-connections/repo.ts`, so managed snapshot updates recognize names owned by the new provider.
+6. Add a new migration under `backend/drizzle` that widens the current provider, computer-auth, and metadata checks. `backend/drizzle/0081_box_provider_connections.sql` shows the computer-auth and metadata rules for Daytona and Box. `backend/drizzle/0086_cerebras_provider_connections.sql` contains the current provider-id list. Do not edit either applied migration. Migrations in this repository are hand-written, not generated: start the new SQL file with `-- fast-deploy: expansion-safe`, then append it to `backend/drizzle/meta/_journal.json` with a `when` value strictly above the current tail, as required by `backend/AGENTS.md`.
+7. Add the connection card and metadata form to `frontend/app/(workspace)/settings/computer-connections-card.tsx` and `frontend/app/(workspace)/settings/provider-connections-data.ts`.
+
+The migration is required even when the TypeScript union already accepts the
+new id. PostgreSQL otherwise rejects the new connection row. Keep the
+authentication rule restricted to the provider's supported method, and allow
+`snapshotName` metadata only for computer providers that use it.
+
+## Run the conformance suite
+
+Use the same import as the Box tests in
+`packages/sandbox-box/src/provider.test.ts`:
+
+```ts
+import { sandboxProviderConformance } from "@useagent/sandbox-contract/conformance";
+```
+
+Pass a display name and a fixture function. The fixture returns a provider,
+create options, the expected created and existing ids, and the ids expected
+from `list`.
+
+```ts
+sandboxProviderConformance("Box", () => ({
+  provider: provider(fakeBoxApi([
+    { id: "bx_existing", state: "archived", vcpu: 2, memoryGB: 4, subdomain: "old" },
+  ])).provider,
+  createOptions: { snapshot: "useagent-runtime" },
+  createdId: "bx_1",
+  existingId: "bx_existing",
+  listedIds: ["bx_existing", "bx_1"],
+}));
+```
+
+In this example, `provider` and `fakeBoxApi` are helpers local to
+`packages/sandbox-box/src/provider.test.ts`. Build equivalent local helpers for
+the new provider. The test must not make a network request or read a live
+credential.
+
+Run the Box example from the Box package directory:
+
+```sh
+cd packages/sandbox-box
+bun test ./src/provider.test.ts
+```
+
+For the new package, run `bun run test` from its directory. Only after those
+tests pass, use the live startup probe in
+`backend/scripts/smoke-runtime-startup.ts` with the new provider's credential
+and kind:
+
+```sh
+cd backend
+bun run ./scripts/smoke-runtime-startup.ts --provider <kind> --snapshot <name>
+```
+
+Update `backend/scripts/smoke-runtime-startup.ts` usage and error text to include
+the new hosted kind before using it. The live probe creates and deletes one
+sandbox. Do not use it as a substitute for the credential-free conformance
+test.
+
+## Before you open a pull request
+
+Run the package tests, return to the repository root, and run the repository
+checks:
+
+```sh
+cd packages/sandbox-<name>
+bun run test
+cd ../..
+bun run typecheck
+bun test ./scripts/agent-docs.test.ts
+```
+
+Also run any provider-specific live checks required by the vendor. Report live
+checks separately from fake-client and conformance tests.

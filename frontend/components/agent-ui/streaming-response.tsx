@@ -27,9 +27,9 @@ import {
 
 import { cx } from "@/utils/cx";
 import { getFaviconUrl } from "@/lib/favicon";
+import { EASE_OUT } from "@/lib/motion";
 
 // -- motion tokens ---------------------------------------------------------
-const EASE_OUT = [0.16, 1, 0.3, 1] as const;
 const SPRING_PRESS = { type: "spring", stiffness: 500, damping: 30, mass: 0.6 } as const;
 const SPRING_SWAP = { type: "spring", stiffness: 460, damping: 30, mass: 0.55 } as const;
 const SPRING_LAYOUT = { type: "spring", stiffness: 360, damping: 32, mass: 0.6 } as const;

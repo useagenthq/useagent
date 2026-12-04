@@ -123,6 +123,9 @@ process.env.SLACK_OUTBOX_TICK_MS = process.env.SLACK_OUTBOX_TICK_MS ?? "3600000"
 // Memory tests drain explicitly. A background delivery would race their
 // process-global fetch fixtures and attribute another run's writes to this test.
 process.env.MEMORY_OUTBOX_TICK_MS = process.env.MEMORY_OUTBOX_TICK_MS ?? "3600000";
+// Reconcile tests drive runDueReconciles() explicitly. A test that boots the app
+// starts the background loop, whose tick would claim their parked rows mid-test.
+process.env.RECONCILE_TICK_MS = process.env.RECONCILE_TICK_MS ?? "3600000";
 process.env.SLACK_OUTBOX_BASE_MS = process.env.SLACK_OUTBOX_BASE_MS ?? "20";
 
 // Build the schema once per process, before the first test file. helpers.ts

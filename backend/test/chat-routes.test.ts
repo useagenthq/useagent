@@ -82,7 +82,18 @@ describe("POST /api/chat", () => {
       },
     });
     expect(model.status).toBe(400);
-    expect(model.body).toEqual({ error: "model_not_allowed" });
+    expect(model.body).toEqual({
+      error: "model_not_allowed",
+      engine: "chat",
+      model: "untrusted/arbitrary-model",
+      message: "untrusted/arbitrary-model is not offered for Chat. Pick one of the listed models.",
+      models: [
+        "anthropic/claude-sonnet-5",
+        "anthropic/claude-opus-4.8",
+        "anthropic/claude-haiku-4.5",
+        "z-ai/glm-5.2",
+      ],
+    });
   });
 });
 

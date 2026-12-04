@@ -8,11 +8,11 @@
  */
 import type { RecordPageCursor } from "./store";
 import type { DocumentPageCursor, RevisionPageCursor } from "./wiki";
+import { isUuid } from "../util/uuid";
 
 const MAX_CURSOR_LENGTH = 512;
 /** 9999-12-31T23:59:59.999999Z, the last instant Postgres timestamps reach in this form. */
 const MAX_CURSOR_MICROSECONDS = 253_402_300_799_999_999n;
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function encodeCursorKey(key: readonly unknown[]): string {
   return Buffer.from(JSON.stringify(key), "utf8").toString("base64url");
@@ -39,7 +39,7 @@ function isMicroseconds(value: unknown): value is string {
 }
 
 function isRowId(value: unknown): value is string {
-  return typeof value === "string" && UUID_RE.test(value);
+  return typeof value === "string" && isUuid(value);
 }
 
 export function encodeRecordPageCursor(cursor: RecordPageCursor): string {

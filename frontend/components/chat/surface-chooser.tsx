@@ -19,7 +19,7 @@ export type SurfaceChoice = "desktop" | "terminal" | "artifacts" | "agents" | "d
 export const RAIL_TAB_LABEL_COLLAPSE = "@max-[40rem]:sr-only";
 
 /** Rail chrome toggles (expand, collapse, open): quiet neutral icon buttons.
- *  The ghost variant is accent-tinted, which reads as a selected state next to the tabs. */
+ *  The pressed expand toggle keeps an explicit neutral surface as its selected marker. */
 export const RAIL_ICON_BUTTON =
   "bg-transparent text-text-secondary hover:bg-background-secondary-hover hover:text-text-primary active:bg-background-tertiary-hover aria-pressed:bg-background-secondary-hover aria-pressed:text-text-primary";
 

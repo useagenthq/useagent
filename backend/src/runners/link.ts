@@ -5,7 +5,17 @@
 
 import { Hono } from "hono";
 import { upgradeWebSocket } from "hono/bun";
-import { type HelloFrame, type ImagePullCredential, type ImageRef, Mux, PROTOCOL_VERSION, type WelcomeFrame } from "@useagent/runner-protocol";
+import {
+  CLOSE_NOT_CONFIGURED,
+  CLOSE_RUNNER_TOO_OLD,
+  CLOSE_TOKEN_REJECTED,
+  type HelloFrame,
+  type ImagePullCredential,
+  type ImageRef,
+  Mux,
+  PROTOCOL_VERSION,
+  type WelcomeFrame,
+} from "@useagent/runner-protocol";
 import type { AppEnv } from "../http";
 import { currentReleaseFingerprint } from "../release";
 import { runnerConfigBlock } from "./policy";
@@ -15,8 +25,7 @@ import { createPullCredentialSource, proxiedReference } from "./registry-pull";
 import { type RunnerRegistry, runnerRegistry } from "./registry";
 import { type RunnerRow, runnerForToken } from "./store";
 
-export const CLOSE_TOKEN_REJECTED = 4401;
-export const CLOSE_RUNNER_TOO_OLD = 4426;
+export { CLOSE_RUNNER_TOO_OLD, CLOSE_TOKEN_REJECTED };
 export const CLOSE_PROTOCOL_ERROR = 4400;
 export const CLOSE_PLANE_ERROR = 1011;
 export const HEARTBEAT_SECONDS = 15;
@@ -146,7 +155,7 @@ export function createRunnerLinkRoutes(deps: RunnerLinkDeps): Hono<AppEnv> {
         if (finished) return;
         const welcome = welcomeFor(config, deps.release(), canServe ? (deps.pullThrough?.() ?? null) : null);
         if (!welcome) {
-          finish(1013, config.enabled ? "no native image is configured for local sandboxes" : "local runners are switched off");
+          finish(CLOSE_NOT_CONFIGURED, config.enabled ? "no native image is configured for local sandboxes" : "local runners are switched off");
           return;
         }
         const live = await deps.registry.attach(row, mux, hello, { close: (code, reason) => finish(code, reason) });

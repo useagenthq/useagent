@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { IntegrationActionCatalogEntry } from "@useagent/agent-client/integrations";
 import type { DelegatedConnectionBackend } from "./backend";
+import { IntegrationServiceError } from "./errors";
 
 const PROVIDER_PATTERN = /^[a-z0-9][a-z0-9_/-]{0,127}$/u;
 const ACTION_PATTERN = /^[a-z0-9][a-z0-9_.-]{0,255}$/u;
@@ -97,6 +98,15 @@ export function createOpenConnectorBackend(
       const message = body && typeof body === "object" && "message" in body
         ? String((body as { message: unknown }).message)
         : `HTTP ${response.status}`;
+      // Read the failure by its status, not its text: a missing upstream record
+      // is a 404; anything else stays a plain error (a 400 on the routes).
+      if (response.status === 404) {
+        throw new IntegrationServiceError(
+          404,
+          "integration_upstream_not_found",
+          `OpenConnector request failed: ${message}`,
+        );
+      }
       throw new Error(`OpenConnector request failed: ${message}`);
     }
     return body;
@@ -155,7 +165,13 @@ export function createOpenConnectorBackend(
           )
         : undefined;
       const externalConnectionId = stringValue(connection?.id);
-      if (!connection || !externalConnectionId) throw new Error("integration authorization is not complete");
+      if (!connection || !externalConnectionId) {
+        throw new IntegrationServiceError(
+          409,
+          "integration_authorization_pending",
+          "integration authorization is not complete",
+        );
+      }
       const authType = connection.authType === "api_key" || connection.authType === "custom_credential"
         ? connection.authType
         : "oauth2";

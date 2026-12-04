@@ -132,9 +132,9 @@ const styles = sortCx({
     ].join(" "),
     ghost: [
       "bg-button-ghost-background text-button-ghost-foreground",
-      "hover:bg-button-ghost-hover active:bg-button-ghost-active",
-      "disabled:bg-button-ghost-disabled disabled:text-button-ghost-disabled-foreground disabled:shadow-none",
-      "aria-disabled:bg-button-ghost-disabled aria-disabled:text-button-ghost-disabled-foreground aria-disabled:shadow-none",
+      "hover:bg-button-ghost-hover hover:text-text-primary active:bg-button-ghost-active active:text-text-primary",
+      "disabled:bg-button-ghost-disabled disabled:text-button-ghost-disabled-foreground disabled:hover:text-button-ghost-disabled-foreground disabled:active:text-button-ghost-disabled-foreground disabled:shadow-none",
+      "aria-disabled:bg-button-ghost-disabled aria-disabled:text-button-ghost-disabled-foreground aria-disabled:hover:text-button-ghost-disabled-foreground aria-disabled:active:text-button-ghost-disabled-foreground aria-disabled:shadow-none",
     ].join(" "),
     // Solid dark/neutral emphasis (the primary-action look carried over from
     // the retired neutral+filled button); distinct from the accent `primary`.
