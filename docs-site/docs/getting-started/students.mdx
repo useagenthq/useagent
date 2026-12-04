@@ -7,7 +7,7 @@ sidebar:
 
 UseAgent is an open-source workspace where AI coding agents (Claude Code, Codex,
 OpenCode, or Pi) do real work for you in an isolated cloud environment. You
-describe what you want — from the web app, Slack, or the API — and the agent
+describe what you want (from the web app, Slack, or the API), and the agent
 researches, writes code, runs it, and hands you back files or a pull request.
 You watch every step live and can jump in at any time.
 
@@ -15,10 +15,13 @@ Think of it as a teammate who never sleeps, types fast, and shows its work.
 
 ## Sign up in two minutes
 
-1. Open [app.useagent.org](https://app.useagent.org) and create an account.
-2. Connect a model provider key when prompted (the app walks you through it).
-3. Start your first session: type a task in plain language and watch the agent
-   work in the live timeline.
+1. Open [app.useagent.org](https://app.useagent.org), choose **New here? Create
+   an account**, and enter your name, email, and a password.
+2. Open the confirmation link the app emails you, then sign in. New accounts on
+   the hosted app come with starter model credits, so you do not need your own
+   model key to follow along.
+3. Start your first thread: on the **New thread** page, type a task in plain
+   language and watch the agent work, step by step.
 
 :::tip
 You do not need to install anything to try the hosted app. If you later want to
@@ -45,8 +48,8 @@ resume, and teaches you a different way to work with an agent.
 and asking for follow-up changes ("make the projects grid two columns on
 mobile").
 
-**Stretch goal:** ask the agent to deploy instructions for GitHub Pages and
-follow them yourself.
+**Stretch goal:** ask the agent for step-by-step instructions to publish the
+site on GitHub Pages, and follow them yourself.
 
 ### 2. A data-analysis notebook turned into a report
 
@@ -55,9 +58,10 @@ dataset.
 
 **How to prompt it:**
 
-> Download the CSV at &lt;dataset URL&gt;, explore it with Python, and produce a
-> report.md that answers: what are the top 5 categories, how do they trend over
-> time, and what is surprising? Save any charts as PNG files next to the report.
+> Download the CSV at &lt;dataset URL&gt;, explore it in a Jupyter notebook, and
+> turn the findings into a report.md that answers: what are the top 5
+> categories, how do they trend over time, and what is surprising? Save any
+> charts as PNG files next to the report.
 
 **What you practice:** iterating on analysis ("now break it down by month"),
 checking the agent's numbers against the raw data, and turning output into a
@@ -77,7 +81,7 @@ passes.
 > delete notes. Include automated tests for each operation and a README with the
 > exact commands to run the app and the tests.
 
-**What you practice:** the loop that matters most in real engineering — ask for
+**What you practice:** the habit that matters most in real engineering: ask for
 a feature, run the tests the agent wrote, read them critically, and ask for the
 edge cases it missed (empty titles, duplicate names).
 
@@ -91,7 +95,7 @@ Want to introduce your club to agent-assisted coding? We maintain a
 [Markdown slide deck](/getting-started/students-workshop-slides) you can present
 as-is or adapt.
 
-If you run it, tell us how it went on
-[issue #51](https://github.com/useagenthq/useagent/issues/51) — real-world
+If you run it, tell us how it went in a
+[GitHub issue](https://github.com/useagenthq/useagent/issues/new). Real-world
 feedback shapes this kit. Please share it only where sharing is welcome; no
 spam in forums that do not want it.
