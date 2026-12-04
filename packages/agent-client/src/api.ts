@@ -15,6 +15,7 @@ import {
   type ArtifactWorkpieceState,
 } from "./artifacts";
 import { decodeFrame, THREAD_FRAME_TYPES, type DecodedFrame } from "./thread-events";
+import { asRecord } from "./record";
 import {
   decodeThreadFamilyPage,
   decodeThreadRelationshipEnvelope,
@@ -255,9 +256,7 @@ export function createAgentClient(config: AgentClientConfig): AgentClient {
       if (input.cursor) query.push(`cursor=${encodeURIComponent(input.cursor)}`);
       const path = `/api/threads/relationships${query.length ? `?${query.join("&")}` : ""}`;
       const raw = await send(path, {});
-      const envelope = raw && typeof raw === "object" && !Array.isArray(raw)
-        ? raw as Record<string, unknown>
-        : null;
+      const envelope = asRecord(raw);
       const page = decodeThreadFamilyPage(envelope ? {
         children: envelope.relationships,
         next_cursor: envelope.next_cursor,

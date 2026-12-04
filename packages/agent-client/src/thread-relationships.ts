@@ -1,4 +1,5 @@
 import { ENGINE_IDS, type EngineId } from "./wire";
+import { asRecord } from "./record";
 
 export const THREAD_RELATIONSHIP_KINDS = [
   "root",
@@ -61,12 +62,6 @@ export interface ThreadFamilyPage {
   readonly hasMore: boolean;
 }
 
-function record(value: unknown): Record<string, unknown> | null {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : null;
-}
-
 function string(value: unknown): string | null {
   return typeof value === "string" && value.length > 0 ? value : null;
 }
@@ -78,7 +73,7 @@ function nullableString(value: unknown): string | null | undefined {
 /** Additive fields: an older backend omits them, which decodes as "no bot". */
 function handoffBot(value: unknown): ThreadRelationship["bot"] | undefined {
   if (value === undefined || value === null) return null;
-  const raw = record(value);
+  const raw = asRecord(value);
   const id = raw ? string(raw.id) : null;
   const name = raw ? string(raw.name) : null;
   if (!id || !name) return undefined;
@@ -106,7 +101,7 @@ function handoffOutcomeList(value: unknown): HandoffOutcome[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const outcomes: HandoffOutcome[] = [];
   for (const item of value) {
-    const raw = record(item);
+    const raw = asRecord(item);
     const sourceRunId = string(raw?.source_run_id);
     const summary = additiveNullableString(raw?.summary);
     if (
@@ -137,7 +132,7 @@ function additiveNullableNonNegativeInteger(value: unknown): number | null | und
 }
 
 export function decodeThreadRelationship(value: unknown): ThreadRelationship | null {
-  const raw = record(value);
+  const raw = asRecord(value);
   if (!raw) return null;
   const threadId = string(raw.thread_id);
   const parentThreadId = nullableString(raw.parent_thread_id);
@@ -200,12 +195,12 @@ export function decodeThreadRelationship(value: unknown): ThreadRelationship | n
 }
 
 export function decodeThreadRelationshipEnvelope(value: unknown): ThreadRelationship | null {
-  const envelope = record(value);
+  const envelope = asRecord(value);
   return decodeThreadRelationship(envelope?.relationship);
 }
 
 export function decodeThreadFamilyPage(value: unknown): ThreadFamilyPage | null {
-  const envelope = record(value);
+  const envelope = asRecord(value);
   if (!envelope || !Array.isArray(envelope.children) || typeof envelope.has_more !== "boolean") {
     return null;
   }

@@ -12,6 +12,7 @@ import {
   type ArtifactWorkpieceResult,
   type ArtifactWorkpieceState,
 } from "@useagent/artifact-workspace";
+import { asRecord } from "./record";
 
 export { ARTIFACT_WORKPIECE_ACTIONS, artifactWorkpieceExports };
 
@@ -46,14 +47,8 @@ export type {
   Worksheet,
 } from "@useagent/artifact-workspace";
 
-function record(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
-
 export function decodeWorkpiece(value: unknown): ArtifactWorkpieceDescriptor | null {
-  const item = record(value);
+  const item = asRecord(value);
   if (!item) return null;
   if (
     item.kind !== "document" &&
@@ -118,7 +113,7 @@ export function decodeWorkpieceState<Kind extends ArtifactWorkpieceKind>(
 }
 
 export function decodeArtifact(value: unknown): ArtifactDescriptor | null {
-  const item = record(value);
+  const item = asRecord(value);
   if (!item) return null;
   const requiredStrings = [
     "id",
@@ -152,7 +147,7 @@ export function decodeArtifact(value: unknown): ArtifactDescriptor | null {
 }
 
 export function decodeArtifactList(value: unknown): ArtifactDescriptor[] | null {
-  const envelope = record(value);
+  const envelope = asRecord(value);
   if (!envelope || !Array.isArray(envelope.artifacts)) return null;
   const parsed = envelope.artifacts.map(decodeArtifact);
   return parsed.every((item): item is ArtifactDescriptor => item !== null) ? parsed : null;
@@ -161,7 +156,7 @@ export function decodeArtifactList(value: unknown): ArtifactDescriptor[] | null 
 export function decodeArtifactResult(
   value: unknown,
 ): { artifact: ArtifactDescriptor; created?: boolean } | null {
-  const envelope = record(value);
+  const envelope = asRecord(value);
   const artifact = decodeArtifact(envelope?.artifact);
   if (!artifact) return null;
   if (envelope && "created" in envelope && typeof envelope.created !== "boolean") return null;
@@ -172,7 +167,7 @@ export function decodeArtifactResult(
 }
 
 export function decodeWorkpieceResult(value: unknown): ArtifactWorkpieceResult | null {
-  const envelope = record(value);
+  const envelope = asRecord(value);
   const workpiece = decodeWorkpiece(envelope?.workpiece);
   if (!workpiece || !envelope || !("state" in envelope)) return null;
   const state = decodeWorkpieceState(workpiece.kind, envelope.state);
@@ -185,7 +180,7 @@ export function decodeWorkpieceResult(value: unknown): ArtifactWorkpieceResult |
 export function decodeWorkpieceProposal(
   value: unknown,
 ): ArtifactWorkpieceProposalDescriptor | null {
-  const item = record(value);
+  const item = asRecord(value);
   if (!item) return null;
   if (
     item.kind !== "document" &&
@@ -232,7 +227,7 @@ export function decodeWorkpieceProposal(
 export function decodeWorkpieceProposalList(
   value: unknown,
 ): ArtifactWorkpieceProposalDescriptor[] | null {
-  const envelope = record(value);
+  const envelope = asRecord(value);
   if (!envelope || !Array.isArray(envelope.proposals)) return null;
   const parsed = envelope.proposals.map(decodeWorkpieceProposal);
   return parsed.every(

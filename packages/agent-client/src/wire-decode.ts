@@ -11,6 +11,7 @@ import {
   ENGINE_IDS, MEMORY_SCOPES, NATIVE_CHILD_SUMMARY_STATUSES, PERMISSION_MODES, RUN_LOCATIONS, RUN_STATUSES, STEP_KINDS,
   type EngineId, type MemoryScope, type NativeChildSummaryStatus, type PermissionMode, type RunLocation, type RunStatus, type StepKind,
 } from "./wire-sets";
+import { asRecord } from "./record";
 
 export type ApiRunSummaryBase = Pick<
   ApiRun,
@@ -441,10 +442,4 @@ export function decodeApiRunLifecycle(value: unknown): ApiRunLifecycle | null {
     status: record.status as RunStatus,
     cancelled: record.cancelled,
   };
-}
-
-export function asRecord(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
 }

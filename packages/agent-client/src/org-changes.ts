@@ -6,6 +6,7 @@ import {
   decodeIntegrationConnectionChange,
   type IntegrationConnectionChange,
 } from "./integrations";
+import { isRecord } from "./record";
 
 export const RUN_CHANGE_ACTIONS = ["created", "running", "settled", "cancelled"] as const;
 export type RunChangeAction = (typeof RUN_CHANGE_ACTIONS)[number];
@@ -69,10 +70,6 @@ export type OrgChange =
   | AutomationOrgChange
   | IntegrationConnectionChange
   | ProviderConnectionChange;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function isRunChangeAction(value: unknown): value is RunChangeAction {
   return typeof value === "string" && (RUN_CHANGE_ACTIONS as readonly string[]).includes(value);
