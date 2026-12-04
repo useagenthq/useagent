@@ -40,6 +40,8 @@ workspace instead of replacing it. The MCP tools return the same messages.
 
 ## Commands
 
+Every command accepts `-h` or `--help` and prints its usage without an API key.
+
 ### `useagent run "<prompt>"`
 
 Dispatch one task; print the run id and its web URL.
