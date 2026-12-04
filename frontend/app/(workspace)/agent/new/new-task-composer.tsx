@@ -124,7 +124,7 @@ export function NewTaskComposer({
   const [bridgeStateSet, setBridgeStateSet] = useState(false);
   useEffect(() => setBridge(desktopBridge()), []);
   useEffect(() => setBridgeStateSet(true), []);
-  const pendingQuickAsk = useQuickAskPrompt(bridge, bridgeStateSet, setPrompt);
+  const pendingQuickAsk = useQuickAskPrompt(bridge, bridgeStateSet, prompt, setPrompt);
   const [runLocation, setRunLocation] = useState<RunLocation | null>(null);
   const onMachine = runLocation === "local";
   // Codex is the preferred default engine. Model membership and the default

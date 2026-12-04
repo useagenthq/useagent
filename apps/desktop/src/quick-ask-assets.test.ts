@@ -26,35 +26,36 @@ test("quick ask renderer closes on Escape, submits Enter, keeps Shift+Enter, and
   expect(renderer).toContain('event.key === "Escape"');
   expect(renderer).toContain("window.useagentQuickAsk.close()");
   expect(renderer).toContain('event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229');
-  expect(renderer).toContain("window.useagentQuickAsk.submit(prompt.value)");
-  expect(renderer).toContain('prompt.value = ""');
+  expect(renderer).toContain("await window.useagentQuickAsk.submit(text)");
+  expect(renderer).toContain('if (accepted && prompt.value === text) prompt.value = ""');
 });
 
-test("quick ask clears and focuses from the explicit open message", () => {
+test("quick ask focuses from the explicit open message and keeps an unsent draft", () => {
   const preload = asset("src/quick-ask-preload.ts");
   const renderer = asset("quick-ask-renderer.js");
   const desktopApi = asset("src/desktop-api.ts");
   expect(desktopApi).toContain('quickAskOpen: "useagent-desktop:quick-ask-open"');
   expect(preload).toContain("onOpen: (callback: () => void)");
   expect(preload).toContain("ipcRenderer.on(desktopChannels.quickAskOpen, () => callback())");
-  expect(renderer).toContain("window.useagentQuickAsk.onOpen(resetAndFocus)");
-  expect(renderer).toContain('prompt.value = ""');
-  expect(renderer).toContain("prompt.focus()");
+  expect(renderer).toContain("window.useagentQuickAsk.onOpen(() => prompt.focus())");
   expect(renderer).not.toContain('addEventListener("visibilitychange"');
   expect(renderer).not.toContain('window.addEventListener("focus"');
 });
 
-test("quick ask open callback clears a retained draft and focuses the field", () => {
+test("reopening keeps an unsent draft; only an accepted quick ask clears the field", async () => {
   const renderer = asset("quick-ask-renderer.js");
   let onOpen: (() => void) | undefined;
+  let onKeyDown: ((event: unknown) => Promise<void>) | undefined;
   let focusCalls = 0;
+  let accept = false;
+  const submitted: string[] = [];
   const prompt = {
-    value: "draft I will throw away",
+    value: "draft from before I switched apps",
     focus: () => { focusCalls += 1; },
-    addEventListener: () => undefined,
+    addEventListener: (_type: string, listener: (event: unknown) => Promise<void>) => { onKeyDown = listener; },
   };
   const quickAsk = {
-    submit: () => undefined,
+    submit: async (text: string) => { submitted.push(text); return accept; },
     close: () => undefined,
     onOpen: (callback: () => void) => { onOpen = callback; },
   };
@@ -62,13 +63,20 @@ test("quick ask open callback clears a retained draft and focuses the field", ()
     { getElementById: () => prompt },
     { useagentQuickAsk: quickAsk },
   );
+  const enter = { key: "Enter", shiftKey: false, isComposing: false, keyCode: 13, preventDefault: () => undefined };
 
-  expect(prompt.value).toBe("draft I will throw away");
-  expect(focusCalls).toBe(0);
-  expect(onOpen).toBeFunction();
   onOpen?.();
-  expect(prompt.value).toBe("");
+  expect(prompt.value).toBe("draft from before I switched apps");
   expect(focusCalls).toBe(1);
+
+  // Refused (an earlier quick ask is still waiting): the text stays to send again.
+  await onKeyDown?.(enter);
+  expect(submitted).toEqual(["draft from before I switched apps"]);
+  expect(prompt.value).toBe("draft from before I switched apps");
+
+  accept = true;
+  await onKeyDown?.(enter);
+  expect(prompt.value).toBe("");
 });
 
 test("quick ask styles include neutral light and dark modes", () => {
@@ -142,10 +150,24 @@ test("closing the real main window destroys quick ask and clears the stale refer
   expect(main).toContain("destroyQuickAsk()");
   expect(main).toContain('desktopWindow.on("closed", () =>');
   expect(main).toContain("if (mainWindow === desktopWindow) mainWindow = undefined");
-  const submitHandler = main.indexOf("ipcMain.on(desktopChannels.quickAskSubmit");
-  const submitGuard = main.indexOf("|| !currentQuickAskWindow || currentQuickAskWindow.isDestroyed()) return;", submitHandler);
+  const submitHandler = main.indexOf("ipcMain.handle(desktopChannels.quickAskSubmit");
+  const submitGuard = main.indexOf("|| !currentQuickAskWindow || currentQuickAskWindow.isDestroyed()) return false;", submitHandler);
+  const keepWaiting = main.indexOf("if (!quickAskInbox.put(prompt)) return false;", submitGuard);
+  const hide = main.indexOf("currentQuickAskWindow.hide();", keepWaiting);
   expect(submitHandler).toBeGreaterThan(-1);
   expect(submitGuard).toBeGreaterThan(submitHandler);
+  expect(keepWaiting).toBeGreaterThan(submitGuard);
+  expect(hide).toBeGreaterThan(keepWaiting);
+});
+
+test("quitting waits for a pending shortcut setting write along with the runner", () => {
+  const main = asset("src/main.ts");
+  const write = main.indexOf("let settingsWrite = Promise.resolve();");
+  const quit = main.indexOf('app.on("before-quit"', write);
+  expect(write).toBeGreaterThan(-1);
+  expect(quit).toBeGreaterThan(write);
+  expect(main.indexOf("await Promise.all([runner.stop(), settingsWrite]);", quit)).toBeGreaterThan(quit);
+  expect(main.indexOf("let settingsWrite", write + 1)).toBe(-1);
 });
 
 test("quick ask teardown disables availability, refreshes the menu, and registers IPC once", () => {
@@ -153,7 +175,7 @@ test("quick ask teardown disables availability, refreshes the menu, and register
   const destroy = main.indexOf("const destroyQuickAsk = (): void =>");
   const activation = main.indexOf("const activateQuickAsk = async");
   const closeHandler = main.indexOf("ipcMain.on(desktopChannels.quickAskClose");
-  const submitHandler = main.indexOf("ipcMain.on(desktopChannels.quickAskSubmit");
+  const submitHandler = main.indexOf("ipcMain.handle(desktopChannels.quickAskSubmit");
   expect(destroy).toBeGreaterThan(-1);
   expect(main.indexOf("destroyingQuickAsk = true", destroy)).toBeGreaterThan(destroy);
   expect(main.indexOf("quickAskAvailable = false", destroy)).toBeGreaterThan(destroy);
@@ -162,7 +184,8 @@ test("quick ask teardown disables availability, refreshes the menu, and register
   expect(submitHandler).toBeGreaterThan(closeHandler);
   expect(activation).toBeGreaterThan(submitHandler);
   expect(main.indexOf("ipcMain.on(desktopChannels.quickAskClose", closeHandler + 1)).toBe(-1);
-  expect(main.indexOf("ipcMain.on(desktopChannels.quickAskSubmit", submitHandler + 1)).toBe(-1);
+  expect(main.indexOf("ipcMain.handle(desktopChannels.quickAskSubmit", submitHandler + 1)).toBe(-1);
+  expect(main).not.toContain("ipcMain.on(desktopChannels.quickAskSubmit");
 });
 
 test("opening quick ask sends the open message before showing and focusing the window", () => {

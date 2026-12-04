@@ -5,19 +5,30 @@ import { takeQuickAskText } from "./quick-ask-readiness";
 export function useQuickAskPrompt(
   bridge: UseAgentDesktopBridge | null,
   bridgeStateSet: boolean,
+  prompt: string,
   setPrompt: Dispatch<SetStateAction<string>>,
 ): string | null {
   const takeStarted = useRef(false);
+  const promptRef = useRef(prompt);
+  promptRef.current = prompt;
   const [pending, setPending] = useState<string | null>(null);
   useEffect(() => {
     if (!bridgeStateSet || takeStarted.current) return;
     takeStarted.current = true;
+    const before = promptRef.current;
     const take = bridge?.takeQuickAsk;
-    void takeQuickAskText(typeof take === "function" ? take.bind(bridge) : undefined).then((text) => {
+    const fill = async () => {
+      const text = await takeQuickAskText(typeof take === "function" ? take.bind(bridge) : undefined);
       if (!text) return;
+      // Typed while the text was on its way: keep the person's words, add the quick ask, send nothing.
+      if (promptRef.current !== before) {
+        setPrompt((current) => (current.trim() ? `${current}\n\n${text}` : text));
+        return;
+      }
       setPrompt(text);
       setPending(text);
-    });
+    };
+    void fill();
   }, [bridge, bridgeStateSet, setPrompt]);
   return pending;
 }

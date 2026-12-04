@@ -179,11 +179,18 @@ describe("quick ask prompt and inbox", () => {
     expect(inbox.take()).toBeNull();
   });
 
-  test("keeps only the latest prompt", () => {
-    const inbox = createQuickAskInbox();
-    inbox.put("first");
-    inbox.put("second");
+  test("never overwrites a prompt the page has not taken; takes the next one after", () => {
+    let now = 10;
+    const inbox = createQuickAskInbox(60_000, () => now);
+    expect(inbox.put("first")).toBe(true);
+    expect(inbox.put("second")).toBe(false);
+    expect(inbox.take()).toBe("first");
+    expect(inbox.put("second")).toBe(true);
     expect(inbox.take()).toBe("second");
+    expect(inbox.put("stale")).toBe(true);
+    now = 60_010;
+    expect(inbox.put("after expiry")).toBe(true);
+    expect(inbox.take()).toBe("after expiry");
   });
 
   test("drops text at expiry and clears it", () => {

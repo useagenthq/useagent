@@ -28,7 +28,7 @@ function Harness({ bridge, ready }: { bridge: UseAgentDesktopBridge | null; read
   const [submitting, setSubmitting] = useState(false);
   editPrompt = setPrompt;
   setManualSubmitting = setSubmitting;
-  const pending = useQuickAskPrompt(bridge, true, setPrompt);
+  const pending = useQuickAskPrompt(bridge, true, prompt, setPrompt);
   useSubmitQuickAsk(pending, ready, prompt, submitting, async () => { submissions.push(prompt); });
   return <output>{prompt}</output>;
 }
@@ -90,6 +90,27 @@ describe("quick ask composer lifecycle", () => {
     await beforeDeadline(act(async () => editPrompt("Person's edit")));
     await render(bridge, true);
     expect(container.textContent).toBe("Person's edit");
+    expect(submissions).toEqual([]);
+  });
+
+  test("a late reply keeps what the person typed meanwhile, adds the quick ask, and sends nothing", async () => {
+    const { promise: reply, resolve: answer } = Promise.withResolvers<string | null>();
+    const bridge = {
+      version: "0.0.5",
+      platform: "darwin" as const,
+      connectRunner: async () => {},
+      runnerStatus: async () => ({ state: "online" as const }),
+      openExternal: () => {},
+      takeQuickAsk: () => reply,
+    };
+    await render(bridge, false);
+    await beforeDeadline(act(async () => editPrompt("What I started typing")));
+    await beforeDeadline(act(async () => {
+      answer("Shortcut text");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }));
+    await render(bridge, true);
+    expect(container.textContent).toBe("What I started typing\n\nShortcut text");
     expect(submissions).toEqual([]);
   });
 

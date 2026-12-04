@@ -86,8 +86,11 @@ export function createQuickAskInbox(
 ) {
   let pending: { text: string; expiresAt: number } | null = null;
   return {
-    put(text: string): void {
+    /** Keeps the text unless an earlier quick ask is still waiting for the page; false refuses it. */
+    put(text: string): boolean {
+      if (pending && now() < pending.expiresAt) return false;
       pending = { text, expiresAt: now() + ttlMs };
+      return true;
     },
     take(): string | null {
       const value = pending;

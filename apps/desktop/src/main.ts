@@ -144,12 +144,14 @@ async function startDesktop(logsDirectory: string, failures: MainProcessFailureR
     shareLogins: [],
     onTokenRejected: () => void runnerStore.remove(),
   });
+  // The quick ask shortcut setting is written in the background; Quit waits for it with the runner.
+  let settingsWrite = Promise.resolve();
   app.on("before-quit", (event) => {
     quitting = true;
     if (quitAfterRunnerStops) return;
     event.preventDefault();
     void stopRunnerBeforeQuit(
-      () => runner.stop(),
+      async () => { await Promise.all([runner.stop(), settingsWrite]); },
       () => {
         quitAfterRunnerStops = true;
         app.quit();
@@ -221,7 +223,7 @@ async function startDesktop(logsDirectory: string, failures: MainProcessFailureR
     if (mainWindow === desktopWindow) mainWindow = undefined;
   });
 
-  const trustedQuickAsk = (event: IpcMainEvent): boolean => {
+  const trustedQuickAsk = (event: IpcMainEvent | IpcMainInvokeEvent): boolean => {
     const currentQuickAskWindow = quickAskWindow;
     return Boolean(currentQuickAskWindow && trustedQuickAskSender({
       senderIsQuickAsk: !currentQuickAskWindow.isDestroyed() && event.sender === currentQuickAskWindow.webContents,
@@ -237,19 +239,22 @@ async function startDesktop(logsDirectory: string, failures: MainProcessFailureR
       currentQuickAskWindow.hide();
     }
   });
-  ipcMain.on(desktopChannels.quickAskSubmit, (event, value: unknown) => {
-    if (!trustedQuickAsk(event)) return;
+  // Answers whether the text was taken, so the window clears only a quick ask the app accepted.
+  ipcMain.handle(desktopChannels.quickAskSubmit, (event, value: unknown): boolean => {
+    if (!trustedQuickAsk(event)) return false;
     const prompt = validateQuickAskPrompt(value);
     const currentQuickAskWindow = quickAskWindow;
     if (!prompt || !mainWindow || mainWindow.isDestroyed()
-      || !currentQuickAskWindow || currentQuickAskWindow.isDestroyed()) return;
-    quickAskInbox.put(prompt);
+      || !currentQuickAskWindow || currentQuickAskWindow.isDestroyed()) return false;
+    // An earlier quick ask the page has not taken yet is never overwritten; this one stays in the window.
+    if (!quickAskInbox.put(prompt)) return false;
     currentQuickAskWindow.hide();
     mainWindow.show();
     mainWindow.focus();
     void mainWindow.loadURL(new URL("/agent/new", plane).href).catch((error: unknown) => {
       console.error("quick ask navigation failed:", error);
     });
+    return true;
   });
 
   const activateQuickAsk = async (activatedQuickAskWindow: BrowserWindow): Promise<void> => {
@@ -309,7 +314,6 @@ async function startDesktop(logsDirectory: string, failures: MainProcessFailureR
       void dialog.showMessageBox({ type: "warning", title: failure.title, message: failure.message });
     }
   };
-  let settingsWrite = Promise.resolve();
   const menuActions = {
     openQuickAsk,
     setQuickAskShortcut: (shortcut: QuickAskShortcut): void => {
