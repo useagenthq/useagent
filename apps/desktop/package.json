@@ -6,7 +6,7 @@
   "private": true,
   "main": "dist/main.cjs",
   "scripts": {
-    "build": "bun build src/main.ts --target=node --format=cjs --external electron --external electron-updater --define __USEAGENT_BUILD_STAMP__=\\\"$(git rev-parse --short HEAD 2>/dev/null || echo dev)\\\" --outfile=dist/main.cjs && bun build src/preload.ts --target=node --format=cjs --external electron --outfile=dist/preload.cjs",
+    "build": "bun build src/main.ts --target=node --format=cjs --external electron --external electron-updater --define __USEAGENT_BUILD_STAMP__=\\\"$(git rev-parse --short HEAD 2>/dev/null || echo dev)\\\" --outfile=dist/main.cjs && bun build src/preload.ts --target=node --format=cjs --external electron --outfile=dist/preload.cjs && bun build src/quick-ask-preload.ts --target=node --format=cjs --external electron --outfile=dist/quick-ask-preload.cjs",
     "typecheck": "tsc --noEmit",
     "test": "bun test",
     "package:dev": "bun run build && USEAGENT_DESKTOP_DEV_PACKAGE=1 CSC_IDENTITY_AUTO_DISCOVERY=false electron-builder --config electron-builder.config.cjs --mac dir --arm64",

@@ -15,6 +15,7 @@ const api: DesktopApi = {
   connectRunner: (token) => ipcRenderer.invoke(desktopChannels.connectRunner, token),
   runnerStatus: () => ipcRenderer.invoke(desktopChannels.runnerStatus),
   openExternal: (url) => ipcRenderer.send(desktopChannels.openExternal, url),
+  takeQuickAsk: () => ipcRenderer.invoke(desktopChannels.takeQuickAsk),
 };
 
 contextBridge.exposeInMainWorld("useagentDesktop", api);

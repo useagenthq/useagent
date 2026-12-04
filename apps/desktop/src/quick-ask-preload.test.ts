@@ -1,0 +1,36 @@
+import { expect, mock, test } from "bun:test";
+
+const sends: unknown[][] = [];
+const listeners = new Map<string, (...args: unknown[]) => void>();
+let exposedName: string | undefined;
+let exposedApi: Record<string, (...args: never[]) => unknown> | undefined;
+
+mock.module("electron", () => ({
+  contextBridge: {
+    exposeInMainWorld: (name: string, api: Record<string, (...args: never[]) => unknown>) => {
+      exposedName = name;
+      exposedApi = api;
+    },
+  },
+  ipcRenderer: {
+    send: (...args: unknown[]) => sends.push(args),
+    on: (channel: string, listener: (...args: unknown[]) => void) => listeners.set(channel, listener),
+  },
+}));
+
+await import("./quick-ask-preload");
+
+test("quick ask preload exposes only submit, close, and onOpen on its own bridge", () => {
+  expect(exposedName).toBe("useagentQuickAsk");
+  expect(Object.keys(exposedApi ?? {}).sort()).toEqual(["close", "onOpen", "submit"]);
+  exposedApi?.submit?.("Ask this" as never);
+  exposedApi?.close?.();
+  let openCalls = 0;
+  exposedApi?.onOpen?.((() => { openCalls += 1; }) as never);
+  listeners.get("useagent-desktop:quick-ask-open")?.({ hidden: "event" });
+  expect(openCalls).toBe(1);
+  expect(sends).toEqual([
+    ["useagent-desktop:quick-ask-submit", "Ask this"],
+    ["useagent-desktop:quick-ask-close"],
+  ]);
+});

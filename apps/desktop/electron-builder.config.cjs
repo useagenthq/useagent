@@ -9,7 +9,14 @@ module.exports = {
     buildResources: "build",
     output: "dist/packages",
   },
-  files: ["dist/*.cjs", "resources/trayTemplate.svg", "package.json"],
+  files: [
+    "dist/*.cjs",
+    "quick-ask.html",
+    "quick-ask.css",
+    "quick-ask-renderer.js",
+    "resources/trayTemplate.svg",
+    "package.json",
+  ],
   extraResources: development
     ? []
     : [

@@ -1,4 +1,5 @@
 import type { MenuItemConstructorOptions } from "electron";
+import { quickAskShortcutChoices, type QuickAskShortcut } from "./quick-ask";
 
 export type TrayMenuState = {
   runner: string;
@@ -7,6 +8,8 @@ export type TrayMenuState = {
 };
 
 export type DesktopMenuActions = {
+  openQuickAsk(): void;
+  setQuickAskShortcut(shortcut: QuickAskShortcut): void;
   openLogsFolder(): void;
   toggleWindow(): void;
   quit(): void;
@@ -45,30 +48,51 @@ export async function openLogsDirectory(
 
 export function applicationMenuTemplate(
   platform: NodeJS.Platform,
-  openLogsFolder: () => void,
+  shortcut: QuickAskShortcut,
+  actions: DesktopMenuActions,
+  quickAskEnabled = true,
 ): MenuItemConstructorOptions[] {
+  const shortcutItems: MenuItemConstructorOptions[] = quickAskShortcutChoices(platform).map((choice) => ({
+    label: choice.label,
+    type: "radio",
+    checked: choice.value === shortcut,
+    click: () => actions.setQuickAskShortcut(choice.value),
+  }));
   return [
     ...(platform === "darwin" ? [{ role: "appMenu" as const }] : []),
-    { role: "fileMenu" },
+    {
+      role: "fileMenu",
+      submenu: [
+        { label: "Quick ask", enabled: quickAskEnabled, click: actions.openQuickAsk },
+        { label: "Quick ask shortcut", enabled: quickAskEnabled, submenu: shortcutItems },
+        { type: "separator" },
+        { role: platform === "darwin" ? "close" : "quit" },
+      ],
+    },
     { role: "editMenu" },
     { role: "viewMenu" },
     { role: "windowMenu" },
     {
       role: "help",
       submenu: [
-        { label: "Open logs folder", click: openLogsFolder },
+        { label: "Open logs folder", click: actions.openLogsFolder },
         ...(platform === "darwin" ? [] : [{ type: "separator" as const }, { role: "about" as const }]),
       ],
     },
   ];
 }
 
-export function trayMenuTemplate(state: TrayMenuState, actions: DesktopMenuActions): MenuItemConstructorOptions[] {
+export function trayMenuTemplate(
+  state: TrayMenuState,
+  actions: DesktopMenuActions,
+  quickAskEnabled = true,
+): MenuItemConstructorOptions[] {
   return [
     { label: `Runner: ${state.runner}`, enabled: false },
     { label: "Sandboxes: Unknown", enabled: false },
     { label: `Image: ${state.image}`, enabled: false },
     { type: "separator" },
+    { label: "Quick ask", enabled: quickAskEnabled, click: actions.openQuickAsk },
     { label: state.visible ? "Hide UseAgent" : "Open UseAgent", click: actions.toggleWindow },
     { label: "Open logs folder", click: actions.openLogsFolder },
     { label: "Quit", click: actions.quit },
