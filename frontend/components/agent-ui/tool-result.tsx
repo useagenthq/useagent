@@ -1,5 +1,5 @@
-// Ported from beui.dev registry "tool-result" (components/agents/tool-result.tsx +
-// agent-disclosure, lib/ease, and the roll-text swap from motion/action-swap inlined).
+// Ported from beui.dev registry "tool-result" (components/agents/tool-result.tsx; the disclosure
+// now comes from the shared agent-disclosure.tsx; lib/ease and the roll-text swap from motion/action-swap are inlined).
 // Re-expressed with our tokens + Remixicon. The upstream shiki highlighter is
 // dropped for a plain monospace terminal viewport (no new deps). A collapsible tool-call
 // result card with a morphing status mark, a rolling status label, copy + retry actions,
@@ -23,11 +23,9 @@ import {
   AnimatePresence,
   motion,
   useReducedMotion,
-  type HTMLMotionProps,
   type Variants,
 } from "motion/react";
 import {
-  type CSSProperties,
   type ReactNode,
   useCallback,
   useEffect,
@@ -40,54 +38,14 @@ import {
 import { EASE_OUT } from "@/lib/motion";
 import { cx } from "@/utils/cx";
 
+import { AgentDisclosure } from "./agent-disclosure";
+
 // -- motion tokens ---------------------------------------------------------
 const SPRING_PRESS = { type: "spring", stiffness: 500, damping: 30, mass: 0.6 } as const;
 const SPRING_SWAP = { type: "spring", stiffness: 460, damping: 30, mass: 0.55 } as const;
 
 export type ToolResultStatus = "running" | "success" | "error" | "cancelled";
 export type ToolResultKind = "terminal" | "request" | "custom";
-
-// -- collapsible disclosure ------------------------------------------------
-interface AgentDisclosureProps extends Omit<HTMLMotionProps<"div">, "animate" | "initial"> {
-  open: boolean;
-  openHeight?: CSSProperties["height"];
-}
-
-function AgentDisclosure({
-  open,
-  openHeight = "auto",
-  className,
-  style,
-  transition,
-  ...props
-}: AgentDisclosureProps) {
-  const reduce = useReducedMotion() ?? false;
-  return (
-    <motion.div
-      {...props}
-      aria-hidden={!open}
-      inert={!open}
-      initial={false}
-      animate={
-        reduce
-          ? { opacity: open ? 1 : 0 }
-          : {
-              opacity: open ? 1 : 0,
-              clipPath: open ? "inset(0 0 0% 0)" : "inset(0 0 100% 0)",
-              y: open ? 0 : -4,
-            }
-      }
-      transition={transition ?? { duration: reduce ? 0 : open ? 0.22 : 0.14, ease: EASE_OUT }}
-      className={cx("overflow-hidden", className)}
-      style={{
-        ...style,
-        height: open ? openHeight : 0,
-        pointerEvents: open ? undefined : "none",
-        transformOrigin: "top",
-      }}
-    />
-  );
-}
 
 // -- rolling status text ---------------------------------------------------
 const ROLL_BLUR = "blur(3px)";

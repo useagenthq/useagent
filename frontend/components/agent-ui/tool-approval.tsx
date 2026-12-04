@@ -1,5 +1,5 @@
-// Ported from beui.dev registry "tool-approval" (components/agents/tool-approval.tsx +
-// agent-disclosure, lib/ease inlined). Re-expressed with our tokens + Remixicon.
+// Ported from beui.dev registry "tool-approval" (components/agents/tool-approval.tsx; the disclosure
+// now comes from the shared agent-disclosure.tsx; lib/ease is inlined). Re-expressed with our tokens + Remixicon.
 // A human-in-the-loop permission card for reviewing tool details, allowing once,
 // remembering access, or denying execution.
 "use client";
@@ -12,11 +12,13 @@ import {
   RiLoader4Line,
   RiShieldCheckLine,
 } from "@remixicon/react";
-import { AnimatePresence, motion, useReducedMotion, type HTMLMotionProps } from "motion/react";
-import { type CSSProperties, type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { EASE_OUT } from "@/lib/motion";
 import { cx } from "@/utils/cx";
+
+import { AgentDisclosure } from "./agent-disclosure";
 
 // -- motion tokens ---------------------------------------------------------
 const SPRING_PRESS = { type: "spring", stiffness: 500, damping: 30, mass: 0.6 } as const;
@@ -57,48 +59,6 @@ function getStatusBadgeClass(status: ToolApprovalStatus) {
     return "border-lime-500/30 bg-lime-500/10 text-lime-600";
   }
   return "border-red-500/30 bg-red-500/10 text-text-error-primary";
-}
-
-// -- collapsible disclosure ------------------------------------------------
-interface AgentDisclosureProps extends Omit<HTMLMotionProps<"div">, "animate" | "initial"> {
-  open: boolean;
-  openHeight?: CSSProperties["height"];
-}
-
-function AgentDisclosure({
-  open,
-  openHeight = "auto",
-  className,
-  style,
-  transition,
-  ...props
-}: AgentDisclosureProps) {
-  const reduce = useReducedMotion() ?? false;
-  return (
-    <motion.div
-      {...props}
-      aria-hidden={!open}
-      inert={!open}
-      initial={false}
-      animate={
-        reduce
-          ? { opacity: open ? 1 : 0 }
-          : {
-              opacity: open ? 1 : 0,
-              clipPath: open ? "inset(0 0 0% 0)" : "inset(0 0 100% 0)",
-              y: open ? 0 : -4,
-            }
-      }
-      transition={transition ?? { duration: reduce ? 0 : open ? 0.22 : 0.14, ease: EASE_OUT }}
-      className={cx("overflow-hidden", className)}
-      style={{
-        ...style,
-        height: open ? openHeight : 0,
-        pointerEvents: open ? undefined : "none",
-        transformOrigin: "top",
-      }}
-    />
-  );
 }
 
 /** Human-in-the-loop permission card: review a tool call, allow once / always, or deny. */

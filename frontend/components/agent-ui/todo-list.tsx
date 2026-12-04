@@ -1,5 +1,5 @@
-// Ported from beui.dev registry "todo-list" (components/agents/todo-list.tsx +
-// agent-disclosure, lib/ease, and the roll-text swap from motion/action-swap inlined).
+// Ported from beui.dev registry "todo-list" (components/agents/todo-list.tsx; the disclosure
+// now comes from the shared agent-disclosure.tsx; lib/ease and the roll-text swap from motion/action-swap are inlined).
 // Re-expressed with our tokens + Remixicon. A collapsible agent task plan with
 // morphing status marks, a rolling completion count, and smooth list updates.
 "use client";
@@ -9,11 +9,9 @@ import {
   AnimatePresence,
   motion,
   useReducedMotion,
-  type HTMLMotionProps,
   type Variants,
 } from "motion/react";
 import {
-  type CSSProperties,
   type ReactNode,
   useCallback,
   useEffect,
@@ -25,6 +23,8 @@ import {
 
 import { EASE_OUT } from "@/lib/motion";
 import { cx } from "@/utils/cx";
+
+import { AgentDisclosure } from "./agent-disclosure";
 
 // -- motion tokens ---------------------------------------------------------
 const SPRING_SWAP = { type: "spring", stiffness: 460, damping: 30, mass: 0.55 } as const;
@@ -45,48 +45,6 @@ function statusLabel(status: TodoItemStatus) {
   if (status === "completed") return "Completed";
   if (status === "cancelled") return "Cancelled";
   return "Pending";
-}
-
-// -- collapsible disclosure ------------------------------------------------
-interface AgentDisclosureProps extends Omit<HTMLMotionProps<"div">, "animate" | "initial"> {
-  open: boolean;
-  openHeight?: CSSProperties["height"];
-}
-
-function AgentDisclosure({
-  open,
-  openHeight = "auto",
-  className,
-  style,
-  transition,
-  ...props
-}: AgentDisclosureProps) {
-  const reduce = useReducedMotion() ?? false;
-  return (
-    <motion.div
-      {...props}
-      aria-hidden={!open}
-      inert={!open}
-      initial={false}
-      animate={
-        reduce
-          ? { opacity: open ? 1 : 0 }
-          : {
-              opacity: open ? 1 : 0,
-              clipPath: open ? "inset(0 0 0% 0)" : "inset(0 0 100% 0)",
-              y: open ? 0 : -4,
-            }
-      }
-      transition={transition ?? { duration: reduce ? 0 : open ? 0.22 : 0.14, ease: EASE_OUT }}
-      className={cx("overflow-hidden", className)}
-      style={{
-        ...style,
-        height: open ? openHeight : 0,
-        pointerEvents: open ? undefined : "none",
-        transformOrigin: "top",
-      }}
-    />
-  );
 }
 
 // -- rolling completion count ----------------------------------------------
