@@ -38,14 +38,16 @@ export function BackgroundStatusPill({
   return (
     <div
       data-session-ui="background-status-pill"
-      role="status"
       className="flex items-center gap-2 rounded-full border border-border-button-default bg-background-secondary-default px-3 py-1.5 text-[12px] leading-5 text-text-primary shadow-card"
     >
       <span
         className="ai-loading-pixel size-1.5 shrink-0 rounded-full bg-success-base"
         aria-hidden
       />
-      <span className="min-w-0 truncate font-medium">{label}</span>
+      <span role="status" className="min-w-0 truncate font-medium">
+        {label}
+        {stopping && <span className="sr-only">Stopping this task</span>}
+      </span>
       {startedAt && (
         <span className="shrink-0 text-text-tertiary">
           for <ElapsedTimer startedAt={startedAt} />
