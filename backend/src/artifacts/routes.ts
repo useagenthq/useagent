@@ -404,6 +404,7 @@ artifactRoutes.get("/:id/workpiece/export", artifactId, async (c) => {
       kind: artifact.workpieceKind,
       state,
       format: c.req.query("format"),
+      artifactId: artifact.id,
     });
   } catch (error) {
     if (error instanceof ArtifactAuthoringError) {
