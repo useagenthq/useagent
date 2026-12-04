@@ -6,8 +6,8 @@ import { buildSandboxBunProbeCommand } from "./sandbox-bun";
 
 // The native engine versions the runtime bootstrap installs, and the read-only
 // probes that prove an installed engine is exactly that package.
-export const CODEX_VERSION = "0.162.1";
-export const CLAUDE_CODE_VERSION = "2.1.296";
+export const CODEX_VERSION = "0.172.0";
+export const CLAUDE_CODE_VERSION = "2.1.333";
 export const OPENCODE_VERSION = "2.2.5";
 export const OPENCODE_PACKAGE = "@opencode/cli";
 /** The pinned driver versions the bootstrap installs; the native image name is derived from them. */

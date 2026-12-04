@@ -596,6 +596,7 @@ describe("sandbox provider gateway config", () => {
       ANTHROPIC_DEFAULT_SONNET_MODEL: model,
       ANTHROPIC_DEFAULT_HAIKU_MODEL: model,
       CLAUDE_CODE_SUBAGENT_MODEL: model,
+      ENABLE_TOOL_SEARCH: "false",
     });
     // Claude Code asks 128K of a 1M-context Opus: past the gateway's 65,536 it was refused before the audit.
     expect((await settingsOf("claude-opus-5")).env).toEqual({

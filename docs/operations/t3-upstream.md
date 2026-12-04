@@ -12,7 +12,7 @@ changes, and how to take the next upstream release. Update the log table on ever
 | Fork head | `96bebfd91ec8` (branch `useagent-v2`; bundle and patch attached to the release) |
 | Runtime release | `native-runtime-96bebfd91ec8` (pro and public `useagenthq/useagent`) |
 | Pins in `third_party/t3code-fork.lock` and `backend/runtime-assets/manifest.json` | contract `orchestrator-v2-hosted-codex-host-switches-v7` |
-| Engines | Codex `0.162.1`, Claude Code `2.1.296`, OpenCode `@opencode/cli 2.2.5` (installed with `--trust`), Pi (bypasses T3) |
+| Engines | Codex `0.172.0`, Claude Code `2.1.333`, OpenCode `@opencode/cli 2.2.5` (installed with `--trust`), Pi (bypasses T3) |
 | Runtime generation | `useagent-runtime-v9`, the image default (compose blanks any host env pin, so each image brings its own) |
 
 ## What our fork changes
@@ -71,7 +71,16 @@ move the code they touch.
     code Claude Code reports, and an item's exit code, not words in its output, decides whether
     the wire marks it failed.
 12. Codex app-server bindings are generated from Codex 0.162.1 (upstream still pins an older
-    Codex), with upstream's own generator; regenerate them on every Codex bump.
+    Codex), with upstream's own generator; regenerate them on every Codex bump, or check the
+    new protocol against them. Codex 0.172.0 runs on the 0.162.1 bindings: its schema
+    (`codex app-server generate-json-schema --experimental`) removes no method the runtime
+    or the relay uses and adds no server request, the parameters and items on the turn path
+    gain only optional fields (its other changes are in audio input, realtime, project and
+    account types a turn does not use), the generator already reads `planType`, hook event
+    names and error codes as open strings and accepts the image item's `fileId`, and the new `humanCommand`
+    approval kind goes only to a client that declares `requiredHumanApproval`, which the
+    runtime does not. The generator cannot read 0.172.0's schema as it is (an image item's
+    `fileId`/`result` union inside a union), so regenerating needs a transform for that first.
 13. OpenCode 2.1+ on the bundled 2.0.28 client: upstream decodes compaction history (#22661,
     in v0.1.13); the fork's event stream fills the
     `recent` OpenCode 2.1 dropped from `session.compaction.started` and
@@ -144,3 +153,4 @@ and the model manifest.
 | 2026-10-19 | nightly 20261018.3315 (`9c161462c9`) | `42ef3397fa38` | `native-runtime-42ef3397fa38` | `ofm96owqkopgr9uzp5e5` | follow-up on `7a5654cc7499`: with continuations off the runtime refuses at dispatch any message a person did not send, and OpenCode steers wait behind the freeze gate (then go out, never dropped); reviewed by gpt-5.6-sol (astra out of quota) |
 | 2026-11-06 | nightly 20261018.3315 (`9c161462c9`) | `c3a1dd480534` | `native-runtime-c3a1dd480534` | see host env | OpenCode 2.0.26 -> 2.2.5 (2.1.4+ never stops a location's runs while one waits on a person); upstream #22661 cherry-picked and compaction events decoded without `recent` |
 | 2026-12-02 | v0.1.13 (`bc0f04da94`) | `96bebfd91ec8` | `native-runtime-96bebfd91ec8` | not cut over | 7,999 upstream commits; upstream now covers four fork commits (Codex server requests answered, partial answers, every file of a Codex patch, OpenCode 2.1 compaction decode); a fork commit reports 0.1.13 (the tag still says 0.1.12); Codex bindings regenerated from 0.162.1; Claude Code keeps its own entrypoint (upstream's t3-code label got a key's calls refused as out of credit); OpenCode goals paused only when active (2.2.5 refuses to pause a missing one); a hosted Codex session sends none of v0.1.13's host-owned calls (the relay closed the session on them); a failed live Claude model change is retried on the same process; engines unchanged |
+| 2026-12-04 | v0.1.13 (`bc0f04da94`) | `96bebfd91ec8` | `native-runtime-96bebfd91ec8` | see host env | engines only, the newest releases at least 3 days old: Codex 0.162.1 -> 0.172.0 on the 0.162.1 bindings (item 12), Claude Code 2.1.296 -> 2.1.333 with tool search off; OpenCode stays 2.2.5 |

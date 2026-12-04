@@ -346,6 +346,10 @@ function claudeModelSlots(model?: string): Record<string, string> {
     ANTHROPIC_DEFAULT_SONNET_MODEL: runtimeModel,
     ANTHROPIC_DEFAULT_HAIKU_MODEL: runtimeModel,
     CLAUDE_CODE_SUBAGENT_MODEL: runtimeModel,
+    // Claude Code 2.1.304 turned tool search on behind a custom base URL: our
+    // MCP tools would load deferred until the model searched for them. Off, as
+    // it was.
+    ENABLE_TOOL_SEARCH: "false",
   };
 }
 
