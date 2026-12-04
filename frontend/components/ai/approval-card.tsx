@@ -15,6 +15,7 @@ import { RiShieldCheckLine } from "@remixicon/react";
 import { type ReactNode, useEffect, useMemo, useRef } from "react";
 import { Chip } from "@/components/base/badges/chip";
 import { Button } from "@/components/base/buttons/button";
+import { matchesShortcut } from "@/components/shell/keyboard-shortcuts";
 
 export type ApprovalActionTone = "primary" | "secondary" | "ghost";
 
@@ -40,8 +41,9 @@ export function approvalShortcut(
   key: string,
   modifiers: { readonly ctrl: boolean; readonly meta: boolean },
 ): "approve" | "reject" | null {
-  if (key === "Escape") return "reject";
-  if (key === "Enter" && (modifiers.ctrl || modifiers.meta)) return "approve";
+  const event = { key, ctrlKey: modifiers.ctrl, metaKey: modifiers.meta };
+  if (matchesShortcut("reject-request", event)) return "reject";
+  if (matchesShortcut("approve-request", event)) return "approve";
   return null;
 }
 

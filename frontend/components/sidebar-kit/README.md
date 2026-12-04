@@ -26,8 +26,9 @@ every theme without a palette of its own.
   edge.
 - All icons come from `@remixicon/react`, aliased to the upstream names so the
   markup stays diffable against the registry.
-- The sidebar shortcut skips input, textarea and contentEditable targets, plus
-  keyboard events that another handler already prevented.
+- The sidebar shortcut key comes from `components/shell/keyboard-shortcuts.ts`.
+  It skips input, textarea and contentEditable targets, plus keyboard events
+  that another handler already prevented.
 - `cn` is this product's `cx` re-exported from `lib/utils`.
 
 This is a bounded shell-layout exception: the shared frame, navigation rows and

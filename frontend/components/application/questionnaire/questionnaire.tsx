@@ -9,6 +9,7 @@ import { Button } from "@/components/base/buttons/button";
 import { CloseButton } from "@/components/base/buttons/close-button";
 import { CheckboxGlyph } from "@/components/base/checkbox/checkbox-glyph";
 import { PillTab, PillTabList } from "@/components/base/tabs/pill-tab";
+import { matchesShortcut } from "@/components/shell/keyboard-shortcuts";
 import { EASE_OUT } from "@/lib/motion";
 import { cx } from "@/utils/cx";
 
@@ -202,7 +203,7 @@ export function Questionnaire({
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (mode !== "single" || event.metaKey || event.ctrlKey || event.altKey) return;
     if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
-    if (!/^[1-9]$/.test(event.key)) return;
+    if (!matchesShortcut("choose-question-option", event)) return;
     const index = Number(event.key) - 1;
     const option = question.options[index];
     if (option) {

@@ -36,6 +36,13 @@ describe("unified shell contract", () => {
     expect(appShell).not.toContain("shadow-regular");
   });
 
+  test("mounts keyboard shortcuts once outside the responsive sidebar subtree", () => {
+    const { appShell, sidebarFrame } = shellSources();
+
+    expect(appShell).toContain("<KeyboardShortcutsSheet />");
+    expect(sidebarFrame).not.toContain("<KeyboardShortcutsSheet />");
+  });
+
   test("mounts native window chrome in the global provider stack", () => {
     expect(readFromFrontend("app/providers.tsx")).toContain("<DesktopTitlebar />");
   });

@@ -34,6 +34,13 @@ import { StatusDot } from "@/components/shared/status-dot";
 import { useLabAccess } from "@/lib/lab-access";
 import { cx } from "@/utils/cx";
 import { relativeTimeShort } from "@/utils/format";
+import {
+  keyboardShortcut,
+  matchesShortcut,
+  shortcutKeys,
+  shortcutPlatform,
+  type ShortcutPlatform,
+} from "./keyboard-shortcuts";
 import { messageMatchHref, useMessageSearch, visibleMessageMatches } from "./message-search";
 import { runPrimaryRepo } from "./sidebar-project-groups";
 import { useSidebarThreadRelationships, useSidebarThreads } from "./sidebar-threads-provider";
@@ -102,14 +109,14 @@ export function SearchCommand({ compact = false }: { compact?: boolean }) {
   // A keyboard-opened palette lands at once; a pointer-opened one animates.
   const [instant, setInstant] = React.useState(false);
   const [search, setSearch] = React.useState("");
-  const [shortcutHint, setShortcutHint] = React.useState("⌘K");
+  const [platform, setPlatform] = React.useState<ShortcutPlatform>("mac");
 
   // Global ⌘K / Ctrl+K toggles the palette from anywhere; the pill shows the
   // modifier this platform actually uses.
   React.useEffect(() => {
-    if (!/Mac|iPhone|iPad|iPod/.test(navigator.platform)) setShortcutHint("Ctrl K");
+    setPlatform(shortcutPlatform(navigator.platform));
     const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+      if (matchesShortcut("search", event)) {
         event.preventDefault();
         setInstant(true);
         setOpen((prev) => !prev);
@@ -118,6 +125,10 @@ export function SearchCommand({ compact = false }: { compact?: boolean }) {
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
   }, []);
+
+  const shortcutHint = shortcutKeys(keyboardShortcut("search"), platform).join(
+    platform === "mac" ? "" : " ",
+  );
 
   function handleOpenChange(next: boolean) {
     setOpen(next);

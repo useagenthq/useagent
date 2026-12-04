@@ -19,6 +19,11 @@ import {
   DropdownTrigger,
 } from "@/components/base/dropdown/dropdown";
 import { cx } from "@/utils/cx";
+import {
+  keyboardShortcut,
+  matchesShortcut,
+  shortcutKeys,
+} from "@/components/shell/keyboard-shortcuts";
 import { type DesktopRunnerStatus, machineLabel, type UseAgentDesktopBridge } from "./desktop-bridge";
 
 export type { RunLocation };
@@ -59,11 +64,15 @@ export function isRunLocationShortcut(event: {
   readonly metaKey: boolean;
   readonly ctrlKey: boolean;
 }): boolean {
-  return event.key === "'" && (event.metaKey || event.ctrlKey);
+  return matchesShortcut("switch-run-location", event);
 }
 
 export function runLocationShortcutHint(platform: UseAgentDesktopBridge["platform"]): string {
-  return platform === "darwin" ? "Use ⌘' to switch" : "Use Ctrl+' to switch";
+  const keys = shortcutKeys(
+    keyboardShortcut("switch-run-location"),
+    platform === "darwin" ? "mac" : "other",
+  );
+  return `Use ${keys.join(platform === "darwin" ? "" : "+")} to switch`;
 }
 
 /** The menu's entries on their own, so they render without the popover. */

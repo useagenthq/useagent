@@ -13,6 +13,7 @@ import {
 import { TooltipProvider } from "@/components/sidebar-kit/tooltip";
 import { useIsTabletBand } from "@/hooks/use-is-mobile";
 import { ProductTour } from "./product-tour";
+import { KeyboardShortcutsSheet } from "./keyboard-shortcuts-sheet";
 import { SidebarThreadsProvider } from "./sidebar-threads-provider";
 import { TaskSoundCues } from "./task-sound-cues";
 import { useWorkingSignal } from "./working-signal";
@@ -55,6 +56,7 @@ export function AppShell({
           <AutoCollapse collapseSidebarAtTablet={collapseSidebarAtTablet} />
           <TaskSoundCues />
           <ProductTour />
+          <KeyboardShortcutsSheet />
           {sidebar}
           {panel}
           <SidebarInset className="relative min-h-0 min-w-0 overflow-hidden bg-background-full md:peer-data-[variant=inset]:mt-0 md:peer-data-[variant=inset]:rounded-t-none md:peer-data-[variant=inset]:shadow-md md:peer-data-[variant=inset]:peer-data-[state=collapsed]:ml-0">

@@ -11,6 +11,7 @@ import {
 } from "@remixicon/react";
 import type { RunResourceSelection } from "@useagent/agent-client/wire";
 import { replyRunBody } from "@/components/chat/reply-run-body";
+import { matchesShortcut } from "@/components/shell/keyboard-shortcuts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AgentsRail } from "@/components/chat/agents-rail";
 import { deriveThreadGatewayChildren } from "@/components/chat/gateway-children";
@@ -623,13 +624,12 @@ export function SessionView({ initialThread, initialOutline = null, initialRelat
   useEffect(() => {
     if (!railExpanded) return;
     const restoreOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setRailExpanded(false);
+      if (matchesShortcut("restore-conversation", event)) setRailExpanded(false);
     };
     window.addEventListener("keydown", restoreOnEscape);
     return () => window.removeEventListener("keydown", restoreOnEscape);
   }, [railExpanded]);
-  // Expand/Restore is side-by-side grammar; entering the sheet drops it so the
-  // conversation (which railExpanded hides) can never be stranded off-screen.
+  // Expand/Restore is side-by-side grammar; entering the sheet drops it so the hidden conversation is never stranded.
   useEffect(() => {
     if (surfacesSheet && railExpanded) setRailExpanded(false);
   }, [surfacesSheet, railExpanded]);

@@ -8,6 +8,7 @@ import { RiDeleteBinLine, RiSendPlaneLine } from "@remixicon/react";
 import { type KeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, useCallback, useRef, useState } from "react";
 import { Button } from "@/components/base/buttons/button";
 import * as Textarea from "@/components/base/textarea/textarea";
+import { matchesShortcut } from "@/components/shell/keyboard-shortcuts";
 import { cx as cn } from "@/utils/cx";
 import { type DiffComment, type DiffCommentDraft, describeLines } from "./diff-review";
 import type { DiffLine } from "./file-diff-view";
@@ -47,10 +48,10 @@ function CommentForm({
         className="min-h-16 text-paragraph-xs"
         onChange={(event) => setBody(event.target.value)}
         onKeyDown={(event) => {
-          if (event.key === "Escape") {
+          if (matchesShortcut("cancel-review-comment", event)) {
             event.preventDefault();
             onCancel();
-          } else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+          } else if (matchesShortcut("save-review-comment", event)) {
             event.preventDefault();
             save();
           }

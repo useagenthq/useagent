@@ -17,6 +17,9 @@ function Harness() {
     <div data-testid="state" data-state={state}>
       <input data-testid="input" />
       <textarea data-testid="textarea" />
+      <select data-testid="select" />
+      <div data-testid="textbox" role="textbox" />
+      <div data-testid="combobox" role="combobox" />
       <div data-testid="editor" contentEditable suppressContentEditableWarning>
         <span data-testid="editor-child">Text</span>
       </div>
@@ -116,6 +119,33 @@ describe("SidebarProvider keyboard shortcut", () => {
 
     expectExpanded();
     expect(event.defaultPrevented).toBe(false);
+  });
+
+  test("Cmd+B toggles from a select like the original sidebar shortcut", () => {
+    mount();
+
+    const event = pressBold(byId("select"));
+
+    expect(byId("state").dataset.state).toBe("collapsed");
+    expect(event.defaultPrevented).toBe(true);
+  });
+
+  test("Cmd+B toggles from a textbox role like the original sidebar shortcut", () => {
+    mount();
+
+    const event = pressBold(byId("textbox"));
+
+    expect(byId("state").dataset.state).toBe("collapsed");
+    expect(event.defaultPrevented).toBe(true);
+  });
+
+  test("Cmd+B toggles from a combobox role like the original sidebar shortcut", () => {
+    mount();
+
+    const event = pressBold(byId("combobox"));
+
+    expect(byId("state").dataset.state).toBe("collapsed");
+    expect(event.defaultPrevented).toBe(true);
   });
 
   test("Cmd+B stays with a contentEditable host", () => {

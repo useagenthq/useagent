@@ -11,6 +11,7 @@
 //     `tooltip` prop is kept optional so the call-shape stays source-compatible.
 
 import { cx as cn } from "@/utils/cx";
+import { matchesShortcut } from "@/components/shell/keyboard-shortcuts";
 import React, {
   createContext,
   useContext,
@@ -200,7 +201,7 @@ function PromptInputTextarea({
     if (e.defaultPrevented) return;
     // IME composition guard: while composing (e.g. selecting a CJK candidate),
     // Enter confirms the candidate — it must not submit the prompt.
-    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+    if (matchesShortcut("send-message", e) && !e.nativeEvent.isComposing) {
       e.preventDefault();
       onSubmit?.();
     }
