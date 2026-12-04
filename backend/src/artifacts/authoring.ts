@@ -127,6 +127,11 @@ export async function exportWorkpieceState<Kind extends ArtifactWorkpieceKind>(i
   readonly kind: Kind;
   readonly state: ArtifactWorkpieceState<Kind>;
   readonly format?: string;
+  /** What the log names if the export reaches its formula bound: the artifact,
+   *  or the run authoring it before it exists. Ids only, never the name, which
+   *  carries whatever its author typed, a secret included. */
+  readonly artifactId?: string;
+  readonly runId?: string;
 }): Promise<ArtifactExportBytes> {
   const format = exportFormatForKind(input.kind, input.format);
   if (!isArtifactWorkpieceState(input.kind, input.state)) {
@@ -144,8 +149,9 @@ export async function exportWorkpieceState<Kind extends ArtifactWorkpieceKind>(i
     throw new ArtifactAuthoringError(422, "artifact export could not be rendered");
   }
   if (output.cellsPastFormulaBound) {
+    const of = input.artifactId ? ` of artifact ${input.artifactId}` : input.runId ? ` for run ${input.runId}` : "";
     console.warn(
-      `[artifacts] XLSX export of "${input.name}" reached its formula bound: ` +
+      `[artifacts] XLSX export${of} reached its formula bound: ` +
         `${output.cellsPastFormulaBound} cells take their number format from their stored value`,
     );
   }
@@ -322,6 +328,7 @@ export async function createAuthoredArtifact(input: {
         name: requestedName,
         kind: input.kind,
         state: authoredState,
+        runId: run.id,
       });
       sourceBytes = exported.bytes;
       const stateId = authoredStateIdentity({

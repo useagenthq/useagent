@@ -127,30 +127,36 @@ describe("browser-authored artifacts", () => {
     }
   });
 
-  test("an XLSX export that reaches its formula bound still renders, and the log says so", async () => {
+  test("an XLSX export that reaches its formula bound still renders, and the log names it by id, never by name", async () => {
+    // A name carries whatever its author typed: here a token-shaped string.
+    const secret = `ghp_${"A1b2C3d4E5f6".repeat(3)}`;
+    const name = `deploy ${secret}.xlsx`;
     const cells = Object.fromEntries(Array.from({ length: 100 }, (_, index) => [
       `GW${index + 1}`,
       { v: "", f: "=SUM(A1:GR1000)", fmt: { numFmt: "percent" as const } },
     ]));
+    const state = {
+      workbook: {
+        schemaVersion: 2 as const,
+        activeSheetId: "sums",
+        sheets: [{ id: "sums", name: "Sums", rowCount: 1000, colCount: 205, cells }],
+      },
+    };
+    const artifactId = crypto.randomUUID();
+    const runId = await sandboxRun();
     const warn = spyOn(console, "warn").mockImplementation(() => {});
     try {
-      const exported = await exportWorkpieceState({
-        name: "sums.xlsx",
-        kind: "spreadsheet",
-        state: {
-          workbook: {
-            schemaVersion: 2,
-            activeSheetId: "sums",
-            sheets: [{ id: "sums", name: "Sums", rowCount: 1000, colCount: 205, cells }],
-          },
-        },
-        format: "xlsx",
-      });
+      // The export route names the artifact; authoring names its run, as the artifact does not exist yet.
+      const exported = await exportWorkpieceState({ name, kind: "spreadsheet", state, format: "xlsx", artifactId });
       expect(exported.contentType).toBe(artifactFormats.XLSX_CONTENT_TYPE);
-      expect(warn.mock.calls.map(([line]) => String(line))).toContain(
-        '[artifacts] XLSX export of "sums.xlsx" reached its formula bound: ' +
-          "96 cells take their number format from their stored value",
-      );
+      const authored = await createAuthoredArtifact({ orgId: ORG, userId: USER, runId, kind: "spreadsheet", name, state });
+      expect(authored.created).toBe(true);
+
+      const lines = warn.mock.calls.map((args) => args.map(String).join(" "));
+      const reached = "reached its formula bound: 96 cells take their number format from their stored value";
+      expect(lines).toContain(`[artifacts] XLSX export of artifact ${artifactId} ${reached}`);
+      expect(lines).toContain(`[artifacts] XLSX export for run ${runId} ${reached}`);
+      expect(lines.filter((line) => line.includes(secret))).toEqual([]);
     } finally {
       warn.mockRestore();
     }
