@@ -4,5 +4,5 @@ export default defineMeta({
   title: "Getting started",
   icon: "rocket",
   order: 1,
-  pages: ["index", "quickstart", "configuration", "desktop", "cli", "repository-map"],
+  pages: ["index", "quickstart", "configuration", "desktop", "cli", "badge", "repository-map"],
 });

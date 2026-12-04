@@ -1,0 +1,69 @@
+---
+title: Built with UseAgent badge
+description: Add the Built with UseAgent badge and an Open in UseAgent link to your project.
+sidebar:
+  order: 3
+---
+
+Anyone whose project was built with UseAgent can add this badge. It helps the
+next person find out how the project was made.
+
+<img
+  src="/badges/built-with-useagent.svg"
+  alt="Built with UseAgent"
+  width="145"
+  height="20"
+/>
+
+## Add the badge
+
+Use this Markdown in a README:
+
+```markdown
+[![Built with UseAgent](https://raw.githubusercontent.com/useagenthq/useagent/main/docs-site/public/badges/built-with-useagent.svg)](https://app.useagent.org/login?ref=your-project-name)
+```
+
+Or use HTML:
+
+```html
+<a href="https://app.useagent.org/login?ref=your-project-name"><img src="https://raw.githubusercontent.com/useagenthq/useagent/main/docs-site/public/badges/built-with-useagent.svg" alt="Built with UseAgent"></a>
+```
+
+Replace `your-project-name` with your project's name. Make it URL-safe with
+lowercase letters, digits, and dashes. For example, use `my-notes-app` instead
+of `My Notes App`. The app does not read `ref` yet, so it only marks in the link
+which project the visitor came from.
+
+<div style={{ background: "#ffffff", border: "1px solid #ebebeb", borderRadius: "12px", padding: "12px", margin: "16px 0 8px" }}>
+  <img
+    src="/badges/badge-in-readme.png"
+    alt="A GitHub README showing the Built with UseAgent badge from the Markdown snippet and from the HTML snippet, followed by an Open in UseAgent link"
+    style={{ display: "block", width: "100%", height: "auto" }}
+    width="1740"
+    height="781"
+  />
+</div>
+
+## Open in UseAgent
+
+An Open in UseAgent link opens the New thread page with a task already typed
+in. It does not send the task. Put a URL-encoded task after `prompt=`:
+
+```text
+https://app.useagent.org/agent/new?prompt=<your task, URL-encoded>
+```
+
+For example, `Review my README & fix the setup guide` becomes
+`Review%20my%20README%20%26%20fix%20the%20setup%20guide` with
+`encodeURIComponent`.
+
+```markdown
+[Open in UseAgent](https://app.useagent.org/agent/new?prompt=Review%20my%20README%20%26%20fix%20the%20setup%20guide)
+```
+
+If you already have an account, you sign in first. You then land on the New
+thread page with the task still typed in. If Google or OpenID Connect creates
+your account, it keeps the New thread address and lands there too. You may see a
+workspace setup notice on that page. If you create a new account with email,
+the confirmation link takes you to the sign-in page instead. Open the Open in
+UseAgent link again after you sign in.
