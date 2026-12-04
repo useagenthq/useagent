@@ -1,3 +1,4 @@
+import { LEGACY_GATEWAY_DATABASE_ROLE } from "../src/db/gateway-grants";
 import { describe, expect, test } from "bun:test";
 import { Hono } from "hono";
 import type { SandboxProvider } from "@useagent/sandbox-contract";
@@ -13,6 +14,7 @@ import {
   envSandboxBinding,
   LocalExecutionDisabledError,
   MachineNotConnectedError,
+  MachinePreparingError,
   resolveSandboxBindingForRun,
   resolveSandboxBindingForSandbox,
   resolveSandboxBindingForThread,
@@ -71,8 +73,23 @@ describe("local runner binding", () => {
     expect((await resolveSandboxBindingForRun({ ...local, runLocation: "cloud" }, deps)).credential).toBe("env");
     // Asked for the machine, a user without one, the org switch off, or the
     // deployment kill switch fail plainly; nothing falls back to the cloud.
-    await expect(resolveSandboxBindingForRun({ ...local, userId: "other" }, deps)).rejects.toBeInstanceOf(MachineNotConnectedError);
+    const notConnectedError = await resolveSandboxBindingForRun({ ...local, userId: "other" }, deps)
+      .catch((error: unknown) => error);
+    expect(notConnectedError).toBeInstanceOf(MachineNotConnectedError);
+    expect((notConnectedError as MachineNotConnectedError).message).toBe("Your machine is not connected. Open the desktop app to connect it.");
+    expect((notConnectedError as MachineNotConnectedError).code).toBe("machine_not_connected");
     await expect(resolveSandboxBindingForRun({ ...local, userId: null }, deps)).rejects.toBeInstanceOf(MachineNotConnectedError);
+    const preparingError = await resolveSandboxBindingForRun({ ...local, userId: "other" }, {
+      ...deps,
+      runners: { ...seam(true, true), onlineForUser: () => null, preparingForUser: () => true },
+    }).catch((error: unknown) => error);
+    expect(preparingError).toBeInstanceOf(MachinePreparingError);
+    expect((preparingError as Error).message).toBe("Your machine is connected and still getting its sandbox image ready. Try again in a few minutes.");
+    expect((preparingError as MachinePreparingError).code).toBe("machine_preparing");
+    await expect(resolveSandboxBindingForRun({ ...local, userId: "other" }, {
+      ...deps,
+      runners: { ...seam(true, true), onlineForUser: () => null, preparingForUser: () => false },
+    })).rejects.toBeInstanceOf(MachineNotConnectedError);
     await expect(resolveSandboxBindingForRun(local, { ...deps, runners: seam(false, true) })).rejects.toBeInstanceOf(LocalExecutionDisabledError);
     await expect(resolveSandboxBindingForRun(local, { ...deps, env: { LOCAL_RUNNERS: "off" } })).rejects.toBeInstanceOf(LocalExecutionDisabledError);
   });
@@ -413,7 +430,7 @@ describe("sandbox binding", () => {
 
     const roles = await db.execute(sql`
       select rolname from pg_roles
-      where rolname in ('useagent_gateway', 'skynet_gateway')
+      where rolname in ('useagent_gateway', ${LEGACY_GATEWAY_DATABASE_ROLE})
       order by (rolname = 'useagent_gateway') desc
       limit 1
     `);

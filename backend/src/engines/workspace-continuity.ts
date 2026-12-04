@@ -1,3 +1,4 @@
+import { PLATFORM_EVENT_LANES } from "@useagent/agent-harness/canonical";
 import { and, desc, eq, gt, isNotNull, ne } from "drizzle-orm";
 import { db } from "../db/client";
 import { providerEvents, runs } from "../db/schema";
@@ -30,7 +31,7 @@ export async function recordSandboxReclaimed(input: {
     id: `sandboxreclaimed_${input.runId}_${input.sandboxId}`,
     runId: input.runId,
     threadId: input.threadId,
-    provider: "skynet",
+    provider: PLATFORM_EVENT_LANES.platform,
     eventType: SANDBOX_RECLAIMED,
     payload: { sandboxId: input.sandboxId, reason: "capacity" } satisfies SandboxReclaimedPayload,
   });
@@ -44,9 +45,9 @@ export interface LostWorkspace {
 }
 
 const RECLAIMED_LABEL =
-  "Workspace was reclaimed while idle; starting a fresh sandbox, earlier files are gone";
+  "Workspace was reclaimed while idle; starting a fresh computer, earlier files are gone";
 const GONE_LABEL =
-  "Earlier workspace is no longer available; starting a fresh sandbox, earlier files are gone";
+  "Earlier workspace is no longer available; starting a fresh computer, earlier files are gone";
 
 function workspaceNote(reason: string): string {
   return "<workspace_notice>\n" +

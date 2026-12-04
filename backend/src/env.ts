@@ -5,6 +5,7 @@
 
 import { createHash, timingSafeEqual } from "node:crypto";
 import { ENGINE_IDS, type EngineId } from "./db/schema";
+import { DEV_ORG_ID } from "./dev-org";
 import {
   authSecretMaterial,
   runtimeDevModeEnabled,
@@ -320,6 +321,73 @@ export function googleAuthEnabled(): boolean {
   return googleAuthConfig() !== null;
 }
 
+/** The provider id better-auth registers for OpenID Connect sign-in. It names
+ *  the callback path the identity provider must allow and the `providerId` of
+ *  every account the provider vouches for, so it never changes. */
+export const OIDC_PROVIDER_ID = "oidc";
+
+const DEFAULT_OIDC_BUTTON_LABEL = "SSO";
+
+/**
+ * OpenID Connect sign-in for a self-hosted install (src/auth.ts), set up like
+ * {@link googleAuthConfig}: read per call, and `OIDC_ISSUER`, `OIDC_CLIENT_ID`
+ * and `OIDC_CLIENT_SECRET` must all be set or the provider is off. Anything in
+ * between, or an issuer that is not an http(s) URL, is a misconfiguration:
+ * warn and stay off rather than half-enable. `OIDC_BUTTON_LABEL` names the
+ * provider on the sign-in button ("Sign in with <label>").
+ *
+ * The endpoints come from the issuer's discovery document
+ * (`<OIDC_ISSUER>/.well-known/openid-configuration`). The redirect URI the
+ * provider must allow is `<BETTER_AUTH_URL>/api/auth/oauth2/callback/oidc`.
+ */
+export interface OidcAuthConfig {
+  readonly discoveryUrl: string;
+  readonly clientId: string;
+  readonly clientSecret: string;
+  readonly label: string;
+}
+
+export function oidcAuthConfig(
+  source: Record<string, string | undefined> = process.env,
+): OidcAuthConfig | null {
+  const issuer = source.OIDC_ISSUER?.trim();
+  const clientId = source.OIDC_CLIENT_ID?.trim();
+  const clientSecret = source.OIDC_CLIENT_SECRET?.trim();
+  if (!issuer && !clientId && !clientSecret) return null; // unset → silently off
+  if (!issuer || !clientId || !clientSecret) {
+    console.warn(
+      "[auth] OIDC_ISSUER, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET are only partially set: " +
+        "OpenID Connect sign-in disabled. Set all three or none.",
+    );
+    return null;
+  }
+  const url = URL.canParse(issuer) ? new URL(issuer) : null;
+  if (!url || (url.protocol !== "https:" && url.protocol !== "http:") || url.search || url.hash) {
+    console.warn("[auth] OIDC_ISSUER is not an http(s) URL without a query: OpenID Connect sign-in disabled.");
+    return null;
+  }
+  return {
+    // OpenID Connect Discovery 1.0, section 4: drop a trailing slash, then
+    // append the well-known path, so an issuer with a path keeps it.
+    discoveryUrl: `${issuer.replace(/\/+$/, "")}/.well-known/openid-configuration`,
+    clientId,
+    clientSecret,
+    label: source.OIDC_BUTTON_LABEL?.trim() || DEFAULT_OIDC_BUTTON_LABEL,
+  };
+}
+
+/** True when OpenID Connect sign-in is fully configured. */
+export function oidcAuthEnabled(): boolean {
+  return oidcAuthConfig() !== null;
+}
+
+/** True when a provider that vouches for an email address (Google or OpenID
+ *  Connect) can sign people in: such a sign-in links an existing account with
+ *  that verified address, so an account without a password still has a way in. */
+export function providerSignInEnabled(): boolean {
+  return googleAuthEnabled() || oidcAuthEnabled();
+}
+
 /**
  * GitHub config for real repository selection (src/github/*). Backend-only: the
  * token NEVER reaches React — it authenticates the repo listing here and rides
@@ -444,7 +512,7 @@ export function githubTenantOrgId(): string | null {
   return (
     process.env.GITHUB_TENANT_ORG_ID?.trim() ||
     primaryOrgId() ||
-    (allowDevOrg() ? "org-skynet-dev" : null)
+    (allowDevOrg() ? DEV_ORG_ID : null)
   );
 }
 
@@ -472,11 +540,11 @@ export function primaryOrgId(): string | null {
  *
  * `SLACK_DEFAULT_ENGINE` (default "opencode") picks the engine a Slack-started
  * run uses; `SLACK_DEFAULT_MODEL` (default "claude-opus-5") its model.
- * `SLACK_API_URL` (default Slack) is overridable for tests. Only the HTTP
- * Events path is ported — no Socket Mode / app token in v1.
- * `SLACK_CHANNEL_ALLOWLIST` (comma-separated channel ids) restricts where
- * server-initiated messages (automation notifications/delivery) may post;
- * unset/empty = no restriction.
+ * `SLACK_API_URL` (default Slack) is overridable for tests. The HTTP Events
+ * path and Socket Mode through `SLACK_APP_TOKEN` share the durable inbox.
+ * `SLACK_CHANNEL_ALLOWLIST` (comma-separated channel ids) restricts inbound
+ * events, including DMs, and server-initiated messages (automation
+ * notifications/delivery); unset/empty = no restriction.
  */
 export interface SlackConfig {
   signingSecret: string;
@@ -666,7 +734,7 @@ export function fleetCapacityConfig(): FleetCapacityConfig {
     globalMaxActiveSandboxes: fleetInt("FLEET_GLOBAL_MAX_ACTIVE_SANDBOXES", 5),
     orgMaxActiveSandboxes: fleetInt("FLEET_ORG_MAX_ACTIVE_SANDBOXES", 3),
     orgMaxQueueDepth: fleetInt("FLEET_ORG_MAX_QUEUE_DEPTH", 40),
-    maxDispatchConcurrency: fleetInt("FLEET_MAX_DISPATCH_CONCURRENCY", 4),
+    maxDispatchConcurrency: Math.max(1, fleetInt("FLEET_MAX_DISPATCH_CONCURRENCY", 4)),
     safetyMarginPct: Math.min(fleetInt("FLEET_SAFETY_MARGIN_PCT", 15), 90),
     hostCpuMillicores: fleetInt("FLEET_HOST_CPU_MILLICORES", 12_000),
     hostMemoryMib: fleetInt("FLEET_HOST_MEMORY_MIB", 63_488),

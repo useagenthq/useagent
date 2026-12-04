@@ -4,32 +4,76 @@
 // per-block memoization keep re-renders cheap while text streams in.
 
 import { marked } from "marked";
-import { memo, useEffect, useId, useMemo, useState } from "react";
+import { type ComponentProps, isValidElement, memo, useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import ReactMarkdown, { type Components, defaultUrlTransform } from "react-markdown";
 import remarkBreaks from "remark-breaks";
 import remarkGfm from "remark-gfm";
 import { CodeBlock } from "@/components/ai/code-block";
 import { type OpenWorkpiece, useOpenWorkpiece } from "@/components/chat/workspace-open-context";
 import { backendFetch } from "@/lib/backend-fetch";
-import { getFaviconUrl } from "@/lib/favicon";
 import { cx } from "@/utils/cx";
+import { MermaidDiagram } from "./mermaid-diagram";
 
-/** The site favicon ahead of an external link, so a source reads at a glance;
- *  nothing when the site has none (the link text stands alone). */
-function LinkFavicon({ url }: { url: string }) {
-  const favicon = getFaviconUrl(url);
-  const [failed, setFailed] = useState(false);
-  if (!favicon || failed) return null;
+/** The bytes this app stores itself, an artifact's or an upload's: no other
+ *  server answers there, so nothing can send the request on elsewhere. */
+const STORED_FILE_PATH = /^\/api\/(?:artifacts|uploads)\/[0-9a-f-]{36}\/content$/i;
+
+/** Where an image comes from when it must wait for the reader, else null. A
+ *  reply chooses these URLs, and one steered by a page it read could put the
+ *  conversation into an image address, so only files this app stores load at
+ *  once: anything else, another site or one of this app's own paths that can
+ *  redirect (a sandbox preview), waits until the reader asks. Links show no
+ *  favicon for the same reason. */
+function imageSourceToConfirm(url: string): string | null {
+  const page = typeof window === "undefined" ? "https://useagent.invalid/" : window.location.href;
+  try {
+    const target = new URL(url, page);
+    if (target.origin !== new URL(page).origin) return target.host || "another site";
+    return STORED_FILE_PATH.test(target.pathname) ? null : "this site";
+  } catch {
+    return "another site";
+  }
+}
+
+/** A diagram renders when the reader asks, for the source they asked about. A
+ *  reply wrote the source, and Mermaid can load from addresses it names while
+ *  rendering (image shapes, participant icons, HTML labels, style urls), before
+ *  any sanitizing. Until then the source shows, and the library never loads.
+ *  ponytail: one click per diagram; render inside a frame that blocks every load
+ *  if readers find the click a burden. */
+function MermaidBlock({ source }: { source: string }) {
+  const [askedFor, setAskedFor] = useState<string | null>(null);
+  if (askedFor === source) return <MermaidDiagram className="my-3" code={source} />;
   return (
-    <img
-      src={favicon}
-      alt=""
-      width={16}
-      height={16}
-      referrerPolicy="no-referrer"
-      onError={() => setFailed(true)}
-      className="mr-1 inline-block size-3.5 rounded-sm object-contain align-[-2px]"
-    />
+    <div className="my-3">
+      <CodeBlock code={source} language="mermaid" />
+      <button
+        type="button"
+        onClick={() => setAskedFor(source)}
+        className="mt-1.5 inline-flex items-center rounded-full bg-background-secondary-default px-2 py-0.5 text-caption-1-medium text-text-primary transition-colors hover:bg-background-secondary-hover"
+      >
+        Show diagram
+      </button>
+    </div>
+  );
+}
+
+/** An image that must wait for the reader: a button until they ask for it. The
+ *  click allows that address only; a streamed reply that changes it asks again. */
+function RemoteImage({ src, alt, source, ...props }: ComponentProps<"img"> & { src: string; alt: string; source: string }) {
+  const [allowedSrc, setAllowedSrc] = useState<string | null>(null);
+  if (allowedSrc === src) return <img src={src} alt={alt} referrerPolicy="no-referrer" {...props} />;
+  return (
+    <button
+      type="button"
+      data-chip
+      aria-label={alt ? `Show image "${alt}" from ${source}` : undefined}
+      title={alt || undefined}
+      onClick={() => setAllowedSrc(src)}
+      className="mx-0.5 inline-flex translate-y-[-1px] items-center rounded-full bg-background-secondary-default px-2 py-0.5 align-middle text-caption-1-medium text-text-primary transition-colors hover:bg-background-secondary-hover"
+    >
+      Show image from {source}
+    </button>
   );
 }
 
@@ -47,7 +91,8 @@ function parseMarkdownIntoBlocks(markdown: string): string[] {
 
 function extractLanguage(className?: string): string {
   if (!className) return "plaintext";
-  const match = className.match(/language-(\w+)/);
+  // The whole class token, so c++, c#, objective-c and f# keep their symbols.
+  const match = className.match(/language-(\S+)/);
   return match ? match[1] : "plaintext";
 }
 
@@ -195,6 +240,22 @@ function isArtifactRoute(url: string): boolean {
   return /^\/(?:api\/artifacts\/[^/]+\/content|agent\/artifacts\/[^/]+)$/.test(parsed.pathname);
 }
 
+/** The words a reader sees inside a link, however Markdown formats them.
+ *  `[**Quarterly** report]` and ``[`data.csv`]`` arrive as React elements,
+ *  which stringify to "[object Object]", and a single wrapped run fell through
+ *  to "Open". Walk the rendered children to their text instead: a line break
+ *  reads as a space, and an image with no text of its own reads as its alt. */
+function linkLabelText(children: ReactNode): string {
+  if (typeof children === "string" || typeof children === "number") return String(children);
+  if (Array.isArray(children)) return children.map(linkLabelText).join("");
+  if (!isValidElement(children)) return "";
+  if (children.type === "br") return " ";
+  const props = children.props as { children?: ReactNode; alt?: unknown };
+  const nested = linkLabelText(props.children);
+  if (nested) return nested;
+  return typeof props.alt === "string" ? props.alt : "";
+}
+
 const INITIAL_COMPONENTS: Partial<Components> = {
   code: function CodeComponent({ className, children, ...props }) {
     const isInline =
@@ -218,16 +279,16 @@ const INITIAL_COMPONENTS: Partial<Components> = {
     }
 
     const language = extractLanguage(className);
+    const source = String(children ?? "").replace(/\n$/, "");
+
+    // A mermaid block renders as a diagram once the reader asks (the component
+    // falls back to the plain code block while it loads and when the source
+    // does not parse).
+    if (language === "mermaid") return <MermaidBlock source={source} />;
 
     // `my-3` gives fenced blocks the same vertical breathing room as paragraphs
     // (the CodeBlock card carries no margin of its own).
-    return (
-      <CodeBlock
-        className="my-3"
-        code={String(children ?? "").replace(/\n$/, "")}
-        language={language}
-      />
-    );
+    return <CodeBlock className="my-3" code={source} language={language} />;
   },
   pre: function PreComponent({ children }) {
     return <>{children}</>;
@@ -263,6 +324,8 @@ const INITIAL_COMPONENTS: Partial<Components> = {
     const workspaceImages = useOpenWorkpiece() !== null;
     const url = typeof src === "string" ? src : "";
     if (!url || (workspaceImages && isSandboxPath(url))) return <span>{alt}</span>;
+    const source = imageSourceToConfirm(url);
+    if (source !== null) return <RemoteImage src={url} alt={alt ?? ""} source={source} {...props} />;
     return <img src={url} alt={alt ?? ""} {...props} />;
   },
   a: function AnchorComponent({ href, children }) {
@@ -274,12 +337,7 @@ const INITIAL_COMPONENTS: Partial<Components> = {
     // Artifact/media links render as dense source chips (type badge + label +
     // arrow), matching the retrieval-chip grammar; ordinary links stay links.
     const workspaceLinks = openWorkpiece !== null;
-    const label =
-      typeof children === "string"
-        ? children
-        : Array.isArray(children)
-          ? children.join("")
-          : "Open";
+    const label = linkLabelText(children).trim() || "Open";
     // A local filesystem path cannot be opened from the browser, whatever its
     // file type, so name it without pretending it was published or is a link.
     // Artifact routes, web URLs, protocol-relative links and anchors stay links.
@@ -350,7 +408,6 @@ const INITIAL_COMPONENTS: Partial<Components> = {
     }
     return (
       <a href={url} target="_blank" rel="noreferrer">
-        <LinkFavicon url={url} />
         {children}
       </a>
     );
@@ -407,6 +464,11 @@ export function artifactWorkspaceTarget(
 // merges with caller classes winning). Historically this lived only in the
 // conversation surface, which left every other consumer with bulletless lists.
 const FLOW_CLASS = cx(
+  // Long unbroken words (URLs, paths, hashes) wrap inside the column instead of
+  // scrolling the whole conversation sideways. Tables reset it so cells keep
+  // their natural width and scroll in their own wrapper; code blocks are <pre>
+  // inside their own overflow box and need nothing.
+  "[overflow-wrap:anywhere] [&_table]:[overflow-wrap:normal]",
   // First/last block flush to the container's edges; even rhythm elsewhere.
   "[&>*:first-child]:mt-0 [&>*:last-child]:mb-0",
   "[&_p]:my-2",

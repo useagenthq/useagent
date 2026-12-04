@@ -12,8 +12,10 @@
 const UNIQUE_VIOLATION = "23505";
 /** SQLSTATE 55P03 — a lock was not acquired within lock_timeout. */
 const LOCK_NOT_AVAILABLE = "55P03";
+/** SQLSTATE 22P02 — a value could not be read as its type (a malformed uuid). */
+const INVALID_TEXT_REPRESENTATION = "22P02";
 
-function sqlStateOf(err: unknown): string | undefined {
+export function sqlStateOf(err: unknown): string | undefined {
   // Walk the cause chain: drizzle wraps the driver error (DrizzleQueryError,
   // code=undefined — the SQLSTATE lives on err.cause), so inspecting only the
   // top level made every caller blind under drizzle (soak DEFECT-1: concurrent
@@ -29,10 +31,49 @@ function sqlStateOf(err: unknown): string | undefined {
   return undefined;
 }
 
+/** The driver's own error for a log line: drizzle's wrapper message is the
+ *  whole statement and its parameters, the SQLSTATE and reason sit on its cause. */
+export function dbErrorDetail(err: unknown): string {
+  let cur: unknown = err;
+  let innermost: unknown = err;
+  for (let depth = 0; typeof cur === "object" && cur !== null && depth < 5; depth++) {
+    const { code, message, constraint_name: constraint } = cur as { code?: unknown; message?: unknown; constraint_name?: unknown };
+    if (typeof code === "string") {
+      return [code, String(message ?? ""), typeof constraint === "string" ? `(${constraint})` : ""].filter(Boolean).join(" ");
+    }
+    innermost = cur;
+    cur = (cur as { cause?: unknown }).cause;
+  }
+  const message = innermost instanceof Error ? innermost.message : String(innermost);
+  return message.startsWith("Failed query") ? "query failed without a driver error" : message;
+}
+
 /** True when `err` is a unique-constraint violation (e.g. a concurrent request
  *  lost the race for an idempotency key). */
 export function isUniqueViolation(err: unknown): boolean {
   return sqlStateOf(err) === UNIQUE_VIOLATION;
+}
+
+/** True when `err` violates the named UNIQUE constraint. */
+export function isUniqueViolationOf(err: unknown, constraint: string): boolean {
+  let cur: unknown = err;
+  for (let depth = 0; typeof cur === "object" && cur !== null && depth < 5; depth++) {
+    const { code, constraint_name: constraintName } = cur as {
+      code?: unknown;
+      constraint_name?: unknown;
+    };
+    if (typeof code === "string") {
+      return code === UNIQUE_VIOLATION && constraintName === constraint;
+    }
+    cur = (cur as { cause?: unknown }).cause;
+  }
+  return false;
+}
+
+/** A parameter could not be read as its column's type, such as a URL id that
+ *  is not a uuid: the row it names cannot exist. */
+export function isInvalidTextRepresentation(err: unknown): boolean {
+  return sqlStateOf(err) === INVALID_TEXT_REPRESENTATION;
 }
 
 /** True when `err` is a lock wait cut short by the transaction's lock_timeout. */

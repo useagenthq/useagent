@@ -217,13 +217,24 @@ The important variables are:
 - `FRONTEND_ORIGIN=http://localhost:3400` for local browser auth and CORS.
 - `BETTER_AUTH_URL=http://localhost:3201` for auth redirects and
   `BETTER_AUTH_SECRET` for session signing. Set `GOOGLE_CLIENT_ID` and
-  `GOOGLE_CLIENT_SECRET` for Google sign-in. Without `SIGNUP_OPEN` (below)
-  production accepts existing users only; their email/password sign-in remains
-  available while Google is optional.
+  `GOOGLE_CLIENT_SECRET` for Google sign-in, and `OIDC_ISSUER`,
+  `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` (with `OIDC_BUTTON_LABEL` for the
+  button) for sign-in through your own OpenID Connect provider. Without
+  `SIGNUP_OPEN` (below) production accepts existing and invited users only;
+  their email/password sign-in remains available while both providers are
+  optional.
 - `SIGNUP_OPEN=1` opens email/password sign-up behind a mailed confirmation
   (needs `CONNECTOR_EMAIL_HOST` and `CONNECTOR_EMAIL_FROM`); `SIGNUP_ALLOWED_DOMAINS`
   and `SIGNUP_INVITE_CODE` narrow it.
 - `ENABLED_ENGINES` to opt extra engines into the backend picker.
+- `ENGINE_TIMEOUT_MS` and `ENGINE_MAX_MS` set optional time limits on a coding-engine
+  task. Both are in milliseconds and both are off by default, so a task runs until it
+  finishes or someone stops it. `ENGINE_TIMEOUT_MS` stops a task after that long with
+  no activity; each new step and each native frame starts the wait again. `ENGINE_MAX_MS`
+  is a hard cap on the whole task, however active it is. A value that is unset, empty,
+  not a number or not above zero turns that limit off, and a value above 2147483647
+  (about 24.8 days, the longest timer delay) is treated as that maximum. Neither limit
+  applies to Chat tasks yet.
 - `LAB_ACCOUNTS=owner@example.com,second@example.com` lists the accounts that may
   open the component lab (`/lab`) in production; unset, nobody can. Development
   mode keeps it open.

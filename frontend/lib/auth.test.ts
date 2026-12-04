@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createSessionRequest, getAuthConfig, listWorkspaces, switchOrganization } from "./auth";
+import { createSessionRequest, getAuthConfig, listWorkspaces, providerErrorURL, switchOrganization } from "./auth";
 
 function countingFetcher(responses: (() => Response)[] = []) {
   const seen: string[] = [];
@@ -58,12 +58,13 @@ test("a provider identity rejected by the backend is not an authorized session",
   await expect(request.get()).rejects.toThrow("get-session failed: 403");
 });
 
-test("provider config uses the dedicated route and fails closed", async () => {
+test("provider config uses the dedicated route", async () => {
   const seen: string[] = [];
   const fetcher = (async (path: string) => {
     seen.push(path);
     return Response.json({
       google: true,
+      oidc: { label: " Acme SSO " },
       emailPassword: false,
       allowDevOrg: false,
       signup: { inviteCode: true, domains: ["acme.com", 3] },
@@ -72,23 +73,57 @@ test("provider config uses the dedicated route and fails closed", async () => {
 
   expect(await getAuthConfig(fetcher)).toEqual({
     google: true,
+    oidc: { label: "Acme SSO" },
     emailPassword: false,
     allowDevOrg: false,
     invitationEmail: null, // the server did not say
     signup: { inviteCode: true, domains: ["acme.com"] },
+    unreachable: false,
   });
   expect(seen).toEqual(["/api/auth/provider-config"]);
+});
 
-  const unavailable = (async () => new Response(null, { status: 503 })) as unknown as Parameters<
-    typeof getAuthConfig
-  >[0];
+test("provider config fails closed and marks network errors as unreachable", async () => {
+  const unavailable = (async () => {
+    throw new Error("network unavailable");
+  }) as unknown as Parameters<typeof getAuthConfig>[0];
+
   expect(await getAuthConfig(unavailable)).toEqual({
     google: false,
+    oidc: null,
     emailPassword: false,
     allowDevOrg: false,
     invitationEmail: null,
     signup: null,
+    unreachable: true,
   });
+});
+
+test("provider config marks non-OK answers as unreachable", async () => {
+  const unavailable = (async () => new Response(null, { status: 503 })) as unknown as Parameters<
+    typeof getAuthConfig
+  >[0];
+
+  expect((await getAuthConfig(unavailable)).unreachable).toBe(true);
+});
+
+test("provider config keeps a real no-method answer distinct from an unreachable server", async () => {
+  const noMethods = (async () => Response.json({})) as unknown as Parameters<typeof getAuthConfig>[0];
+
+  expect(await getAuthConfig(noMethods)).toEqual({
+    google: false,
+    oidc: null,
+    emailPassword: false,
+    allowDevOrg: false,
+    invitationEmail: null,
+    signup: null,
+    unreachable: false,
+  });
+});
+
+test("a failed provider sign-in returns to the login card, still headed for the page asked for", () => {
+  expect(providerErrorURL("/")).toBe("/login?via=provider");
+  expect(providerErrorURL("/agent/new?desktop=1")).toBe("/login?via=provider&redirect_url=%2Fagent%2Fnew%3Fdesktop%3D1");
 });
 
 test("a workspace row without an id or a name fails validation instead of becoming a blank selected workspace", async () => {

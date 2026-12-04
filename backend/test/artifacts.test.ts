@@ -38,6 +38,7 @@ import { createOrgSession, fetchApi, json, type OrgSession, waitFor } from "./he
 import { InMemoryArtifactStorage } from "./in-memory-artifact-storage";
 import { db, type Executor } from "../src/db/client";
 import { artifacts, providerEvents } from "../src/db/schema";
+import { SANDBOX_NAME_PREFIX, SANDBOX_STATE_DIR } from "../src/sandboxes/sandbox-names";
 
 let sandboxBytes = new TextEncoder().encode("sandbox-to-browser\nexact bytes\n");
 const SOURCE_BYTES = sandboxBytes;
@@ -225,7 +226,7 @@ describe("durable artifacts", () => {
     });
     expect(first.record.sourcePath).toStartWith("/.useagent/provider-output/");
     await db.update(artifacts)
-      .set({ sourcePath: first.record.sourcePath.replace("/.useagent/", "/.skynet/") })
+      .set({ sourcePath: first.record.sourcePath.replace("/.useagent/", `/${SANDBOX_STATE_DIR}/`) })
       .where(eq(artifacts.id, first.record.id));
     const duplicate = await publishTrustedArtifact({
       orgId: owner.orgId,
@@ -241,7 +242,7 @@ describe("durable artifacts", () => {
     expect(duplicate.artifact.id).toBe(first.artifact.id);
     expect(await storage.read(first.record.storageKey)).toEqual(bytes);
     const record = await getArtifact(first.record.id);
-    expect(record?.sourcePath).toStartWith("/.skynet/provider-output/codex/");
+    expect(record?.sourcePath).toStartWith(`/${SANDBOX_STATE_DIR}/provider-output/codex/`);
     expect(record?.name).toBe("generated.png");
     expect(record?.sourcePath).not.toContain("/host/");
     expect(record?.sourcePath).not.toContain("generated");
@@ -480,7 +481,7 @@ describe("durable artifacts", () => {
     const runId = await createSandboxRun(owner);
 
     await expect(
-      publish(owner, runId, "/root/.skynet/secrets/skynet-env.sh"),
+      publish(owner, runId, `/root/${SANDBOX_STATE_DIR}/secrets/${SANDBOX_NAME_PREFIX}-env.sh`),
     ).rejects.toThrow("Protected secret paths and dotenv files");
     await expect(
       publish(owner, runId, "/root/work/output/.env.local"),
@@ -521,12 +522,12 @@ describe("durable artifacts", () => {
     });
     setSandboxPathResolverForTest(async (_sandboxId, path) =>
       path === "/root/work/output/dotenv-link"
-        ? "/root/.skynet/secrets/skynet-env.sh"
+        ? `/root/${SANDBOX_STATE_DIR}/secrets/${SANDBOX_NAME_PREFIX}-env.sh`
         : path,
     );
 
     try {
-      await expect(publish(owner, runId, ".skynet/secrets/skynet-env.sh")).rejects.toThrow(
+      await expect(publish(owner, runId, `${SANDBOX_STATE_DIR}/secrets/${SANDBOX_NAME_PREFIX}-env.sh`)).rejects.toThrow(
         "canonical path under /root/work",
       );
       await expect(
@@ -1752,7 +1753,7 @@ describe("durable artifacts", () => {
       expect(wp.status).toBe(200);
       expect(wp.body.workpiece.state_revision).toBe(0);
       expect(wp.body.state.workbook?.sheets[0]?.cells.A1?.v).toBe("Quarter");
-      expect(wp.body.state.workbook?.sheets[0]?.cells.B3?.v).toBe("145000");
+      expect(wp.body.state.workbook?.sheets[0]?.cells.B3?.v).toBe(145000);
     } finally {
       sandboxBytes = previous;
     }
@@ -1789,7 +1790,7 @@ describe("durable artifacts", () => {
     expect(first.status).toBe(200);
     expect(first.body.workpiece.state_revision).toBe(0);
     expect(first.body.state.workbook?.sheets[0]?.cells.A2?.v).toBe("Compute");
-    expect(first.body.state.workbook?.sheets[0]?.cells.B3?.v).toBe("800");
+    expect(first.body.state.workbook?.sheets[0]?.cells.B3?.v).toBe(800);
     expect(second.body).toEqual(first.body);
   });
 
@@ -1956,11 +1957,121 @@ describe("durable artifacts", () => {
     });
     expect(empty.status).toBe(404);
 
+    // This route intentionally lets its own artifact lookup answer malformed
+    // run ids instead of applying the generic artifact-id guard.
+    const malformed = await fetchApi("/api/artifacts/runs/not-a-uuid/archive", {
+      cookies: owner.cookies,
+    });
+    expect(malformed.status).toBe(404);
+    expect(await malformed.json()).toEqual({ error: "no artifacts to archive" });
+
     // Tenant isolation: another org sees none of the run's artifacts.
     const outside = await fetchApi(`/api/artifacts/runs/${runId}/archive`, {
       cookies: outsider.cookies,
     });
     expect(outside.status).toBe(404);
+  });
+
+  // Stores `count` small text artifacts on a run, `file-0.txt` first.
+  async function storeTextArtifacts(runId: string, count: number): Promise<void> {
+    for (let index = 0; index < count; index += 1) {
+      const bytes = new TextEncoder().encode(`file ${index}`);
+      const digest = createHash("sha256").update(bytes).digest("hex");
+      await storage.put(digest, bytes);
+      await createArtifactRecord({
+        orgId: owner.orgId,
+        userId: owner.email,
+        runId,
+        threadId: runId,
+        sourcePath: `/root/work/file-${index}.txt`,
+        name: `file-${index}.txt`,
+        contentType: "text/plain",
+        sizeBytes: bytes.byteLength,
+        sha256: digest,
+        storageKey: digest,
+      });
+    }
+  }
+
+  test("archives every artifact of a run with more than 100", async () => {
+    const runId = await createSandboxRun(owner);
+    await storeTextArtifacts(runId, 101);
+
+    const archive = await fetchApi(`/api/artifacts/runs/${runId}/archive`, {
+      cookies: owner.cookies,
+    });
+    expect(archive.status).toBe(200);
+    const zip = await JSZip.loadAsync(new Uint8Array(await archive.arrayBuffer()));
+    expect(Object.keys(zip.files)).toHaveLength(101);
+    // The oldest file is the one a newest-100 cap would have left out.
+    expect(await zip.file("file-0.txt")?.async("string")).toBe("file 0");
+    expect(await zip.file("file-100.txt")?.async("string")).toBe("file 100");
+  });
+
+  test("refuses the archive when an older artifact puts the run over the size limit", async () => {
+    const runId = await createSandboxRun(owner);
+    const bytes = new TextEncoder().encode("large");
+    const digest = createHash("sha256").update(bytes).digest("hex");
+    await storage.put(digest, bytes);
+    // Only the recorded size counts toward the limit, so the stored bytes stay small.
+    const large = await createArtifactRecord({
+      orgId: owner.orgId,
+      userId: owner.email,
+      runId,
+      threadId: runId,
+      sourcePath: "/root/work/large.bin",
+      name: "large.bin",
+      contentType: "application/octet-stream",
+      sizeBytes: 100 * 1024 * 1024,
+      sha256: digest,
+      storageKey: digest,
+    });
+    await db.update(artifacts).set({ createdAt: new Date(0) })
+      .where(eq(artifacts.id, large.row.id));
+    await storeTextArtifacts(runId, 100);
+
+    const archive = await fetchApi(`/api/artifacts/runs/${runId}/archive`, {
+      cookies: owner.cookies,
+    });
+    expect(archive.status).toBe(413);
+    expect(archive.headers.get("content-type")).toContain("application/json");
+    expect(await archive.json()).toEqual({ error: "run artifacts exceed the archive size limit" });
+  });
+
+  test("refuses the archive when a run has more than 1000 artifacts", async () => {
+    const runId = await createSandboxRun(owner);
+    await storeTextArtifacts(runId, 1001);
+
+    const archive = await fetchApi(`/api/artifacts/runs/${runId}/archive`, {
+      cookies: owner.cookies,
+    });
+    expect(archive.status).toBe(413);
+    expect(await archive.json()).toEqual({ error: "run has too many artifacts to archive", max_files: 1000 });
+  });
+
+  test("refuses the archive when the stored bytes pass the limit the recorded sizes stayed under", async () => {
+    const runId = await createSandboxRun(owner);
+    const bytes = new Uint8Array(100 * 1024 * 1024 + 1);
+    const digest = createHash("sha256").update(bytes).digest("hex");
+    await storage.put(digest, bytes);
+    await createArtifactRecord({
+      orgId: owner.orgId,
+      userId: owner.email,
+      runId,
+      threadId: runId,
+      sourcePath: "/root/work/understated.bin",
+      name: "understated.bin",
+      contentType: "application/octet-stream",
+      sizeBytes: 1,
+      sha256: digest,
+      storageKey: digest,
+    });
+
+    const archive = await fetchApi(`/api/artifacts/runs/${runId}/archive`, {
+      cookies: owner.cookies,
+    });
+    expect(archive.status).toBe(413);
+    expect(await archive.json()).toEqual({ error: "run artifacts exceed the archive size limit" });
   });
 
   test("encodes non-ASCII and reserved filename characters safely", async () => {

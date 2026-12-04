@@ -110,7 +110,7 @@ function ThreadItem({
             tabIndex={-1}
             aria-label={`${expanded ? "Collapse" : "Expand"} ${thread.label}`}
             onClick={onToggle}
-            className="flex size-4 items-center justify-center rounded-sm"
+            className="flex size-6 -mx-1 items-center justify-center rounded-sm"
           >
             {expanded
               ? <RiArrowDownSLine className="size-4" aria-hidden />
@@ -150,7 +150,7 @@ function ThreadItem({
           aria-label={`Pin ${thread.label}`}
           title="Pin to Bookmarks"
           onClick={onPin}
-          className="flex size-5 shrink-0 items-center justify-center rounded-md text-text-tertiary opacity-0 transition-opacity hover:bg-background-tertiary-hover hover:text-text-primary focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring group-hover:opacity-100"
+          className="flex size-6 shrink-0 items-center justify-center rounded-md text-text-tertiary opacity-0 transition-opacity hover:bg-background-tertiary-hover hover:text-text-primary focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring group-hover:opacity-100"
         >
           <RiPushpinLine className="size-3.5" aria-hidden />
         </button>
@@ -204,7 +204,7 @@ function ThreadBranch({
       data-parent-thread-id={parentId ?? undefined}
       onFocus={() => onActive(thread.id)}
       onKeyDown={enabled ? onKeyDown : undefined}
-      className="outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring"
+      className="outline-hidden [&:focus-visible>*:first-child]:bg-background-secondary-hover [&:focus-visible>*:first-child]:text-text-primary [&:focus-visible>*:first-child]:ring-2 [&:focus-visible>*:first-child]:ring-inset [&:focus-visible>*:first-child]:ring-border-focus-ring"
     >
       <ThreadItem
         thread={thread}
@@ -397,7 +397,7 @@ function ProjectFolder({
           type="button"
           aria-expanded={expanded}
           onClick={() => onToggle(group.key)}
-          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-2lg px-2.5 py-1.5 transition-colors duration-150 ease hover:bg-background-secondary-hover"
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-2lg px-2.5 py-1.5 outline-hidden transition-colors duration-150 ease hover:bg-background-secondary-hover hover:text-text-primary focus-visible:bg-background-secondary-hover focus-visible:text-text-primary focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-border-focus-ring"
         >
           <span className="flex w-4 shrink-0 items-center justify-center">
             <Icon className="size-4 shrink-0 text-foreground-icon-secondary" aria-hidden />
@@ -430,7 +430,7 @@ function ProjectFolder({
                   type="button"
                   tabIndex={expanded ? undefined : -1}
                   onClick={() => setShowAllThreads((value) => !value)}
-                  className="ml-6 rounded-lg px-2 py-1 text-caption-1-regular text-text-tertiary transition-colors hover:bg-background-secondary-hover hover:text-text-secondary"
+                  className="ml-6 rounded-lg px-2 py-1 text-caption-1-regular text-text-tertiary outline-hidden transition-colors hover:bg-background-secondary-hover hover:text-text-primary focus-visible:bg-background-secondary-hover focus-visible:text-text-primary focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-border-focus-ring"
                 >
                   {showAllThreads ? "Show fewer" : `Show ${hiddenThreadCount} more`}
                 </button>

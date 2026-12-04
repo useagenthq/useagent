@@ -1,5 +1,6 @@
 import { and, desc, eq, sql } from "drizzle-orm";
 import { db, type Executor } from "../db/client";
+import { encodeListCursor, type ListCursor } from "../db/list-cursor";
 import {
   runs,
   scheduleFirings,
@@ -8,6 +9,7 @@ import {
   type EngineId,
   type ScheduleTrigger,
 } from "../db/schema";
+import { nextOccurrence } from "./cron";
 
 // ---------------------------------------------------------------------------
 // API serialization — snake_case wire contract, matching the runs/skills style.
@@ -22,8 +24,8 @@ export interface ApiSchedule {
   user_id: string | null;
   name: string;
   cron: string;
-  /** IANA timezone the cron runs in; null = server local time. */
-  timezone: string | null;
+  /** IANA timezone the cron runs in. */
+  timezone: string;
   prompt: string;
   engine: EngineId;
   model: string;
@@ -44,6 +46,9 @@ export interface ApiSchedule {
   enabled: boolean;
   /** The cron loop's last tick for this schedule (its same-minute guard). */
   last_fired_at: string | null;
+  /** The next run: the minute the scheduler fires it next (nextRunAt), in the
+   *  schedule's timezone. Null while disabled or when the cron names no date. */
+  next_due_at: string | null;
   /** When it last actually ran, by any trigger (cron or Run now): the newest
    *  firing in the log, falling back to last_fired_at. What a card shows. */
   last_run_at: string | null;
@@ -62,6 +67,30 @@ export interface ApiFiring {
   /** Live run status/summary, joined from the runs log. Null if the run is gone. */
   run_status: string | null;
   run_summary: string | null;
+}
+
+const MINUTE_MS = 60_000;
+
+/** The tick already fired `s` in the minute `now` falls in (its same-minute
+ *  guard): last_fired_at lies in that very minute, not a later one. */
+export function firedThisMinute(s: Pick<ScheduleRecord, "lastFiredAt">, now: Date): boolean {
+  return s.lastFiredAt !== null && Math.floor(s.lastFiredAt.getTime() / MINUTE_MS) === Math.floor(now.getTime() / MINUTE_MS);
+}
+
+/**
+ * When the scheduler fires `s` next: its first occurrence (cron.ts
+ * nextOccurrence) from the start of the minute `now` falls in, or from the next
+ * minute once the tick fired it in this one. Null while disabled. The tick fires
+ * a schedule in a minute that is an occurrence (cron.ts isOccurrence, the same
+ * rule) unless it fired it there already, so the two cannot disagree.
+ */
+export function nextRunAt(
+  s: Pick<ScheduleRecord, "cron" | "timezone" | "enabled" | "lastFiredAt">,
+  now: Date,
+): Date | null {
+  if (!s.enabled) return null;
+  const minute = Math.floor(now.getTime() / MINUTE_MS) * MINUTE_MS;
+  return nextOccurrence(s.cron, s.timezone, new Date(firedThisMinute(s, now) ? minute + MINUTE_MS : minute));
 }
 
 function toSchedule(s: ScheduleRecord, lastRunAt: Date | null = s.lastFiredAt): ApiSchedule {
@@ -91,6 +120,7 @@ function toSchedule(s: ScheduleRecord, lastRunAt: Date | null = s.lastFiredAt): 
     enablement_policy: s.enablementPolicy,
     enabled: s.enabled,
     last_fired_at: s.lastFiredAt ? s.lastFiredAt.toISOString() : null,
+    next_due_at: nextRunAt(s, new Date())?.toISOString() ?? null,
     last_run_at: (lastRunAt ?? s.lastFiredAt)?.toISOString() ?? null,
     created_at: s.createdAt.toISOString(),
     updated_at: s.updatedAt.toISOString(),
@@ -136,7 +166,7 @@ export async function createSchedule(input: {
   userId: string | null;
   name: string;
   cron: string;
-  timezone: string | null;
+  timezone: string;
   prompt: string;
   engine: EngineId;
   model: string;
@@ -312,25 +342,29 @@ export async function settleFiring(
     .where(eq(scheduleFirings.runId, runId));
 }
 
-/** A schedule's firing history, newest first, enriched with the run's live status. */
-export async function listFirings(scheduleId: string): Promise<ApiFiring[]> {
-  const rows = await db
-    .select({
-      id: scheduleFirings.id,
-      scheduleId: scheduleFirings.scheduleId,
-      runId: scheduleFirings.runId,
-      firedAt: scheduleFirings.firedAt,
-      trigger: scheduleFirings.trigger,
-      status: scheduleFirings.status,
-      runStatus: runs.status,
-      runSummary: runs.summary,
-    })
-    .from(scheduleFirings)
-    .leftJoin(runs, eq(scheduleFirings.runId, runs.id))
-    .where(eq(scheduleFirings.scheduleId, scheduleId))
-    .orderBy(desc(scheduleFirings.firedAt), desc(scheduleFirings.id));
+/** The columns a history row reads: the firing, and its run's live status. */
+const FIRING_COLUMNS = {
+  id: scheduleFirings.id,
+  scheduleId: scheduleFirings.scheduleId,
+  runId: scheduleFirings.runId,
+  firedAt: scheduleFirings.firedAt,
+  trigger: scheduleFirings.trigger,
+  status: scheduleFirings.status,
+  runStatus: runs.status,
+  runSummary: runs.summary,
+};
 
-  return rows.map((r) => ({
+function toApiFiring(r: {
+  id: string;
+  scheduleId: string;
+  runId: string;
+  firedAt: Date;
+  trigger: ScheduleTrigger;
+  status: string;
+  runStatus: string | null;
+  runSummary: string | null;
+}): ApiFiring {
+  return {
     id: r.id,
     schedule_id: r.scheduleId,
     run_id: r.runId,
@@ -339,5 +373,60 @@ export async function listFirings(scheduleId: string): Promise<ApiFiring[]> {
     status: r.status,
     run_status: r.runStatus ?? null,
     run_summary: r.runSummary ?? null,
-  }));
+  };
+}
+
+/** A schedule's whole firing history, newest first, enriched with the run's
+ *  live status. The history routes read it a page at a time
+ *  ({@link listFiringPage}). */
+export async function listFirings(scheduleId: string): Promise<ApiFiring[]> {
+  const rows = await db
+    .select(FIRING_COLUMNS)
+    .from(scheduleFirings)
+    .leftJoin(runs, eq(scheduleFirings.runId, runs.id))
+    .where(eq(scheduleFirings.scheduleId, scheduleId))
+    .orderBy(desc(scheduleFirings.firedAt), desc(scheduleFirings.id));
+  return rows.map(toApiFiring);
+}
+
+export const FIRING_PAGE_DEFAULT = 50;
+export const FIRING_PAGE_MAX = 200;
+
+export interface FiringPage {
+  readonly firings: ApiFiring[];
+  /** Pass back as `cursor` for the older firings; null on the last page. */
+  readonly nextCursor: string | null;
+}
+
+/**
+ * One page of a schedule's firing history, newest first with the id breaking
+ * ties, starting after `cursor` (a firing older than every row already shown).
+ * A keyset page along `idx_firings_schedule`, so a page reads a page's worth of
+ * firings however many the automation has; one extra row is read to know
+ * whether an older page follows.
+ */
+export async function listFiringPage(
+  scheduleId: string,
+  page: { readonly limit: number; readonly cursor: ListCursor | null },
+): Promise<FiringPage> {
+  const limit = Math.min(FIRING_PAGE_MAX, Math.max(1, Math.trunc(page.limit)));
+  const filters = [eq(scheduleFirings.scheduleId, scheduleId)];
+  if (page.cursor) {
+    filters.push(
+      sql`(${scheduleFirings.firedAt}, ${scheduleFirings.id}) < (${page.cursor.createdAt}::timestamptz, ${page.cursor.id}::uuid)`,
+    );
+  }
+  const rows = await db
+    .select({ ...FIRING_COLUMNS, cursorFiredAt: sql<string>`${scheduleFirings.firedAt}::text` })
+    .from(scheduleFirings)
+    .leftJoin(runs, eq(scheduleFirings.runId, runs.id))
+    .where(and(...filters))
+    .orderBy(desc(scheduleFirings.firedAt), desc(scheduleFirings.id))
+    .limit(limit + 1);
+  const shown = rows.slice(0, limit);
+  const last = shown.at(-1);
+  return {
+    firings: shown.map(toApiFiring),
+    nextCursor: rows.length > limit && last ? encodeListCursor({ createdAt: last.cursorFiredAt, id: last.id }) : null,
+  };
 }

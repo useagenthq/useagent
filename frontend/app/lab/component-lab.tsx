@@ -15,7 +15,6 @@ import {
 } from "@remixicon/react";
 import Link from "next/link";
 import * as React from "react";
-import { ApprovalCard } from "@/components/ai/approval-card";
 import { ContextCardStack } from "@/components/ai/context-card";
 import { DiffTable } from "@/components/ai/diff-table";
 import { FilterTable } from "@/components/ai/filter-table";
@@ -29,6 +28,7 @@ import { Thinking } from "@/components/ai/thinking";
 import { ToolChip } from "@/components/ai/tool-chips";
 import { Badge as CounterBadge } from "@/components/base/badges/badge";
 import { Chip } from "@/components/base/badges/chip";
+import { Skeleton } from "@/components/base/skeleton/skeleton";
 import { StatusDot } from "@/components/base/badges/status-dot";
 import { Button } from "@/components/base/buttons/button";
 import { IconButton } from "@/components/base/buttons/icon-button";
@@ -49,13 +49,17 @@ import {
 } from "@/components/base/table/table";
 import { Tab, TabList, TabPanel, Tabs } from "@/components/base/tabs/tabs";
 import { type OrbState, ThinkingOrb } from "@/components/base/thinking-orb";
+import { GatewayApprovalCard } from "@/components/chat/gateway-approval-card";
+import { NativeApprovalCard } from "@/components/chat/native-approval-card";
 import { AsteriskMark } from "@/components/foundations/brand/asterisk-mark";
 import * as Modal from "@/components/base/modal/modal";
 import { ARTIFACT_CAPABILITY_ROWS } from "./artifact-capability-matrix";
 import { BeautifulUiExtras } from "./beautiful-ui-extras";
 import { BeuiAgentShowcase } from "./beui-agent-showcase";
+import { AnnouncerShowcase } from "./announcer-showcase";
 import { ComposerRetrievalShowcase } from "./composer-retrieval-showcase";
 import { ModelPickerShowcase } from "./model-picker-showcase";
+import { ProductTourShowcase } from "./product-tour-showcase";
 import { TimelineShowcase } from "./session-ui-showcase";
 
 function Section({ label, children }: { label: string; children: React.ReactNode }) {
@@ -324,6 +328,10 @@ export function ComponentLab() {
           </Modal.Root>
         </Section>
 
+        <Section label="Product tour - invitation and introduction">
+          <ProductTourShowcase />
+        </Section>
+
         {/* Motion primitives */}
         <Section label="Brand motion primitives">
           <div className="flex flex-col gap-4">
@@ -460,20 +468,70 @@ export function ComponentLab() {
           <LoadingState label="Loading runs" />
         </Section>
 
-        <Section label="AI kit · Approval card">
-          <ApprovalCard
-            question="Allow network access to install dependencies?"
-            options={[
-              {
-                label: "Approve for this run",
-                detail: "Reach the npm registry until the run finishes",
-              },
-              { label: "Approve once", detail: "A single install, then revoke access" },
-            ]}
-            allowCustom
-            onApprove={() => {}}
-            onDeny={() => {}}
-          />
+        <Section label="Base · Skeleton (page, card and side panel)">
+          <div className="grid gap-4 sm:grid-cols-3">
+            {(
+              [
+                ["Page", "bg-background-full"],
+                ["Card", "bg-background-primary-default"],
+                ["Side panel", "bg-background-secondary-default"],
+              ] as const
+            ).map(([name, surface]) => (
+              <div
+                key={name}
+                className={`flex flex-col gap-2 rounded-xl border border-border-button-default p-4 ${surface}`}
+              >
+                <p className="text-caption-1-regular text-text-tertiary">{name}</p>
+                <Skeleton className="h-4 w-2/5 rounded-lg" />
+                <Skeleton className="h-4 w-4/5 rounded-lg" />
+                <Skeleton className="h-14 rounded-xl" />
+              </div>
+            ))}
+          </div>
+        </Section>
+
+        <Section label="Chat · Approval cards (one card, two lanes)">
+          <div className="flex flex-col gap-3">
+            <NativeApprovalCard
+              request={{
+                id: "lab-native",
+                sessionId: "lab",
+                requestKind: "command",
+                detail: "rm -rf ./dist && bun run build",
+              }}
+              submitting={false}
+              error={null}
+              onRespond={() => {}}
+            />
+            <GatewayApprovalCard
+              approval={{
+                id: "lab-gateway-pending",
+                runId: "lab",
+                toolName: "deploy_service",
+                arguments: { service: "billing", command: "deploy --prod" },
+                status: "pending",
+                requestedAt: new Date().toISOString(),
+                resolvedAt: null,
+                resolvedBy: null,
+              }}
+            />
+            <GatewayApprovalCard
+              approval={{
+                id: "lab-gateway-approved",
+                runId: "lab",
+                toolName: "deploy_service",
+                arguments: { service: "billing" },
+                status: "approved",
+                requestedAt: new Date(Date.now() - 60_000).toISOString(),
+                resolvedAt: new Date().toISOString(),
+                resolvedBy: "dana",
+              }}
+            />
+          </div>
+        </Section>
+
+        <Section label="Chat · Screen-reader announcements (one polite live region)">
+          <AnnouncerShowcase />
         </Section>
 
         <Section label="AI kit · Context cards">

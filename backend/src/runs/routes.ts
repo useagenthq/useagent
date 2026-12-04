@@ -8,26 +8,20 @@ import {
 import type { RunLocation } from "@useagent/agent-client/wire";
 import { PermissionModeUnsupportedError } from "../engines/permission-mode";
 import { acceptedRunHandoffs, runBotMentions } from "../bots/handoffs";
-import { isReservedIdempotencyKey } from "../bots/handoff-keys";
+import { idempotencyKeyRefusal, isReservedIdempotencyKey } from "../bots/handoff-keys";
 import { orgScope } from "../middleware/org";
 import {
-  getRun,
   getCustomerRunForOrg,
   getRunForOrg,
   getRunWithSteps,
-  getStepsApi,
   getThreadForRun,
 } from "./repo";
 import {
   BotHomeThreadTakenError,
   acceptRunCommand,
   preflightRunCommandReplay,
-  RunAdmissionClosedError,
-  RunPromptTooLargeError,
   type RunCommandIntent,
 } from "../commands";
-import { FleetQueueLimitError } from "../fleet/intake";
-import { SandboxMinutesExceededError } from "./sandbox-minutes";
 import { runQueueView } from "../fleet/view";
 import {
   acceptInternalRunCommand,
@@ -38,7 +32,6 @@ import { expectedSandboxRunOrigin, type InternalRunOrigin } from "./origin";
 import { resolveSkillSelection } from "../skills/repo";
 import { buildNativeCommandPrompt, validateCommandIntent, type CommandIntent } from "./command-intent";
 import { readSessionCommandCatalog } from "./command-catalog";
-import { formatRepoRef } from "../github/repo-ref";
 import { createRunResourceAuthorization } from "../resources/authorization";
 import {
   explicitRepositoryResources,
@@ -51,6 +44,7 @@ import {
 import { bus, channel, pumpThread, type BusEvent } from "../worker";
 import { turnStream, type DeltaKind } from "./turn-stream";
 import { assertNever } from "../util/exhaustive";
+import { sseResponse } from "../util/sse";
 import { getNativeFramesSince, subscribeNative, type NativeFrame } from "./native-events";
 import { parseResumeCursor, resolveNativeResume, resolveResumeCursor, resumeFramePayload } from "./thread-resume";
 import {
@@ -65,9 +59,9 @@ import { completeCanonicalRuns } from "./canonicalization-outbox";
 import { subscribeThread } from "./thread-signals";
 import { registerRunChangesRoute } from "./changes-route";
 import type { ApiStep } from "./repo";
-import { defaultModelForEngine, isReplyModelAllowedForEngine, replyModelAdmittedForUser } from "./model-policy";
+import { defaultModelForEngine, isReplyModelAllowedForEngine } from "./model-policy";
 import {
-  engineResolutionErrorBody,
+  engineResolutionErrorBody, replyModelRefusalFor,
   modelProviderReadinessErrorBody,
   modelProviderReadyForEngine,
 } from "./engine-readiness";
@@ -75,17 +69,17 @@ import { resolveEngineForUser, sandboxLoginOffered } from "../engines/sandbox-lo
 import { registerRunCancelRoute } from "./cancel-route";
 import { registerSandboxReleaseRoute } from "./sandbox-release";
 import { parseProviderSessionBinding } from "@useagent/agent-harness/canonical";
-import { UploadClaimError } from "../uploads/repo";
 import { registerRunReadRoutes } from "./read-routes.js";
 import { registerExecutionGraphRoutes } from "./execution-graph-routes.js";
 import { registerProviderSessionRoutes } from "./provider-session-routes.js";
 import { enqueueSlackUserMirrorForRun } from "../slack/user-mirror";
 import { kickSlackOutbox } from "../slack/outbox";
-import { boundedRunPrompt, runAttachmentIds, runCreateBodyLimit, runMemoryScope, runModelAndEngine, runPermissionMode, type RunCreateBody } from "./run-create-policy";
+import { boundedRunPrompt, runAttachmentIds, runCreateBodyLimit, runMemoryScope, runModelAndEngine, runPermissionMode, runRepoSelection, runSkillSelection, type RunCreateBody } from "./run-create-policy";
 import { reasoningEffortSupportForRun, resolveReasoningEffort } from "./reasoning-effort";
 import { acceptExistingThreadFollowup, ThreadFollowupTargetError } from "./thread-followups";
 import { machineUnavailable, runLocationChoice } from "./run-location";
-import { SpendAllowanceExceededError } from "./spend";
+import { runStartRefusalResponse } from "./start-refusal";
+import { MAX_QUEUE, startRunEventStream } from "./run-events-stream";
 export type { RunCreateBody } from "./run-create-policy";
 export const runsRoutes = new Hono<AppEnv>();
 runsRoutes.use("*", orgScope);
@@ -173,41 +167,18 @@ export async function handleRunCreate(
     activeSessionId = parseProviderSessionBinding(parent.providerSession)?.nativeSessionId ??
       parent.engineSessionId ?? null;
   }
-  // Repo scope: a ROOT run may pick REPOSITORIES (each validated against the set
-  // GET /api/repos actually offers — an unknown/malformed value is a client
-  // error, never silently dropped). A REPLY inherits its thread's repos (the
-  // sandbox already holds the clones) and ignores any repos in its own body.
-  // Accepts `repos: string[]` (preferred) or a single `repo` string (back-compat),
-  // plus an optional `branches: { "owner/name": branch }` map — a repo with no
-  // entry (or a bare payload) clones its default branch. The chosen branch is
-  // encoded onto the stored ref (see repo-ref.ts) so replay/reconnect clones the
-  // SAME branch; the validated set stays clean "owner/name".
+  // Repo scope: a ROOT run may pick repositories (runRepoSelection rejects a
+  // malformed value with a 400). A REPLY inherits its thread's repos (the sandbox
+  // already holds the clones) and ignores any repos in its own body.
   let repos: string[] = [];
   let requestedRepos: string[] = [];
   if (parentRunId) {
     repos = inheritedRepos;
   } else {
-    const raw = Array.isArray(body.repos)
-      ? body.repos
-      : body.repo !== undefined && body.repo !== null
-        ? [body.repo]
-        : [];
-    const wanted = [
-      ...new Set(
-        raw.map((r) => (typeof r === "string" ? r.trim() : "")).filter((r) => r.length > 0),
-      ),
-    ];
-    if (wanted.length > 0) {
-      const branchMap =
-        body.branches && typeof body.branches === "object" && !Array.isArray(body.branches)
-          ? (body.branches as Record<string, unknown>)
-          : {};
-      requestedRepos = wanted.map((r) => {
-        const b = branchMap[r];
-        return formatRepoRef(r, typeof b === "string" ? b : null);
-      });
-      repos = requestedRepos;
-    }
+    const selection = runRepoSelection(body);
+    if (!selection.ok) return c.json({ error: selection.error }, 400);
+    requestedRepos = selection.repos;
+    repos = requestedRepos;
   }
 
   // Memory scope: an explicit choice from the authenticated user (validated) wins;
@@ -232,19 +203,10 @@ export async function handleRunCreate(
   let skillContentHash: string | null = null;
   let requestedSkillId: string | null = null;
   let requestedSkillVersion: number | null = null;
-  if (body.skill !== undefined && body.skill !== null) {
-    const sel = body.skill as { id?: unknown; version?: unknown };
-    const rawId = typeof sel.id === "string" ? sel.id.trim() : "";
-    if (!rawId) return c.json({ error: "skill.id must be a skill id string" }, 400);
-    const version =
-      typeof sel.version === "number" &&
-      Number.isInteger(sel.version) &&
-      sel.version > 0
-        ? sel.version
-        : undefined;
-    requestedSkillId = rawId;
-    requestedSkillVersion = version ?? null;
-  }
+  const skillSelection = runSkillSelection(body.skill);
+  if (!skillSelection.ok) return c.json({ error: skillSelection.error }, 400);
+  requestedSkillId = skillSelection.skill?.id ?? null;
+  requestedSkillVersion = skillSelection.skill?.version ?? null;
 
   // Parse the typed native-command request without authorizing it yet. Building
   // its intended provider prompt is pure and preserves the exact argument bytes,
@@ -282,7 +244,7 @@ export async function handleRunCreate(
 
   const idempotencyKey = c.req.header("Idempotency-Key")?.trim() || null;
   if (!options.origin && idempotencyKey && isReservedIdempotencyKey(idempotencyKey)) {
-    return c.json({ error: "reserved_idempotency_key" }, 400);
+    return c.json(idempotencyKeyRefusal("reserved_idempotency_key", { optional: true }), 400);
   }
   const intent: RunCommandIntent = {
     prompt: finalPrompt,
@@ -322,9 +284,8 @@ export async function handleRunCreate(
           intent,
         });
   } catch (error) {
-    if (error instanceof RunAdmissionClosedError) {
-      return c.json(error.body, 503);
-    }
+    const refusal = runStartRefusalResponse(error);
+    if (refusal) return c.json(refusal.body, refusal.status);
     if (error instanceof ExpectedSandboxMismatchError) return c.json({ error: error.code }, 409);
     throw error;
   }
@@ -349,9 +310,8 @@ export async function handleRunCreate(
       ? parentModel
       : defaultModelForEngine(engine);
   const model = requestedModel ?? inheritedModel;
-  if (!(await replyModelAdmittedForUser(engine, model, parentModel, c.get("userId")))) {
-    return c.json({ error: "model_not_allowed", engine, model }, 400);
-  }
+  const refusal = await replyModelRefusalFor(engine, model, parentModel, c.get("userId"));
+  if (refusal) return c.json(refusal, 400);
   const actor = c.get("userId") ? { orgId: c.get("orgId"), userId: c.get("userId") as string } : null;
   const effort = resolveReasoningEffort(body.reasoning_effort, await reasoningEffortSupportForRun(engine, model, actor), parentReasoningEffort);
   if (!effort.ok) return c.json({ error: effort.error, engine, efforts: effort.efforts }, 400);
@@ -439,11 +399,9 @@ export async function handleRunCreate(
         ? await acceptInternalRunCommand({ ...commandInput, origin: options.origin })
         : await acceptRunCommand(commandInput);
   } catch (error) {
-    if (error instanceof RunPromptTooLargeError) {
-      return c.json({ error: error.code }, 413);
-    }
+    const refusal = runStartRefusalResponse(error);
+    if (refusal) return c.json(refusal.body, refusal.status);
     if (error instanceof PermissionModeUnsupportedError) return c.json({ error: error.code, engine: error.engine }, 400);
-    if (error instanceof UploadClaimError) return c.json({ error: "upload_unavailable" }, 409);
     if (error instanceof ThreadFollowupTargetError) return c.json({ error: error.code }, error.status);
     if (error instanceof ExpectedSandboxMismatchError) return c.json({ error: error.code }, 409);
     if (error instanceof BotHomeThreadTakenError) {
@@ -452,11 +410,6 @@ export async function handleRunCreate(
         409,
       );
     }
-    if (error instanceof RunAdmissionClosedError) return c.json(error.body, 503);
-    if (error instanceof SpendAllowanceExceededError || error instanceof SandboxMinutesExceededError) return c.json(error.body, 402);
-    // Durable per-org queue ceiling exceeded — the server-side fan-out authority.
-    if (error instanceof FleetQueueLimitError)
-      return c.json({ error: error.code, retryable: true, limit: error.limit }, 429);
     throw error;
   }
 
@@ -496,29 +449,15 @@ registerProviderSessionRoutes(runsRoutes);
 
 // SSE trace stream: replay existing steps, then live-push new ones.
 //
-// Built as a raw ReadableStream (not Hono's streamSSE) so we own every response
-// header — this is the QM port's key SSE-hygiene requirement: `no-transform` +
-// `X-Accel-Buffering: no` to stop proxies buffering/transforming frames. Hono's
-// streamSSE hardcodes `Cache-Control: no-cache` and re-merges it over any
-// override, so it can't express `no-transform`. Speed comes from delta
-// publishing + these anti-buffering headers + immediate enqueue (no compression
-// middleware wraps this app — only cors — so nothing buffers the body).
+// Served through `sseResponse` (util/sse.ts): anti-buffering headers, opening
+// comment, heartbeat, and teardown when the client aborts, cancels the body or
+// a write fails. Speed comes from delta publishing + immediate enqueue.
 runsRoutes.get("/:id/events", async (c) => {
   const id = c.req.param("id");
   // Authorize by org first — a cross-org (or missing) id is a 404, never a stream.
   if (!(await getCustomerRunForOrg(c.get("orgId"), id))) {
     return c.json({ error: "run not found" }, 404);
   }
-
-  // A live assistant-text delta AND a versioned native frame are multiplexed
-  // onto the SAME queue as bus events, so ALL frames are written by the single
-  // drain loop below in order.
-  type OutEvent =
-    | BusEvent
-    | { type: "delta"; delta: string; kind?: DeltaKind }
-    | { type: "native"; frame: NativeFrame };
-  const encoder = new TextEncoder();
-  const signal = c.req.raw.signal;
 
   // Native-frame lane cursor: replay lossless native events with seq strictly
   // greater than `?cursor=` (default -1 → from the start; seq begins at 0). A
@@ -528,156 +467,7 @@ runsRoutes.get("/:id/events", async (c) => {
     ? Number(cursorRaw)
     : -1;
 
-  const body = new ReadableStream<Uint8Array>({
-    start(controller) {
-      // idx → content fingerprint of the LAST version sent. Updates (same idx,
-      // enriched code_json) must pass; only true duplicates are suppressed.
-      const emitted = new Map<number, string>();
-      // Native-frame dedupe: eventId → the highest seq already sent. A revision
-      // (same eventId, higher seq) passes; a replay/live overlap is suppressed.
-      const nativeSeen = new Map<string, number>();
-      const queue: OutEvent[] = [];
-      let wake: (() => void) | null = null;
-      let closed = false;
-
-      const send = (frame: string): void => {
-        if (closed) return;
-        try {
-          controller.enqueue(encoder.encode(frame));
-        } catch {
-          /* controller already closed (client gone) */
-        }
-      };
-      const sendEvent = (event: string, data: unknown): void =>
-        send(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-
-      const wakeUp = (): void => {
-        if (wake) {
-          wake();
-          wake = null;
-        }
-      };
-      const push = (ev: OutEvent): void => {
-        queue.push(ev);
-        wakeUp();
-      };
-      bus.on(channel(id), push);
-      // Live-typing narration: each delta an engine publishes is forwarded as a
-      // distinct `event: delta` frame. Old clients (which only listen for `step`
-      // / `done`) ignore it — contract-compatible.
-      const unsubscribeDeltas = turnStream.subscribe(id, (delta, kind) =>
-        push({ type: "delta", delta, kind }),
-      );
-      // Live native frames (lossless capture projection). Old clients ignore the
-      // `event: native` type — additive, contract-compatible.
-      const unsubscribeNative = subscribeNative(id, (frame) =>
-        push({ type: "native", frame }),
-      );
-
-      // Emit a native frame if it advances its eventId's seq (dedupe overlap).
-      const sendNative = (frame: NativeFrame): void => {
-        if ((nativeSeen.get(frame.eventId) ?? -1) >= frame.seq) return;
-        nativeSeen.set(frame.eventId, frame.seq);
-        sendEvent("native", frame);
-      };
-
-      // Prime the stream so headers/first bytes flush immediately.
-      send(": open\n\n");
-
-      // Heartbeat comment keeps proxies/browsers from dropping an idle stream.
-      // unref so it never keeps the process alive on its own.
-      const heartbeat = setInterval(() => send(": ping\n\n"), 25_000);
-      heartbeat.unref?.();
-
-      const cleanup = (): void => {
-        if (closed) return;
-        closed = true;
-        clearInterval(heartbeat);
-        bus.off(channel(id), push);
-        unsubscribeDeltas();
-        unsubscribeNative();
-        signal.removeEventListener("abort", cleanup);
-        wakeUp();
-        try {
-          controller.close();
-        } catch {
-          /* already closed */
-        }
-      };
-      if (signal.aborted) return cleanup();
-      signal.addEventListener("abort", cleanup);
-
-      // Drive replay + the live loop OUTSIDE start() so the response streams
-      // immediately (start resolving isn't gated on the whole run finishing).
-      void (async () => {
-        // Replay everything already persisted (subscribed first, so no gap).
-        for (const step of await getStepsApi(id)) {
-          if (closed) return;
-          emitted.set(step.idx, `${step.id}|${step.code_json ?? ""}`);
-          sendEvent("step", step);
-        }
-
-        // Replay the native lane from the client's cursor (ordered by seq;
-        // already deduped by native id in the store). Subscribed before this, so
-        // a frame persisted during replay arrives on the live queue and the
-        // seq-dedupe suppresses the overlap.
-        for (const frame of await getNativeFramesSince(id, cursorSeq)) {
-          if (closed) return;
-          sendNative(frame);
-        }
-
-        // If the run already finished, close immediately after replay.
-        const snapshot = await getRun(id);
-        if (snapshot && (snapshot.status === "completed" || snapshot.status === "failed")) {
-          sendEvent("done", { id, status: snapshot.status });
-          return cleanup();
-        }
-
-        // Live loop.
-        while (!closed) {
-          if (queue.length === 0) {
-            await new Promise<void>((resolve) => {
-              wake = resolve;
-            });
-          }
-          while (queue.length > 0 && !closed) {
-            const ev = queue.shift()!;
-            switch (ev.type) {
-              case "step": {
-                // Same idx may arrive again with enriched code_json (tool output
-                // attached in place) — forward it; skip only true duplicates.
-                const fp = `${ev.step.id}|${ev.step.code_json ?? ""}`;
-                if (emitted.get(ev.step.idx) === fp) continue;
-                emitted.set(ev.step.idx, fp);
-                sendEvent("step", ev.step);
-                continue;
-              }
-              case "delta":
-                sendEvent("delta", { delta: ev.delta, kind: ev.kind });
-                continue;
-              case "native":
-                sendNative(ev.frame);
-                continue;
-              case "end":
-                sendEvent("done", { id, status: ev.status });
-                return cleanup();
-              default:
-                assertNever(ev);
-            }
-          }
-        }
-      })();
-    },
-  });
-
-  return new Response(body, {
-    headers: {
-      "Content-Type": "text/event-stream; charset=utf-8",
-      "Cache-Control": "no-cache, no-transform",
-      Connection: "keep-alive",
-      "X-Accel-Buffering": "no",
-    },
-  });
+  return sseResponse({ signal: c.req.raw.signal }, (stream) => startRunEventStream(stream, id, cursorSeq));
 });
 
 // ADDITIVE thread SSE stream (final_fix.md): ONE realtime subscription for a whole
@@ -697,13 +487,8 @@ runsRoutes.get("/:id/events", async (c) => {
 //   done     { threadId, runId, status }   settles ONE run; does NOT close the stream
 //
 // Reconnect replays the snapshot plus, per thread-resume.ts, the native frames and canonical
-// rows the browser's cursors do not cover. The old per-run `/:id/events` route is untouched.
+// rows the browser's cursors do not cover.
 //
-// A cap of MAX_QUEUE queued live frames bounds memory: on overflow the connection
-// closes so the browser reconnects to a fresh authoritative snapshot rather than
-// growing without limit.
-const MAX_QUEUE = 20_000;
-
 runsRoutes.get("/:rootRunId/thread-events", async (c) => {
   const orgId = c.get("orgId");
   const rootRunId = c.req.param("rootRunId");
@@ -716,9 +501,6 @@ runsRoutes.get("/:rootRunId/thread-events", async (c) => {
   const threadId = rootRun.threadId;
   const requested = parseResumeCursor(c.req.query("canonicalAfter"), c.req.query("canonicalId"), c.req.query("epoch"), c.req.queries("nativeAfter"));
 
-  const encoder = new TextEncoder();
-  const signal = c.req.raw.signal;
-
   type ThreadOut =
     | { type: "signal"; runId: string }
     | { type: "step"; runId: string; step: ApiStep }
@@ -728,282 +510,242 @@ runsRoutes.get("/:rootRunId/thread-events", async (c) => {
     | { type: "canonical"; event: DeliveredCanonicalEvent }
     | { type: "canonical-complete"; complete: CanonicalizationComplete };
 
-  const body = new ReadableStream<Uint8Array>({
-    start(controller) {
-      const queue: ThreadOut[] = [];
-      let wake: (() => void) | null = null;
-      let closed = false;
-      let overflowed = false;
+  return sseResponse({ signal: c.req.raw.signal }, (stream) => {
+    const queue: ThreadOut[] = [];
+    let wake: (() => void) | null = null;
+    let overflowed = false;
 
-      // Per-run dedupe state (keyed by runId): step idx→content fingerprint, and
-      // native eventId→highest seq. Mirrors the per-run route's dedupe, one map
-      // per run so replay/live overlap collapses without cross-run interference.
-      const emittedByRun = new Map<string, Map<number, string>>();
-      const nativeSeenByRun = new Map<string, Map<string, number>>();
-      // Per-run live-source listeners, torn down together on disconnect.
-      const attached = new Set<string>();
-      const perRunCleanups = new Map<string, () => void>();
+    // Per-run dedupe state (keyed by runId): step idx→content fingerprint, and
+    // native eventId→highest seq. Mirrors the per-run route's dedupe, one map
+    // per run so replay/live overlap collapses without cross-run interference.
+    const emittedByRun = new Map<string, Map<number, string>>();
+    const nativeSeenByRun = new Map<string, Map<string, number>>();
+    // Per-run live-source listeners, torn down together on disconnect.
+    const attached = new Set<string>();
+    const perRunCleanups = new Map<string, () => void>();
 
-      const send = (frame: string): void => {
-        if (closed) return;
-        try {
-          controller.enqueue(encoder.encode(frame));
-        } catch {
-          /* controller already closed (client gone) */
-        }
-      };
-      const sendFrame = (event: string, data: unknown): void =>
-        send(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    const wakeUp = (): void => {
+      if (wake) {
+        wake();
+        wake = null;
+      }
+    };
+    const push = (ev: ThreadOut): void => {
+      if (stream.closed) return;
+      if (queue.length >= MAX_QUEUE) {
+        // Bound memory: drop the connection so the browser reconnects to a fresh
+        // authoritative snapshot instead of buffering without limit.
+        overflowed = true;
+        stream.close();
+        return;
+      }
+      queue.push(ev);
+      wakeUp();
+    };
 
-      const wakeUp = (): void => {
-        if (wake) {
-          wake();
-          wake = null;
-        }
+    // Attach the EXISTING per-run live sources for one run (idempotent). The
+    // worker step/end bus, the transient delta stream, and the native bus are all
+    // relayed with the run's id; a settled run stays attached (late native
+    // revisions still land) until the browser disconnects.
+    const attachRun = (runId: string): void => {
+      if (attached.has(runId)) return;
+      attached.add(runId);
+      const onBus = (ev: BusEvent): void => {
+        if (ev.type === "step") push({ type: "step", runId, step: ev.step });
+        else push({ type: "end", runId, status: ev.status });
       };
-      const push = (ev: ThreadOut): void => {
-        if (closed) return;
-        if (queue.length >= MAX_QUEUE) {
-          // Bound memory: drop the connection so the browser reconnects to a fresh
-          // authoritative snapshot instead of buffering without limit.
-          overflowed = true;
-          cleanup();
-          return;
-        }
-        queue.push(ev);
-        wakeUp();
-      };
+      bus.on(channel(runId), onBus);
+      const offDelta = turnStream.subscribe(runId, (delta, kind) =>
+        push({ type: "delta", runId, delta, kind }),
+      );
+      const offNative = subscribeNative(runId, (frame) =>
+        push({ type: "native", runId, frame }),
+      );
+      perRunCleanups.set(runId, () => {
+        bus.off(channel(runId), onBus);
+        offDelta();
+        offNative();
+      });
+    };
 
-      // Attach the EXISTING per-run live sources for one run (idempotent). The
-      // worker step/end bus, the transient delta stream, and the native bus are all
-      // relayed with the run's id; a settled run stays attached (late native
-      // revisions still land) until the browser disconnects.
-      const attachRun = (runId: string): void => {
-        if (attached.has(runId)) return;
-        attached.add(runId);
-        const onBus = (ev: BusEvent): void => {
-          if (ev.type === "step") push({ type: "step", runId, step: ev.step });
-          else push({ type: "end", runId, status: ev.status });
-        };
-        bus.on(channel(runId), onBus);
-        const offDelta = turnStream.subscribe(runId, (delta, kind) =>
-          push({ type: "delta", runId, delta, kind }),
-        );
-        const offNative = subscribeNative(runId, (frame) =>
-          push({ type: "native", runId, frame }),
-        );
-        perRunCleanups.set(runId, () => {
-          bus.off(channel(runId), onBus);
-          offDelta();
-          offNative();
-        });
-      };
+    // Emit a step if its (idx, fingerprint) is new or enriched (same idx with new
+    // code_json passes; a pure duplicate is suppressed).
+    const sendStep = (runId: string, step: ApiStep): void => {
+      let m = emittedByRun.get(runId);
+      if (!m) {
+        m = new Map();
+        emittedByRun.set(runId, m);
+      }
+      const fp = `${step.id}|${step.code_json ?? ""}`;
+      if (m.get(step.idx) === fp) return;
+      m.set(step.idx, fp);
+      stream.sendEvent("step", { threadId, runId, step });
+    };
+    const seedStepDedupe = (runId: string, steps: readonly ApiStep[]): void => {
+      let m = emittedByRun.get(runId);
+      if (!m) {
+        m = new Map();
+        emittedByRun.set(runId, m);
+      }
+      for (const s of steps) m.set(s.idx, `${s.id}|${s.code_json ?? ""}`);
+    };
 
-      // Emit a step if its (idx, fingerprint) is new or enriched (same idx with new
-      // code_json passes; a pure duplicate is suppressed).
-      const sendStep = (runId: string, step: ApiStep): void => {
-        let m = emittedByRun.get(runId);
-        if (!m) {
-          m = new Map();
-          emittedByRun.set(runId, m);
-        }
-        const fp = `${step.id}|${step.code_json ?? ""}`;
-        if (m.get(step.idx) === fp) return;
-        m.set(step.idx, fp);
-        sendFrame("step", { threadId, runId, step });
-      };
-      const seedStepDedupe = (runId: string, steps: readonly ApiStep[]): void => {
-        let m = emittedByRun.get(runId);
-        if (!m) {
-          m = new Map();
-          emittedByRun.set(runId, m);
-        }
-        for (const s of steps) m.set(s.idx, `${s.id}|${s.code_json ?? ""}`);
-      };
+    const nativeSeen = (runId: string): Map<string, number> =>
+      nativeSeenByRun.get(runId) ?? nativeSeenByRun.set(runId, new Map()).get(runId)!;
+    // Emit a native frame if it advances its eventId's seq (dedupe replay/live).
+    const sendNative = (runId: string, frame: NativeFrame): void => {
+      const m = nativeSeen(runId);
+      if ((m.get(frame.eventId) ?? -1) >= frame.seq) return;
+      m.set(frame.eventId, frame.seq);
+      stream.sendEvent("native", { threadId, runId, frame });
+    };
 
-      const nativeSeen = (runId: string): Map<string, number> =>
-        nativeSeenByRun.get(runId) ?? nativeSeenByRun.set(runId, new Map()).get(runId)!;
-      // Emit a native frame if it advances its eventId's seq (dedupe replay/live).
-      const sendNative = (runId: string, frame: NativeFrame): void => {
-        const m = nativeSeen(runId);
-        if ((m.get(frame.eventId) ?? -1) >= frame.seq) return;
-        m.set(frame.eventId, frame.seq);
-        sendFrame("native", { threadId, runId, frame });
-      };
+    // Canonical lane: the provider-neutral events, deduped
+    // by the IMMUTABLE thread delivery cursor - replay + live never re-send a cursor.
+    // Thread-scoped (threadId was authorized at route entry), so no per-run attach.
+    let canonicalCursor = 0;
+    const sendCanonical = (event: DeliveredCanonicalEvent): void => {
+      if (event.deliverySeq <= canonicalCursor) return;
+      canonicalCursor = event.deliverySeq;
+      stream.sendEvent("canonical", { threadId, event });
+    };
+    // Canonicalization-complete (H2): the per-run signal that its canonical projection
+    // is trustworthy. Deduped per run so replay + live never re-announce a run.
+    const canonicalCompleteSeen = new Map<string, boolean>(); // runId -> degraded (see admitCanonicalComplete)
+    const sendCanonicalComplete = (complete: CanonicalizationComplete): void => {
+      if (!admitCanonicalComplete(canonicalCompleteSeen, complete)) return;
+      stream.sendEvent("canonical-complete", { threadId, complete });
+    };
 
-      // Canonical lane: the provider-neutral events, deduped
-      // by the IMMUTABLE thread delivery cursor - replay + live never re-send a cursor.
-      // Thread-scoped (threadId was authorized at route entry), so no per-run attach.
-      let canonicalCursor = 0;
-      const sendCanonical = (event: DeliveredCanonicalEvent): void => {
-        if (event.deliverySeq <= canonicalCursor) return;
-        canonicalCursor = event.deliverySeq;
-        sendFrame("canonical", { threadId, event });
-      };
-      // Canonicalization-complete (H2): the per-run signal that its canonical projection
-      // is trustworthy. Deduped per run so replay + live never re-announce a run.
-      const canonicalCompleteSeen = new Map<string, boolean>(); // runId -> degraded (see admitCanonicalComplete)
-      const sendCanonicalComplete = (complete: CanonicalizationComplete): void => {
-        if (!admitCanonicalComplete(canonicalCompleteSeen, complete)) return;
-        sendFrame("canonical-complete", { threadId, complete });
-      };
+    // Subscribe to the thread-change signal BEFORE loading the snapshot, so a run
+    // accepted mid-load is discovered (no window where a new run is missed). The
+    // handler only enqueues; the async drain re-reads durable state.
+    const unsubscribeThread = subscribeThread(threadId, (change) =>
+      push({ type: "signal", runId: change.runId }),
+    );
+    // Live canonical events for the whole thread (all runs, incl. later ones).
+    const unsubscribeCanonical = subscribeCanonicalThread(threadId, (event) =>
+      push({ type: "canonical", event }),
+    );
+    // Live canonicalization-complete signals (one per run as its outbox reaches complete).
+    const unsubscribeCanonicalComplete = subscribeCanonicalizationComplete(threadId, (complete) =>
+      push({ type: "canonical-complete", complete }),
+    );
 
-      // Prime headers/first bytes.
-      send(": open\n\n");
-      const heartbeat = setInterval(() => send(": ping\n\n"), 25_000);
-      heartbeat.unref?.();
+    // Reload one run's durable projection and emit it as a `run` frame, ensuring
+    // its live sources are attached and its native frames replayed. AUTHORIZE +
+    // verify thread membership BEFORE attaching any live listeners: a signal that
+    // ever carried a runId from a different thread/org (a future/misrouted
+    // publisher, or a bug) must never subscribe this connection to that run's
+    // channels. Attaching first left a fail-closed hole - the durable `run` frame
+    // was withheld but the live step/delta/native listeners stayed bound, leaking
+    // frames cross-thread/cross-org (Codex review finding 1). Org-scoped read fails
+    // closed; a run outside this thread is ignored without ever attaching.
+    const projectRun = async (runId: string): Promise<void> => {
+      const run = await getRunWithSteps(orgId, runId);
+      if (!run || run.thread_id !== threadId) return;
+      attachRun(runId);
+      seedStepDedupe(runId, run.steps);
+      stream.sendEvent("run", { threadId, run });
+      for (const frame of await getNativeFramesSince(runId, -1)) {
+        if (stream.closed) return;
+        sendNative(runId, frame);
+      }
+    };
 
-      function cleanup(): void {
-        if (closed) return;
-        closed = true;
-        clearInterval(heartbeat);
-        unsubscribeThread();
-        unsubscribeCanonical();
-        unsubscribeCanonicalComplete();
-        for (const off of perRunCleanups.values()) off();
-        perRunCleanups.clear();
-        attached.clear();
-        signal.removeEventListener("abort", cleanup);
-        wakeUp();
-        try {
-          controller.close();
-        } catch {
-          /* already closed */
+    void (async () => {
+      // 1. Load the authoritative thread (oldest→newest), attaching every run's live
+      //    sources FIRST so frames produced during replay queue up.
+      const thread = await getThreadForRun(orgId, rootRunId);
+      if (stream.closed) return;
+      if (!thread) return stream.close(); // resolved above; defensive
+      for (const run of thread) attachRun(run.id);
+
+      // 2. Say whether the browser's canonical resume cursor is honoured (a refused one
+      //    replays from zero, and the browser drops what it retained), then the snapshot.
+      const resume = await resolveResumeCursor(threadId, requested);
+      canonicalCursor = resume.canonicalAfter;
+      stream.sendEvent("resume", resumeFramePayload(threadId, resume));
+      stream.sendEvent("snapshot", { threadId, runs: thread });
+      for (const run of thread) seedStepDedupe(run.id, run.steps);
+
+      // 3. Runs whose canonicalization is COMPLETE (H2), read BEFORE the canonical rows so a
+      //    run finalized between the reads announces completion via the live loop. A sealed
+      //    run the browser proved it holds (thread-resume.ts) counts as sent up to its cursor
+      //    and replays only what is above it; every other run replays every frame.
+      const completes = await completeCanonicalRuns(threadId);
+      const native = await resolveNativeResume(requested.native, new Map(completes.map((c) => [c.runId, c.sourceFrameMax])), { epoch: requested.epoch, reset: resume.reset });
+      for (const run of thread) {
+        for (const held of native.retained(run.id)) nativeSeen(run.id).set(held.eventId, held.seq);
+        for (const frame of await native.replay(run.id)) {
+          if (stream.closed) return;
+          sendNative(run.id, frame);
         }
       }
 
-      // Subscribe to the thread-change signal BEFORE loading the snapshot, so a run
-      // accepted mid-load is discovered (no window where a new run is missed). The
-      // handler only enqueues; the async drain re-reads durable state.
-      const unsubscribeThread = subscribeThread(threadId, (change) =>
-        push({ type: "signal", runId: change.runId }),
-      );
-      // Live canonical events for the whole thread (all runs, incl. later ones).
-      const unsubscribeCanonical = subscribeCanonicalThread(threadId, (event) =>
-        push({ type: "canonical", event }),
-      );
-      // Live canonicalization-complete signals (one per run as its outbox reaches complete).
-      const unsubscribeCanonicalComplete = subscribeCanonicalizationComplete(threadId, (complete) =>
-        push({ type: "canonical-complete", complete }),
-      );
+      // 3b. Canonical rows above the cursor (deduped by deliverySeq), then the completions.
+      for (const event of await loadCanonicalThread(threadId, resume.canonicalAfter)) {
+        if (stream.closed) return;
+        sendCanonical(event);
+      }
+      for (const complete of completes) {
+        if (stream.closed) return;
+        sendCanonicalComplete({ ...complete, threadId });
+      }
 
-      if (signal.aborted) return cleanup();
-      signal.addEventListener("abort", cleanup);
-
-      // Reload one run's durable projection and emit it as a `run` frame, ensuring
-      // its live sources are attached and its native frames replayed. AUTHORIZE +
-      // verify thread membership BEFORE attaching any live listeners: a signal that
-      // ever carried a runId from a different thread/org (a future/misrouted
-      // publisher, or a bug) must never subscribe this connection to that run's
-      // channels. Attaching first left a fail-closed hole - the durable `run` frame
-      // was withheld but the live step/delta/native listeners stayed bound, leaking
-      // frames cross-thread/cross-org (Codex review finding 1). Org-scoped read fails
-      // closed; a run outside this thread is ignored without ever attaching.
-      const projectRun = async (runId: string): Promise<void> => {
-        const run = await getRunWithSteps(orgId, runId);
-        if (!run || run.thread_id !== threadId) return;
-        attachRun(runId);
-        seedStepDedupe(runId, run.steps);
-        sendFrame("run", { threadId, run });
-        for (const frame of await getNativeFramesSince(runId, -1)) {
-          if (closed) return;
-          sendNative(runId, frame);
+      // 4. Live loop — never closes on a single run settling; only the browser
+      //    disconnect (abort) or a queue overflow closes it.
+      while (!stream.closed) {
+        if (queue.length === 0) {
+          await new Promise<void>((resolve) => {
+            wake = resolve;
+          });
         }
-      };
-
-      void (async () => {
-        // 1. Load the authoritative thread (oldest→newest), attaching every run's live
-        //    sources FIRST so frames produced during replay queue up.
-        const thread = await getThreadForRun(orgId, rootRunId);
-        if (closed) return;
-        if (!thread) return cleanup(); // resolved above; defensive
-        for (const run of thread) attachRun(run.id);
-
-        // 2. Say whether the browser's canonical resume cursor is honoured (a refused one
-        //    replays from zero, and the browser drops what it retained), then the snapshot.
-        const resume = await resolveResumeCursor(threadId, requested);
-        canonicalCursor = resume.canonicalAfter;
-        sendFrame("resume", resumeFramePayload(threadId, resume));
-        sendFrame("snapshot", { threadId, runs: thread });
-        for (const run of thread) seedStepDedupe(run.id, run.steps);
-
-        // 3. Runs whose canonicalization is COMPLETE (H2), read BEFORE the canonical rows so a
-        //    run finalized between the reads announces completion via the live loop. A sealed
-        //    run the browser proved it holds (thread-resume.ts) counts as sent up to its cursor
-        //    and replays only what is above it; every other run replays every frame.
-        const completes = await completeCanonicalRuns(threadId);
-        const native = await resolveNativeResume(requested.native, new Map(completes.map((c) => [c.runId, c.sourceFrameMax])), { epoch: requested.epoch, reset: resume.reset });
-        for (const run of thread) {
-          for (const held of native.retained(run.id)) nativeSeen(run.id).set(held.eventId, held.seq);
-          for (const frame of await native.replay(run.id)) {
-            if (closed) return;
-            sendNative(run.id, frame);
+        while (queue.length > 0 && !stream.closed) {
+          const ev = queue.shift()!;
+          switch (ev.type) {
+            case "signal":
+              await projectRun(ev.runId);
+              continue;
+            case "step":
+              sendStep(ev.runId, ev.step);
+              continue;
+            case "delta":
+              stream.sendEvent("delta", { threadId, runId: ev.runId, delta: ev.delta, kind: ev.kind });
+              continue;
+            case "native":
+              sendNative(ev.runId, ev.frame);
+              continue;
+            case "canonical":
+              sendCanonical(ev.event);
+              continue;
+            case "canonical-complete":
+              sendCanonicalComplete(ev.complete);
+              continue;
+            case "end":
+              // Settle ONE run; keep the thread connection open for queued/future
+              // turns. The `settled` thread signal re-emits a `run` frame with the
+              // final summary/status right after.
+              stream.sendEvent("done", { threadId, runId: ev.runId, status: ev.status });
+              continue;
+            default:
+              assertNever(ev);
           }
         }
+      }
+    })().catch((err) => {
+      if (!overflowed) console.error(`[thread-events] stream ${rootRunId} failed:`, err);
+      stream.close();
+    });
 
-        // 3b. Canonical rows above the cursor (deduped by deliverySeq), then the completions.
-        for (const event of await loadCanonicalThread(threadId, resume.canonicalAfter)) {
-          if (closed) return;
-          sendCanonical(event);
-        }
-        for (const complete of completes) {
-          if (closed) return;
-          sendCanonicalComplete({ ...complete, threadId });
-        }
-
-        // 4. Live loop — never closes on a single run settling; only the browser
-        //    disconnect (abort) or a queue overflow closes it.
-        while (!closed) {
-          if (queue.length === 0) {
-            await new Promise<void>((resolve) => {
-              wake = resolve;
-            });
-          }
-          while (queue.length > 0 && !closed) {
-            const ev = queue.shift()!;
-            switch (ev.type) {
-              case "signal":
-                await projectRun(ev.runId);
-                continue;
-              case "step":
-                sendStep(ev.runId, ev.step);
-                continue;
-              case "delta":
-                sendFrame("delta", { threadId, runId: ev.runId, delta: ev.delta, kind: ev.kind });
-                continue;
-              case "native":
-                sendNative(ev.runId, ev.frame);
-                continue;
-              case "canonical":
-                sendCanonical(ev.event);
-                continue;
-              case "canonical-complete":
-                sendCanonicalComplete(ev.complete);
-                continue;
-              case "end":
-                // Settle ONE run; keep the thread connection open for queued/future
-                // turns. The `settled` thread signal re-emits a `run` frame with the
-                // final summary/status right after.
-                sendFrame("done", { threadId, runId: ev.runId, status: ev.status });
-                continue;
-              default:
-                assertNever(ev);
-            }
-          }
-        }
-      })().catch((err) => {
-        if (!overflowed) console.error(`[thread-events] stream ${rootRunId} failed:`, err);
-        cleanup();
-      });
-    },
-  });
-
-  return new Response(body, {
-    headers: {
-      "Content-Type": "text/event-stream; charset=utf-8",
-      "Cache-Control": "no-cache, no-transform",
-      Connection: "keep-alive",
-      "X-Accel-Buffering": "no",
-    },
+    return () => {
+      unsubscribeThread();
+      unsubscribeCanonical();
+      unsubscribeCanonicalComplete();
+      for (const off of perRunCleanups.values()) off();
+      perRunCleanups.clear();
+      attached.clear();
+      wakeUp();
+    };
   });
 });

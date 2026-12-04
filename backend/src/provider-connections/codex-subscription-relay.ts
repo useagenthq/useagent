@@ -43,6 +43,8 @@ const HOST_EXECUTION_FEATURES_OFF = [
   "apps", "plugins", "remote_plugin", "plugin_sharing", "tool_suggest", "skill_mcp_dependency_install",
   "hooks", "browser_use", "browser_use_external", "browser_use_full_cdp_access", "computer_use",
   "in_app_browser", "in_app_local_automation", "shell_snapshot",
+  // Native goals let Codex start turns on its own, outside admission and spend checks.
+  "goals",
 ].flatMap((feature) => ["-c", `features.${feature}=false`]);
 
 export interface CodexSubscriptionRelayBinding {
@@ -381,8 +383,14 @@ codexSubscriptionRelayRoutes.get(
       environmentBootstrap?.close();
       closeChild();
     };
+    // The sandbox's frames fail closed past the queue's limit. The app-server's
+    // are our own Codex's output, which must arrive whole: it writes bursts of
+    // hundreds of deltas faster than each frame is authorized and checked, and
+    // Bun reads a child's output whatever a pause asks, so its frames wait here
+    // without a limit. With one, 256 waiting frames closed the relay and failed
+    // a long turn as "The provider event stream closed unexpectedly".
     const clientFrames = createSerialTaskQueue(rejectRelay);
-    const serverFrames = createSerialTaskQueue(rejectRelay);
+    const serverFrames = createSerialTaskQueue(rejectRelay, { maxPendingTasks: Number.POSITIVE_INFINITY });
 
     return {
       onOpen: (_event, socket) => {

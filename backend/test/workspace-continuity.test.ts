@@ -7,13 +7,14 @@ import {
   recordSandboxReclaimed,
 } from "../src/engines/workspace-continuity";
 import type { EmitStep, EngineRunContext } from "../src/engines/types";
+import { DEV_ORG_ID } from "../src/dev-org";
 import "./helpers"; // side-effect: migrate + seed
 
 // Finding 11: a follow-up whose retained sandbox is gone must say so in the
 // timeline and in the turn context instead of silently starting from an empty
 // box. Release paths null runs.sandbox_id but keep sandbox_provider, and the
 // fleet's capacity reclaim leaves a durable marker naming the reason.
-const ORG = "org-skynet-dev";
+const ORG = DEV_ORG_ID;
 
 async function enqueue(id: string, threadId: string, parentRunId: string | null): Promise<void> {
   const out = await acceptRunCommand({
@@ -66,7 +67,7 @@ describe("lost workspace notice", () => {
     await enqueue(reply, root, root);
     const lost = await describeLostWorkspace(root, reply);
     expect(lost?.label).toBe(
-      "Earlier workspace is no longer available; starting a fresh sandbox, earlier files are gone",
+      "Earlier workspace is no longer available; starting a fresh computer, earlier files are gone",
     );
     expect(lost?.note).toContain("released or expired while idle");
   });
@@ -87,7 +88,7 @@ describe("lost workspace notice", () => {
       {
         kind: "task",
         chip: "warning",
-        label: "Workspace was reclaimed while idle; starting a fresh sandbox, earlier files are gone",
+        label: "Workspace was reclaimed while idle; starting a fresh computer, earlier files are gone",
       },
     ]);
     // Its own field: the worker's turn context may still be in flight while the

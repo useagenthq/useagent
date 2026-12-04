@@ -9,10 +9,11 @@ import { subscribeOrg, type OrgChange } from "../src/runs/org-signals";
 import {
   completeRun,
   getCustomerRunLifecycle,
-  listRunSummaries,
   setRunStatus,
 } from "../src/runs/repo";
+import { listRunSummaries } from "../src/runs/run-summaries";
 import { terminalOnReturn } from "../src/worker";
+import { DEV_ORG_ID } from "../src/dev-org";
 import "./helpers"; // side-effect: imports src/index → migrate + seed
 
 // Durable cancellation (Fix: durable cancel). These exercise the command-layer
@@ -20,7 +21,7 @@ import "./helpers"; // side-effect: imports src/index → migrate + seed
 // running run is left for its actor to settle, the `run.cancel` command is
 // ALWAYS written terminal (so a SIGKILL can never strand it), and idempotency.
 
-const ORG = "org-skynet-dev";
+const ORG = DEV_ORG_ID;
 
 /** Enqueue a root run (run + run.create command, both queued). Root: runId === threadId. */
 async function enqueueRoot(): Promise<string> {
@@ -94,7 +95,7 @@ describe("durable run cancellation", () => {
     expect(await cmdState(runId, "run.create")).toBe("completed");
     expect(await cmdState(runId, "run.cancel")).toBe("completed");
     expect((await getCustomerRunLifecycle(ORG, runId))?.cancelled).toBe(true);
-    expect((await listRunSummaries(ORG)).find((run) => run.id === runId)?.latest_cancelled)
+    expect((await listRunSummaries(ORG)).runs.find((run) => run.id === runId)?.latest_cancelled)
       .toBe(true);
 
     // A cancelled queued run can NEVER be dispatched (its command is completed),

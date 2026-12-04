@@ -4,6 +4,7 @@ import type {
   DelegatedConnectionBackend,
   DelegatedConnectionResult,
 } from "./backend";
+import { IntegrationServiceError } from "./errors";
 
 const DEFAULT_API_BASE_URL = "https://api.github.com";
 const DEFAULT_WEB_BASE_URL = "https://github.com";
@@ -280,7 +281,11 @@ export function createGithubNativeConnectionBackend(
     const id = positiveInteger(installationId, "GitHub installation id");
     const response = await githubRequest(`/app/installations/${id}`);
     if (response.status === 404) {
-      throw new Error("GitHub installation was not found or has been removed");
+      throw new IntegrationServiceError(
+        404,
+        "github_installation_not_found",
+        "GitHub installation was not found or has been removed",
+      );
     }
     if (!response.ok) {
       throw new Error(`GitHub installation lookup failed: HTTP ${response.status}`);

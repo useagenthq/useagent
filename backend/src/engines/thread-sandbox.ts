@@ -23,6 +23,7 @@ import {
 import { assertExpectedSandboxBinding, ExpectedSandboxMismatchError, bindingRecord, resolveSandboxBindingForRun, resolveSandboxBindingForSandbox, resolveSandboxBindingForThread, type SandboxBinding } from "../sandboxes/binding";
 import { provisionSandbox } from "./sandbox-provision";
 import { noteLostWorkspace } from "./workspace-continuity";
+import { awaitWithSignal } from "../util/abortable-operation";
 
 export interface ThreadSandboxLease {
   readonly sandbox: SandboxHandle;
@@ -68,6 +69,79 @@ export function sandboxHasRequiredLabels(
   return Object.entries(required).every(([name, value]) => sandbox.labels?.[name] === value);
 }
 
+const TRANSITIONAL_SANDBOX_STATES: ReadonlySet<string> = new Set([
+  "pending",
+  "starting",
+  "stopping",
+  "archiving",
+  "restoring",
+  "creating",
+  "resizing",
+  "pulling_snapshot",
+  "pending_build",
+  "building_snapshot",
+  "snapshotting",
+  "forking",
+  "pausing",
+  "resuming",
+]);
+const TERMINAL_SANDBOX_STATES: ReadonlySet<string> = new Set([
+  "error",
+  "build_failed",
+  "destroyed",
+  "destroying",
+  "unknown",
+]);
+const RETAINED_SANDBOX_SETTLE_TIMEOUT_MS = 60_000;
+const RETAINED_SANDBOX_POLL_INTERVAL_MS = 1_000;
+const RETAINED_SANDBOX_READ_DEADLINE = Symbol("retained sandbox read deadline");
+
+function readableSandboxState(state: string | undefined): string {
+  return state?.replaceAll("_", " ") || "unknown";
+}
+
+function retainedSandboxStateError(state: string | undefined): Error {
+  const readableState = readableSandboxState(state);
+  const article = /^[aeiou]/i.test(readableState) ? "an" : "a";
+  if (state && !TERMINAL_SANDBOX_STATES.has(state)) {
+    return new Error(`The thread's computer is in ${article} ${readableState} state that this version can't use yet. Try again in a minute.`);
+  }
+  return new Error(`The thread's computer is in ${article} ${readableState} state and can't be resumed. Start a new thread to continue.`);
+}
+
+function retainedSandboxSettleTimeoutError(state: string): Error {
+  return new Error(`The thread's computer is still ${readableSandboxState(state)} after ${RETAINED_SANDBOX_SETTLE_TIMEOUT_MS / 1000} seconds. Try again in a minute.`);
+}
+
+async function sleepUntilAbort(
+  sleep: (ms: number) => Promise<void>,
+  ms: number,
+  signal: AbortSignal | undefined,
+): Promise<void> {
+  signal?.throwIfAborted();
+  if (!signal) {
+    await sleep(ms);
+    return;
+  }
+  await new Promise<void>((resolve, reject) => {
+    let settled = false;
+    const finish = (error?: unknown) => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener("abort", onAbort);
+      if (error === undefined) resolve();
+      else reject(error);
+    };
+    const onAbort = () => finish();
+    signal.addEventListener("abort", onAbort, { once: true });
+    if (signal.aborted) {
+      finish();
+      return;
+    }
+    sleep(ms).then(() => finish(), finish);
+  });
+}
+
 /**
  * Re-attach to a thread's retained sandbox: resolve the binding that created it
  * (a user's computer or the deployment's provider), wake it if it was stopped,
@@ -83,12 +157,24 @@ export async function reviveRetainedSandbox(
     readonly onResume?: () => void;
     readonly onStarted?: (sandbox: SandboxHandle, binding: SandboxBinding) => void;
   },
-  dependencies = {
+  dependencies: {
+    readonly threadBinding: typeof resolveSandboxBindingForThread;
+    readonly sandboxBinding: typeof resolveSandboxBindingForSandbox;
+    readonly credentialsCurrent: typeof providerGatewaySandboxIsCurrent;
+    readonly now?: () => number;
+    readonly sleep?: (ms: number) => Promise<void>;
+    readonly setTimer?: (callback: () => void, ms: number) => ReturnType<typeof setTimeout>;
+    readonly clearTimer?: (timer: ReturnType<typeof setTimeout>) => void;
+  } = {
     threadBinding: resolveSandboxBindingForThread,
     sandboxBinding: resolveSandboxBindingForSandbox,
     credentialsCurrent: providerGatewaySandboxIsCurrent,
   },
 ): Promise<{ sandbox: SandboxHandle; binding: SandboxBinding }> {
+  const now = dependencies.now ?? Date.now;
+  const sleep = dependencies.sleep ?? ((ms: number) => Bun.sleep(ms));
+  const setTimer = dependencies.setTimer ?? ((callback: () => void, ms: number) => setTimeout(callback, ms));
+  const clearTimer = dependencies.clearTimer ?? ((timer: ReturnType<typeof setTimeout>) => clearTimeout(timer));
   const expected = ctx.expectedSandbox;
   if (expected && (!ctx.orgId || !ctx.threadId || expected.sandboxId !== sandboxId)) {
     throw new ExpectedSandboxMismatchError();
@@ -102,16 +188,50 @@ export async function reviveRetainedSandbox(
   if (!expected && cached?.id === sandboxId) {
     sandbox = cached;
   } else {
+    ctx.signal?.throwIfAborted();
     sandbox = await binding.provider.get(sandboxId);
+    ctx.signal?.throwIfAborted();
   }
+  let state = sandbox.state;
+  if (state && TRANSITIONAL_SANDBOX_STATES.has(state)) {
+    const deadline = now() + RETAINED_SANDBOX_SETTLE_TIMEOUT_MS;
+    ctx.signal?.throwIfAborted();
+    await ctx.emit({ kind: "task", label: "Waiting for this task's computer to be ready…", chip: options.chip });
+    while (state && TRANSITIONAL_SANDBOX_STATES.has(state)) {
+      const remaining = deadline - now();
+      if (remaining <= 0) {
+        throw retainedSandboxSettleTimeoutError(state);
+      }
+      ctx.signal?.throwIfAborted();
+      await sleepUntilAbort(sleep, Math.min(RETAINED_SANDBOX_POLL_INTERVAL_MS, remaining), ctx.signal);
+      ctx.signal?.throwIfAborted();
+      const readRemaining = deadline - now();
+      if (readRemaining <= 0) throw retainedSandboxSettleTimeoutError(state);
+      const readController = new AbortController();
+      const abortRead = () => readController.abort(ctx.signal?.reason);
+      ctx.signal?.addEventListener("abort", abortRead, { once: true });
+      const readTimer = setTimer(() => readController.abort(RETAINED_SANDBOX_READ_DEADLINE), readRemaining);
+      try {
+        sandbox = await awaitWithSignal(() => binding.provider.get(sandboxId), readController.signal);
+      } catch (error) {
+        if (error === RETAINED_SANDBOX_READ_DEADLINE) throw retainedSandboxSettleTimeoutError(state);
+        throw error;
+      } finally {
+        clearTimer(readTimer);
+        ctx.signal?.removeEventListener("abort", abortRead);
+      }
+      state = sandbox.state;
+    }
+  }
+  ctx.signal?.throwIfAborted();
   if (expected && sandbox.id !== expected.sandboxId) throw new ExpectedSandboxMismatchError();
-  const state = (sandbox as { state?: string }).state;
   if (state === "stopped" || state === "paused" || state === "archived") {
-    await ctx.emit({ kind: "task", label: `Resuming thread sandbox ${sandbox.id.slice(0, 8)}…`, chip: options.chip });
+    await ctx.emit({ kind: "task", label: "Waking up this task's computer…", chip: options.chip });
+    ctx.signal?.throwIfAborted();
     await sandbox.start();
     options.onResume?.();
   } else if (state !== "started") {
-    throw new Error(`unusable state: ${state}`);
+    throw retainedSandboxStateError(state);
   } else {
     options.onStarted?.(sandbox, binding);
   }
@@ -197,7 +317,7 @@ export async function acquireThreadSandbox(
   let reused = sandbox !== null;
 
   if (!sandbox) {
-    await ctx.emit({ kind: "task", label: "Provisioning cloud sandbox…", chip: options.chip });
+    await ctx.emit({ kind: "task", label: "Starting a computer for this task…", chip: options.chip });
     if (binding.kind === "cube" && binding.credential === "env" && options.warmPool !== false) {
       const endWarmPool = ctx.timing?.begin(RUN_TIMING_STAGES.sandboxWarmPool);
       try {

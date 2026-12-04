@@ -81,5 +81,6 @@ describe("team roles", () => {
 test("the card renders its loading state before any client effect runs", () => {
   const html = renderToStaticMarkup(createElement(TeamCard));
   expect(html).toContain("Loading members...");
+  expect(html.split("data-skeleton-row")).toHaveLength(4);
   expect(html).not.toContain(">Invite<");
 });

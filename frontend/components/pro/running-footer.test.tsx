@@ -42,7 +42,7 @@ test("running elapsed excludes minutes in the queue and stays stable on reload",
   const run = { created_at: new Date(now - 365_000).toISOString() };
   const start: ApiStep = {
     id: "start", run_id: "run", idx: 0, kind: "task", chip: "boot",
-    label: "Preparing context and runtime", code_json: '{"phase":"preparing"}',
+    label: "Getting ready", code_json: '{"phase":"preparing"}',
     created_at: new Date(now - 65_000).toISOString(),
   };
   const render = (turn: { run: typeof run; steps: ApiStep[] }) => renderToStaticMarkup(

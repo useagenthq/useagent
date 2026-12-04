@@ -1,7 +1,8 @@
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, getTableColumns, sql, type SQL } from "drizzle-orm";
 import { db, type Executor } from "../db/client";
-import { skillRevisions, skills, type SkillKind, type SkillSections } from "../db/schema";
+import { bots, schedules, skillRevisions, skills, type SkillKind, type SkillSections } from "../db/schema";
 import { syncSkillToContextIndex } from "../context/projector";
+import { isUuid } from "../util/uuid";
 import { formatSkillMarkdown, hashSkillContent, type SkillContent } from "./format";
 
 // ---------------------------------------------------------------------------
@@ -13,7 +14,19 @@ import { formatSkillMarkdown, hashSkillContent, type SkillContent } from "./form
 // ---------------------------------------------------------------------------
 
 export type SkillRecord = typeof skills.$inferSelect;
+export type SkillListRecord = Omit<SkillRecord, "sections">;
 export type SkillRevisionRecord = typeof skillRevisions.$inferSelect;
+
+const { sections: _sections, ...skillListColumns } = getTableColumns(skills);
+
+/** List views that never render instructions use this so Postgres does not read the sections column. */
+export function selectSkillList(where: SQL | undefined) {
+  return db
+    .select(skillListColumns)
+    .from(skills)
+    .where(where)
+    .orderBy(desc(skills.createdAt), desc(skills.id));
+}
 
 export interface SkillCatalogEntry {
   id: string;
@@ -201,12 +214,37 @@ export async function getSkillForOrg(
   orgId: string,
   id: string,
 ): Promise<SkillRecord | null> {
+  // A malformed id cannot match a row; answer not found without asking Postgres to cast it.
+  if (!isUuid(id)) return null;
   const [row] = await db
     .select()
     .from(skills)
     .where(and(eq(skills.id, id), eq(skills.orgId, orgId)))
     .limit(1);
   return row ?? null;
+}
+
+/** An enabled automation, or a bot routine (`bot` names its bot), that pins a skill. */
+export interface SkillPinHolder {
+  readonly name: string;
+  readonly bot: string | null;
+}
+
+/**
+ * The enabled automations and bot routines in this org that pin `skillId`,
+ * ordered by name. Deleting the skill would make every one of their firings
+ * fail with missing_skill_revision, so delete refuses while any exist.
+ */
+export async function enabledSchedulesPinningSkill(
+  orgId: string,
+  skillId: string,
+): Promise<SkillPinHolder[]> {
+  return db
+    .select({ name: schedules.name, bot: bots.name })
+    .from(schedules)
+    .leftJoin(bots, and(eq(bots.id, schedules.botId), eq(bots.orgId, schedules.orgId)))
+    .where(and(eq(schedules.orgId, orgId), eq(schedules.skillId, skillId), eq(schedules.enabled, true)))
+    .orderBy(schedules.name, schedules.id);
 }
 
 /**

@@ -18,7 +18,7 @@ import {
 } from "./provider";
 import { isSandboxProviderKind } from "./plugins";
 import { enabledSandboxProviders, readSandboxPreference } from "./preference";
-import { localPlugin, localProviderConfig } from "@useagent/sandbox-local";
+import { localPlugin, localProviderConfig, MACHINE_NOT_CONNECTED_MESSAGE, RUNNER_PREPARING_MESSAGE } from "@useagent/sandbox-local";
 import { getRunnerPolicy, localRunnersEnabled } from "../runners/policy";
 import { activeRunnerSeam } from "../runners/directory";
 import { withRunnerBridgeContext } from "../runners/bridge-context";
@@ -71,6 +71,7 @@ export interface SandboxBindingDeps {
   /** Test seam: the user's connected machine and the org's policy (default: this process's runner view). */
   readonly runners?: {
     readonly onlineForUser: (orgId: string, userId: string) => BoundRunner | null;
+    readonly preparingForUser?: (orgId: string, userId: string) => boolean;
     readonly runner: (runnerId: string) => BoundRunner | null;
     readonly policy: (orgId: string) => Promise<{ allowLocalExecution: boolean; allowLocalLogins: boolean }>;
     readonly refresh?: () => Promise<void>;
@@ -89,7 +90,13 @@ export interface BoundRunner {
 function runnerSeam(deps: SandboxBindingDeps): NonNullable<SandboxBindingDeps["runners"]> {
   if (deps.runners) return deps.runners;
   const seam = activeRunnerSeam();
-  return { onlineForUser: seam.onlineForUser, runner: seam.runner, policy: getRunnerPolicy, refresh: seam.refresh };
+  return {
+    onlineForUser: seam.onlineForUser,
+    preparingForUser: seam.preparingForUser,
+    runner: seam.runner,
+    policy: getRunnerPolicy,
+    refresh: seam.refresh,
+  };
 }
 
 function localBinding(runner: BoundRunner, logins: readonly string[], deps: SandboxBindingDeps): SandboxBinding {
@@ -111,8 +118,17 @@ export class MachineNotConnectedError extends Error {
   readonly code = "machine_not_connected" as const;
 
   constructor() {
-    super("This thread runs on your machine, which is not connected. Open the desktop app to connect it.");
+    super(MACHINE_NOT_CONNECTED_MESSAGE);
     this.name = "MachineNotConnectedError";
+  }
+}
+
+export class MachinePreparingError extends Error {
+  readonly code = "machine_preparing" as const;
+
+  constructor() {
+    super(RUNNER_PREPARING_MESSAGE);
+    this.name = "MachinePreparingError";
   }
 }
 
@@ -128,7 +144,10 @@ async function localRunnerBinding(
   const policy = await seam.policy(scope.orgId);
   if (!policy.allowLocalExecution) throw new LocalExecutionDisabledError();
   const runner = seam.onlineForUser(scope.orgId, scope.userId);
-  if (!runner) throw new MachineNotConnectedError();
+  if (!runner) {
+    if (seam.preparingForUser?.(scope.orgId, scope.userId)) throw new MachinePreparingError();
+    throw new MachineNotConnectedError();
+  }
   return localBinding(runner, policy.allowLocalLogins ? runner.logins : [], deps);
 }
 

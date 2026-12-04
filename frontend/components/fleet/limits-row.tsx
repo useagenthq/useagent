@@ -5,6 +5,7 @@ import { RiArrowDownSLine } from "@remixicon/react";
 import { AnimatePresence, motion } from "motion/react";
 import { NumberTicker } from "@/components/shared/number-ticker";
 import { modelStyle } from "@/components/shared/model-mark";
+import { BackendUnreachable } from "@/components/shared/backend-unreachable";
 import { cx } from "@/utils/cx";
 import { compactNumber, formatDuration } from "@/utils/format";
 import type { CapacityData, FleetData, MachineStats, ModelBurn } from "./fleet-data";
@@ -217,18 +218,33 @@ function CapacitySection({ capacity }: { capacity: CapacityData | null }) {
 export function LimitsRow({
   fleet,
   capacity,
+  loadFailed = false,
+  onRetry,
 }: {
   fleet: FleetData | null;
   capacity?: CapacityData | null;
+  loadFailed?: boolean;
+  onRetry?: () => void;
 }) {
+  const showFleet = !loadFailed || fleet != null;
+  const showSeparatorAfterError = loadFailed && (showFleet || capacity != null);
+
   return (
     <Panel>
-      <BurnSection fleet={fleet} />
-      <div className="my-4 h-px w-full bg-separator-border-strong" />
-      <MachineSection machine={fleet?.machine ?? null} />
+      {loadFailed ? <BackendUnreachable onRetry={onRetry} /> : null}
+      {showSeparatorAfterError ? (
+        <div className="my-4 h-px w-full bg-separator-border-strong" />
+      ) : null}
+      {showFleet ? (
+        <>
+          <BurnSection fleet={fleet} />
+          <div className="my-4 h-px w-full bg-separator-border-strong" />
+          <MachineSection machine={fleet?.machine ?? null} />
+        </>
+      ) : null}
       {capacity ? (
         <>
-          <div className="my-4 h-px w-full bg-separator-border-strong" />
+          {showFleet ? <div className="my-4 h-px w-full bg-separator-border-strong" /> : null}
           <CapacitySection capacity={capacity} />
         </>
       ) : null}

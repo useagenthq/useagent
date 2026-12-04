@@ -11,7 +11,7 @@ import {
   isActiveConnection,
   type ProviderConnectionMeta,
 } from "./provider-connections-data";
-import { relTime } from "./relative-time";
+import { relativeTime } from "@/utils/format";
 import { useCodexChatGptConnection } from "./use-codex-chatgpt-connection";
 
 /**
@@ -58,22 +58,20 @@ export function CodexChatGptPath({
             </ConnectionStatusChip>
           </div>
           <p className="mt-1 text-caption-1-regular text-text-tertiary">
-            Run Codex on your ChatGPT subscription. Sign-in stays on the server;
-            credentials never enter a sandbox.
+            Use your ChatGPT subscription with Codex while sign-in credentials stay on the server.
           </p>
           <div className="mt-1 flex flex-wrap items-center gap-2 text-caption-1-regular text-text-secondary">
             <span className="truncate">{codexAccountLabel(status, connection)}</span>
             {connection ? (
               <>
                 <span className="text-text-tertiary">·</span>
-                <span>Updated {relTime(connection.updatedAt)}</span>
+                <span>Updated {relativeTime(connection.updatedAt)}</span>
               </>
             ) : null}
           </div>
           {sandboxExecutionEnabled === false ? (
             <p className="mt-1 text-caption-1-regular text-status-yellow-text">
-              Codex is not enabled on this deployment; connecting the account does
-              not start runs by itself.
+              This server does not offer Codex, and signing in does not start any work.
             </p>
           ) : null}
         </div>
@@ -111,8 +109,7 @@ export function CodexChatGptPath({
           <div className="min-w-0">
             <p className="text-body-2-medium text-text-primary">Login pending</p>
             <p className="mt-1 text-caption-1-regular text-text-secondary">
-              Copy the code and finish sign-in on the OpenAI page. This panel
-              refreshes automatically.
+              Copy the code and finish signing in on the OpenAI page while this panel checks automatically.
             </p>
             {login.type === "chatgptDeviceCode" ? (
               <div className="mt-2 flex flex-wrap items-center gap-2">

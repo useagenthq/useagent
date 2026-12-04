@@ -318,6 +318,43 @@ describe("Codex app-server JSON-RPC transport", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  test("an error answer fails only its own request, not the status read sharing the client", async () => {
+    const root = await mkdtemp(join(tmpdir(), "useagent-codex-pool-"));
+    const child = new FakeAppServerProcess();
+    const pool = new ManagedCodexAppServerClientPool(
+      (input) => new CodexAppServerRpcClient({ ...input, spawnAppServer: () => child.asChild() }),
+      () => join(root, "scoped-home"),
+    );
+    const broker = createManagedCodexChatGptBroker(pool);
+    const scope = { orgId: "org-settings", userId: "user-signed-out" };
+
+    try {
+      const client = await pool.get(scope);
+      await initialize(child);
+
+      // Settings asks for the status and the usage limits at once, on this one client.
+      const status = broker.readStatus({ scope });
+      const limits = broker.readLimits({ scope });
+      await Bun.sleep(0);
+      const idOf = (method: string) => child.messages().find((message) => message.method === method)?.id;
+      const statusId = idOf("account/read");
+      const limitsId = idOf("account/rateLimits/read");
+      expect([typeof statusId, typeof limitsId]).toEqual(["number", "number"]);
+
+      // A signed-out app server refuses the limits read first, then answers the status read.
+      child.send(`{"id":${limitsId},"error":{"code":-32600,"message":"codex account authentication required to read rate limits"}}\n`);
+      await expect(limits).resolves.toBeNull();
+      child.send(`{"id":${statusId},"result":{"account":null,"requiresOpenaiAuth":true}}\n`);
+
+      await expect(status).resolves.toEqual({ account: null, requiresOpenaiAuth: true });
+      expect(child.kill).not.toHaveBeenCalled();
+      expect(await pool.get(scope)).toBe(client);
+      client.close();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   test("rejects pending requests when the child exits", async () => {
     const child = new FakeAppServerProcess();
     const onClose = mock(() => undefined);
@@ -336,7 +373,7 @@ describe("Codex app-server JSON-RPC transport", () => {
   });
 
   test("evicts a timed-out cached client and cleanly spawns a replacement", async () => {
-    const root = await mkdtemp(join(tmpdir(), "skynet-codex-pool-"));
+    const root = await mkdtemp(join(tmpdir(), "useagent-codex-pool-"));
     const children = [new FakeAppServerProcess(), new FakeAppServerProcess()];
     let spawnCount = 0;
     const pool = new ManagedCodexAppServerClientPool(
@@ -367,7 +404,7 @@ describe("Codex app-server JSON-RPC transport", () => {
   });
 
   test("shares one client per scope and creates its home with owner-only permissions", async () => {
-    const root = await mkdtemp(join(tmpdir(), "skynet-codex-pool-"));
+    const root = await mkdtemp(join(tmpdir(), "useagent-codex-pool-"));
     const child = new FakeAppServerProcess();
     let spawnCount = 0;
     const pool = new ManagedCodexAppServerClientPool(
@@ -395,7 +432,7 @@ describe("Codex app-server JSON-RPC transport", () => {
   });
 
   test("binds refresh handling to the current scope", async () => {
-    const root = await mkdtemp(join(tmpdir(), "skynet-codex-pool-"));
+    const root = await mkdtemp(join(tmpdir(), "useagent-codex-pool-"));
     const child = new FakeAppServerProcess();
     const scope = { orgId: "org-bound", userId: "user-bound" };
     const refreshTokens = mock(async (input: {
@@ -443,7 +480,7 @@ describe("Codex app-server JSON-RPC transport", () => {
   });
 
   test("contains failed login completion, closes only the affected client, and evicts it", async () => {
-    const root = await mkdtemp(join(tmpdir(), "skynet-codex-pool-"));
+    const root = await mkdtemp(join(tmpdir(), "useagent-codex-pool-"));
     const children = [
       new FakeAppServerProcess(),
       new FakeAppServerProcess(),
@@ -500,7 +537,7 @@ describe("Codex app-server JSON-RPC transport", () => {
   });
 
   test("closes an abandoned login from the client creation deadline and allows replacement", async () => {
-    const root = await mkdtemp(join(tmpdir(), "skynet-codex-pool-"));
+    const root = await mkdtemp(join(tmpdir(), "useagent-codex-pool-"));
     const children = [new FakeAppServerProcess(), new FakeAppServerProcess()];
     let spawnCount = 0;
     const pool = new ManagedCodexAppServerClientPool(
@@ -530,7 +567,7 @@ describe("Codex app-server JSON-RPC transport", () => {
   });
 
   test("cancelling login evicts only that scope and does not leak a rejection", async () => {
-    const root = await mkdtemp(join(tmpdir(), "skynet-codex-pool-"));
+    const root = await mkdtemp(join(tmpdir(), "useagent-codex-pool-"));
     const children = [
       new FakeAppServerProcess(),
       new FakeAppServerProcess(),
@@ -606,7 +643,7 @@ describe("Codex app-server JSON-RPC transport", () => {
   });
 
   test("terminal login failure evicts only that scope while successful login remains reusable", async () => {
-    const root = await mkdtemp(join(tmpdir(), "skynet-codex-pool-"));
+    const root = await mkdtemp(join(tmpdir(), "useagent-codex-pool-"));
     const children = [
       new FakeAppServerProcess(),
       new FakeAppServerProcess(),
@@ -651,7 +688,7 @@ describe("Codex app-server JSON-RPC transport", () => {
   });
 
   test("rejects excess scopes without evicting another user or starting another process", async () => {
-    const root = await mkdtemp(join(tmpdir(), "skynet-codex-pool-"));
+    const root = await mkdtemp(join(tmpdir(), "useagent-codex-pool-"));
     const children = [new FakeAppServerProcess(), new FakeAppServerProcess()];
     let spawnCount = 0;
     const pool = new ManagedCodexAppServerClientPool(
@@ -686,7 +723,7 @@ describe("Codex app-server JSON-RPC transport", () => {
   });
 
   test("keeps delimiter-like org and user IDs in distinct pool scopes", async () => {
-    const root = await mkdtemp(join(tmpdir(), "skynet-codex-pool-"));
+    const root = await mkdtemp(join(tmpdir(), "useagent-codex-pool-"));
     const children = [new FakeAppServerProcess(), new FakeAppServerProcess()];
     let spawnCount = 0;
     const pool = new ManagedCodexAppServerClientPool(

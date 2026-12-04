@@ -8,6 +8,16 @@ sidebar:
 Knowledge is what an organization wants an agent to be able to look up. It comes
 in two forms: discrete facts and conventions, and longer published documents.
 
+<div style={{ background: "#ffffff", border: "1px solid #ebebeb", borderRadius: "12px", padding: "12px", margin: "16px 0 8px" }}>
+  <img
+    src="/screenshots/knowledge-and-wiki.png"
+    alt="The Knowledge page with an upload area, search, and three saved records: a Release workflow wiki page and two reference documents."
+    style={{ display: "block", width: "100%", height: "auto" }}
+    width="1280"
+    height="800"
+  />
+</div>
+
 ## Knowledge
 
 `/knowledge` is a gallery of the facts and conventions UseAgent remembers across
@@ -18,16 +28,31 @@ searchable and revisioned:
 | --- | --- |
 | Search | `POST /api/knowledge/search` |
 | Ingest | `POST /api/knowledge/ingest` |
+| Upload files | `POST /api/knowledge/upload` |
 | List, edit, remove | `GET`, `PATCH`, `DELETE /api/knowledge` |
-| Documents | `GET`, `POST`, `PATCH /api/knowledge/documents` |
+| Documents | `GET`, `POST /api/knowledge/documents` |
 | Publish, archive, revisions | `.../documents/:id/publish`, `/archive`, `/revisions` |
+
+The list shows pinned records first, then the newest. It loads 200 records at a
+time: once every loaded row is showing, **Show older knowledge** adds the next
+ones.
+
+On `/knowledge`, **Drop documents here, or click to choose** uploads `.md`,
+`.txt`, and `.pdf` files through `POST /api/knowledge/upload`, up to 10 MB per
+file. A file goes to the folder being viewed or, when All is shown, the first
+folder option, falling back to Global; that folder sets the domain when the
+record is first stored. Adding the same file again is skipped, unless the
+distillation setup has changed since.
 
 An agent reaches the same material in a run through the knowledge gateway tools.
 
 ## Wiki
 
-`/wiki` lists published documents, and `/wiki/:id` shows one with a navigation
-rail. A wiki document is generated, not hand-written:
+`/wiki` lists published documents, most recently updated first, with a
+one-line preview of each. It loads 50 at a time: **Show older pages** adds the
+next ones. `/wiki/:id` shows one with a navigation rail, and opens any published
+document, including one not loaded in the list yet. A wiki document is
+generated, not hand-written:
 
 <Steps>
   <Step title="Point at a repository">

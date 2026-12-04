@@ -14,7 +14,7 @@ import {
   RiSpeedUpFill,
 } from "@remixicon/react";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
-import { type KeyboardEvent, useState } from "react";
+import { type KeyboardEvent, type Ref, useState } from "react";
 import { CloseButton } from "@/components/base/buttons/close-button";
 import { Dropdown, DropdownPopover, DropdownTrigger } from "@/components/base/dropdown/dropdown";
 import { ADD_MENU_ROW, AddMenuDivider, RowText } from "@/components/chat/composer-add-menu";
@@ -183,6 +183,8 @@ export interface ComposerAttachment {
   progress?: number;
   /** useAgent: the upload did not land; the warning mark stands where the ring was. */
   failed?: boolean;
+  /** useAgent: why it did not land, worded to follow the name ("is empty"). */
+  failedReason?: string;
 }
 
 export interface ComposerAttachmentTileProps {
@@ -235,14 +237,14 @@ export function ComposerAttachmentTile({
   onRemove,
   className,
 }: ComposerAttachmentTileProps) {
-  const { name, kind, src, progress, failed = false } = attachment;
+  const { name, kind, src, progress, failed = false, failedReason } = attachment;
   const uploading = !failed && progress !== undefined;
   const icon = KIND_ICONS[kind];
   return (
     <div
       data-attachment-kind={kind}
       data-status={failed ? "error" : uploading ? "uploading" : "ready"}
-      title={name}
+      title={failed && failedReason ? `${name} ${failedReason}` : name}
       className={cx("relative size-16 shrink-0", className)}
     >
       <div className="relative flex size-full flex-col items-center justify-center gap-1 overflow-hidden rounded-xl border border-composer-panel-tile-border bg-background-secondary-default">
@@ -262,7 +264,7 @@ export function ComposerAttachmentTile({
         {failed && (
           <span
             role="img"
-            aria-label="Upload failed"
+            aria-label={failedReason ? `Upload failed: ${name} ${failedReason}` : "Upload failed"}
             className="absolute inset-0 flex items-center justify-center bg-background-primary-default/75"
           >
             <RiErrorWarningLine aria-hidden className="size-5 text-text-error-primary" />
@@ -341,20 +343,25 @@ export function ComposerAttachmentStrip({
 export function ComposerAddButton({
   open,
   onToggle,
+  controls,
   className,
+  ref,
   "aria-label": label,
 }: {
   open: boolean;
   onToggle: () => void;
+  controls?: string;
   className?: string;
+  ref?: Ref<HTMLButtonElement>;
   "aria-label": string;
 }) {
   return (
     <button
+      ref={ref}
       type="button"
       aria-label={label}
-      aria-haspopup="menu"
       aria-expanded={open}
+      aria-controls={open ? controls : undefined}
       onClick={onToggle}
       className={cx(
         "button-press-motion flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-composer-panel-add-background text-text-primary hover:bg-composer-panel-add-hover-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring",

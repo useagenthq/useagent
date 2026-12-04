@@ -1,0 +1,217 @@
+/* Sakura cherry-blossom light ramp and un-layered token overlay. See
+ * app/globals.css above the theme imports for the shared cascade explanation. */
+
+@layer base {
+
+  .sakura {
+    /* -------------------------------------------------------------------
+     * Sakura - cherry-blossom LIGHT theme.
+     * (adapted from the t3themes "Sakura" OKLCH reference palette, light
+     * variant; the source also ships a plum-night dark variant, unused)
+     *
+     * Unlike Aura/Harbor this is a LIGHT-scheme sibling of the `:root`
+     * ramp: the slot orientation (light canvas, dark text) already matches
+     * `:root`, so this block only overrides what carries the personality -
+     * blush-tinted neutrals, the blue ramp repurposed as the rose accent
+     * (primary + information + links read the blue ramp), the error/warning
+     * anchors - plus the few slots whose stop mapping differs from `:root`.
+     * Everything not set here deliberately inherits the `:root` light
+     * values, which resolve through these ramps where they chain via
+     * var(). No `color-scheme` pin: the un-layered `html` rule already
+     * resolves light for non-dark theme classes. Hex in comments is the
+     * sRGB value each HSL triple encodes.
+     * ------------------------------------------------------------------- */
+    --brand-orbit: 334.15 50.2% 48.04%; /* #b83d72 rose accent */
+
+    --neutral-0: 0 0% 100%;
+    --neutral-50: 340 60% 98.04%; /* #fdf7f9 raised blush */
+    --neutral-100: 345 50% 96.86%; /* #fbf3f5 canvas */
+    --neutral-200: 343.64 37.93% 94.31%; /* #f6ebee */
+    --neutral-300: 336.43 32.56% 83.14%; /* #e2c6d1 */
+    --neutral-400: 335.68 17.7% 59.02%; /* #a98493 */
+    --neutral-500: 335 15% 47.06%; /* #8a6675 muted text */
+    --neutral-600: 333.8 15.5% 38.67%; /* #725361 */
+    --neutral-700: 333.64 16.9% 31.96%; /* #5f4450 */
+    --neutral-800: 333.43 18.73% 26.56%; /* #503742 */
+    --neutral-900: 332.65 20.67% 23.42%; /* #482f3b */
+    --neutral-950: 332.5 21.82% 21.57%; /* #432b36 text (deep plum) */
+
+    --neutral-alpha-24: 335.68 17.7% 59.02% / 24%;
+    --neutral-alpha-16: 335.68 17.7% 59.02% / 16%;
+    --neutral-alpha-10: 335.68 17.7% 59.02% / 10%;
+
+    /* Blue ramp repurposed as the rose accent, as a full light 50->950
+       ladder so `:root`'s light stop mappings (base -> 500, pastels ->
+       200/100/50) re-tint without remapping. */
+    --blue-950: 333.72 57.45% 19.59%; /* #4f152e */
+    --blue-900: 333.16 58.26% 24.76%; /* #641a3b */
+    --blue-800: 332.7 59.07% 30.08%; /* #7a1f49 */
+    --blue-700: 332.82 56.92% 35.78%; /* #8f2756 */
+    --blue-600: 333.33 52.95% 41.84%; /* #a33264 */
+    --blue-500: 334.15 50.2% 48.04%; /* #b83d72 rose accent (primary) */
+    --blue-400: 335.2 55.06% 57.21%; /* #ce5687 */
+    --blue-300: 337.9 59.95% 69.72%; /* #e083a6 */
+    --blue-200: 338.79 72.07% 82.48%; /* #f3b2c9 */
+    --blue-100: 338.88 81.9% 90.08%; /* #fad1e0 */
+    --blue-50: 339.82 87.04% 96.14%; /* #feedf2 */
+
+    --blue-alpha-24: 334.15 50.2% 48.04% / 24%;
+    --blue-alpha-16: 334.15 50.2% 48.04% / 16%;
+    --blue-alpha-10: 334.15 50.2% 48.04% / 10%;
+
+    --red-600: 335.65 100% 43.38%; /* #dd005a */
+    --red-500: 334.9 93.73% 50%; /* #f7086c error */
+    --red-400: 343.05 94.38% 68.09%; /* #fa618c */
+
+    --red-alpha-24: 334.9 93.73% 50% / 24%;
+    --red-alpha-16: 334.9 93.73% 50% / 16%;
+    --red-alpha-10: 334.9 93.73% 50% / 10%;
+
+    --orange-600: 35.13 91.18% 45.68%; /* #df870a */
+    --orange-500: 37.69 92.13% 50.2%; /* #f59e0b warning (amber) */
+    --orange-400: 36.93 100% 63.64%; /* #ffb846 */
+
+    --orange-alpha-24: 37.69 92.13% 50.2% / 24%;
+    --orange-alpha-16: 37.69 92.13% 50.2% / 16%;
+    --orange-alpha-10: 37.69 92.13% 50.2% / 10%;
+
+    /* Slot deltas vs `:root` (same orientation, different stop values). */
+    --bg-white-0: var(--neutral-50); /* blush card surface, not pure white */
+    --stroke-soft-200: 340 35.59% 88.43%; /* #ecd7de - Sakura hairline */
+    --overlay: 332.5 21.82% 21.57% / 24%; /* #432b36 plum scrim */
+  }
+}
+
+.sakura {
+  /* LIGHT theme: same orientation as theme.css's `:root`, so this block
+   * re-tints the light recipes through Sakura's blush AlignUI ramps instead
+   * of mirroring `.dark`. Slots identical to the light defaults (status
+   * chips, calendar events, light shadows, danger gradients - Tailwind's red
+   * is within a hair of Sakura's error) are deliberately NOT repeated here.
+   *
+   * Accent ramp -> Sakura rose. The AlignUI blue ramp above is already a
+   * light 50->950 ladder, so it maps 1:1 (500 = #b83d72 primary base). */
+  --color-accent-50:  hsl(var(--blue-50));
+  --color-accent-100: hsl(var(--blue-100));
+  --color-accent-200: hsl(var(--blue-200));
+  --color-accent-300: hsl(var(--blue-300));
+  --color-accent-400: hsl(var(--blue-400));
+  --color-accent-500: hsl(var(--blue-500));
+  --color-accent-600: hsl(var(--blue-600));
+  --color-accent-700: hsl(var(--blue-700));
+  --color-accent-800: hsl(var(--blue-800));
+  --color-accent-900: hsl(var(--blue-900));
+  --color-accent-950: hsl(var(--blue-950));
+
+  /* Foreground */
+  --color-foreground-full:            hsl(var(--neutral-0));
+  --color-foreground-icon-primary:    hsl(var(--neutral-950));
+  --color-foreground-icon-hover:      hsl(var(--neutral-950));
+  --color-foreground-icon-error:      hsl(var(--red-600));
+  --color-foreground-icon-tertiary:   hsl(var(--neutral-400));
+  --color-foreground-icon-quaternary: hsl(var(--neutral-300));
+  --color-foreground-icon-disabled:   hsl(var(--neutral-300));
+  --color-foreground-disabled:        hsl(var(--neutral-400));
+  --color-foreground-disabled-danger: hsl(var(--red-300));
+  --color-input-disabled-foreground:  hsl(var(--neutral-300));
+  --color-icon-button-disabled-foreground: hsl(var(--neutral-300));
+  --color-button-primary-disabled-foreground: hsl(var(--neutral-400));
+
+  /* Text */
+  --color-text-primary:   hsl(var(--neutral-950));
+  --color-text-secondary: hsl(var(--neutral-500));
+  --color-text-tertiary:  hsl(var(--neutral-400));
+  --color-text-disabled:  hsl(var(--neutral-300));
+  --color-text-error-primary: hsl(var(--red-500));
+  --color-input-disabled-text: hsl(var(--neutral-300));
+
+  /* Background */
+  --color-background-full:              hsl(var(--neutral-50));
+  --color-background-primary-default:   hsl(var(--neutral-50));
+  --color-background-inner-default:     hsl(var(--neutral-50));
+  --color-background-primary-hover:     hsl(var(--neutral-100));
+  --color-background-primary-active:    hsl(var(--neutral-200));
+  --color-background-primary-disabled:  hsl(var(--neutral-100));
+  --color-input-disabled-background:    hsl(var(--neutral-100));
+  --color-switch-off-chip-start:        hsl(var(--neutral-0));
+  --color-switch-off-chip-end:          hsl(var(--neutral-100));
+  --color-background-secondary-default: hsl(var(--neutral-100));
+  --color-background-secondary-hover:   hsl(var(--neutral-200));
+  --color-background-tertiary-default:  hsl(var(--neutral-200));
+  --color-background-tertiary-hover:    hsl(var(--neutral-300));
+  --color-background-tertiary-error:    hsl(var(--red-100));
+  --color-background-quaternary-default: hsl(var(--neutral-300));
+  --color-background-quaternary-hover:   hsl(var(--neutral-400));
+  --color-background-recent-hire-role:  hsl(var(--neutral-100));
+  --color-avatar-neutral-background:    hsl(var(--neutral-300));
+  --color-file-upload-icon-background:  hsl(var(--neutral-300));
+  --color-file-upload-icon-foreground:  hsl(var(--neutral-400));
+  --color-file-upload-icon-foreground-hover: hsl(var(--neutral-500));
+  --color-stat-card-icon-background:    hsl(var(--neutral-0));
+  --color-segmented-control-background:          hsl(var(--neutral-100));
+  --color-segmented-control-selected-background: hsl(var(--neutral-0));
+  --color-theme-toggle-sidebar-background:       hsl(var(--neutral-200));
+  --color-theme-toggle-sidebar-selected-background: hsl(var(--neutral-0));
+  --color-ai-chat-composer-add-background:       hsl(var(--neutral-100));
+  --color-ai-chat-composer-add-hover-background: hsl(var(--neutral-200));
+  --color-composer-panel-tab-background:         hsl(var(--neutral-200));
+  --color-composer-panel-add-background:         hsl(var(--neutral-200));
+  --color-composer-panel-add-hover-background:   hsl(var(--neutral-300));
+  --color-composer-panel-tile-border:            hsl(var(--neutral-200));
+  --color-agent-progress-ring:                   hsl(var(--neutral-700));
+  --color-questionnaire-key-background:          hsl(var(--neutral-100));
+  --color-questionnaire-key-hover-background:    hsl(var(--neutral-200));
+  --color-button-ghost-background:               transparent;
+  --color-button-ghost-hover:                    color-mix(in srgb, var(--color-text-primary) 12%, transparent);
+  --color-button-ghost-active:                   color-mix(in srgb, var(--color-text-primary) 20%, transparent);
+  --color-button-ghost-disabled:                 transparent;
+  --color-button-ghost-foreground:               var(--color-text-secondary);
+  --color-button-ghost-disabled-foreground:      var(--color-text-disabled);
+  --color-dropdown-item-hover-background:        hsl(var(--neutral-100));
+  --color-kbd-background:                        hsl(var(--neutral-300));
+  --color-kbd-foreground:                        hsl(var(--neutral-500));
+  --color-docs-code-background:                  var(--color-background-primary-default);
+  --color-docs-install-rail:                     var(--color-border-button-default);
+
+  /* Badges */
+  --color-badge-neutral-background: hsl(var(--neutral-200));
+  --color-team-menu-count-background: hsl(var(--neutral-200));
+  --color-team-menu-count-foreground: hsl(var(--neutral-500));
+
+  /* Information disc re-tints to the rose accent; success/error keep
+   * theme.css's light lime/rose pastels, already at home on blush. */
+  --color-notification-information-background: hsl(var(--blue-100));
+  --color-notification-information-foreground: hsl(var(--blue-600));
+  --color-notification-center-background:      hsl(var(--neutral-0));
+
+  /* Borders and separators */
+  --color-border-button-default:   hsl(var(--neutral-200));
+  --color-border-button-hover:     hsl(var(--neutral-300));
+  --color-border-button-active:    hsl(var(--neutral-400));
+  --color-border-button-white:     hsl(var(--neutral-0));
+  --color-border-error-default:    hsl(var(--red-500));
+  --color-border-checkbox-default: hsl(var(--neutral-300));
+  --color-border-checkbox-hover:   hsl(var(--neutral-400));
+  --color-border-checkbox-active:  hsl(var(--neutral-400));
+  --color-border-component-detail-container: hsl(var(--neutral-200));
+  --color-border-ai-profile-card:  hsl(var(--neutral-200));
+  --color-border-table:            hsl(var(--neutral-200));
+  --color-border-button-group:     hsl(var(--neutral-200));
+  --color-border-sidebar-profile-hover: hsl(var(--neutral-300));
+  --color-separator-border:        hsl(var(--neutral-200));
+  --color-separator-border-strong: hsl(var(--neutral-200));
+
+  --color-pill-tab-blue-hover-background: hsl(var(--neutral-100));
+
+  /* Disabled primary CTA keeps the light recipe, tinted blush. */
+  --gradient-button-primary-disabled: linear-gradient(
+    180deg,
+    hsl(var(--neutral-200)) 0%,
+    hsl(var(--neutral-300)) 100%
+  );
+
+  /* Charts */
+  --color-chart-track:   hsl(var(--neutral-200));
+  --color-chart-cursor:  hsl(var(--neutral-300));
+  --color-chart-neutral: hsl(var(--neutral-300));
+}

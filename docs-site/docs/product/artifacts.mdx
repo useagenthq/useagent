@@ -9,11 +9,26 @@ Artifacts are the outputs a run leaves behind. Some are static media; some are
 editable documents with revisions. `/artifacts` is the hub; a run's own artifacts
 also stream into the [session view](/product/session-view).
 
+<div style={{ background: "#ffffff", border: "1px solid #ebebeb", borderRadius: "12px", padding: "12px", margin: "16px 0 8px" }}>
+  <img
+    src="/screenshots/artifacts.png"
+    alt="The Artifacts page listing two files published by agent runs, with their workspace paths, sizes, source runs and dates, and filters for Files, Docs and Media."
+    style={{ display: "block", width: "100%", height: "auto" }}
+    width="1280"
+    height="800"
+  />
+</div>
+
 ## The hub
 
 `/artifacts` lists files and outputs from every run, and `/agent/artifacts`
 streams them live filtered to a run. Opening one at `/agent/artifacts/:id` shows
 its detail and, for a workpiece, an inline editor.
+
+The hub shows the newest 100 files first. **Show older files** under the list
+loads the next 100, as many times as there are more. Older files stay listed
+while new ones arrive at the top, and the type filter applies to every file
+loaded so far.
 
 | Operation | Endpoint |
 | --- | --- |
@@ -21,7 +36,7 @@ its detail and, for a workpiece, an inline editor.
 | Fetch, content | `GET /api/artifacts/:id`, `/:id/content` |
 | Preview | `GET /api/artifacts/:id/preview` |
 | Workpiece, export | `/:id/workpiece`, `/:id/workpiece/export` |
-| Archive a run's artifacts | `POST /api/artifacts/runs/:runId/archive` |
+| Archive a run's artifacts | `GET /api/artifacts/runs/:runId/archive` |
 
 ## Workpieces
 

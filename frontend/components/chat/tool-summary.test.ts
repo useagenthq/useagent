@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { listingEntryCount, summarizeToolStep, unwrapToolOutput } from "./tool-summary";
 import type { ApiStep } from "./types";
+import { LEGACY_TOOL_SERVER_IDS } from "@useagent/agent-harness/canonical";
 
 function step(over: Partial<ApiStep> & { code?: Record<string, unknown> }): ApiStep {
   const { code, ...rest } = over;
@@ -47,6 +48,26 @@ describe("unwrapToolOutput", () => {
     expect(unwrapToolOutput(JSON.stringify({ ok: true, count: 3 }))).toBeNull();
     expect(unwrapToolOutput("")).toBeNull();
     expect(unwrapToolOutput(null)).toBeNull();
+  });
+
+  test("plain text that starts with a bracket passes through", () => {
+    const commit = "[main 1a2b3c4] Show bracket lines\n 1 file changed, 2 insertions(+)";
+    expect(unwrapToolOutput(commit)).toBe(commit);
+    expect(unwrapToolOutput("[INFO] Starting server\n[INFO] Ready on :3000")).toBe(
+      "[INFO] Starting server\n[INFO] Ready on :3000",
+    );
+    expect(unwrapToolOutput("[1/4] Resolving packages...")).toBe("[1/4] Resolving packages...");
+    expect(unwrapToolOutput("{ build: ok }")).toBe("{ build: ok }");
+  });
+
+  test("text carrying ANSI color sequences passes through untouched", () => {
+    const colored = "\u001b[31merror\u001b[0m: build failed";
+    expect(unwrapToolOutput(colored)).toBe(colored);
+  });
+
+  test("a cut-off JSON payload with no readable text still shows nothing", () => {
+    expect(unwrapToolOutput('[{"type":"image","data":"iVBORw0KGgo')).toBeNull();
+    expect(unwrapToolOutput('{"count": 3, "items": [1, 2')).toBeNull();
   });
 
   test("a result cut off mid-JSON by the engine's length cap still yields its text", () => {
@@ -182,7 +203,7 @@ describe("summarizeToolStep", () => {
     expect(namespaced.label).toBe("Activated playbook: design-taste");
     const legacy = summarizeToolStep(
       step({
-        code: { tool: "skynet-knowledge_memory_read", input: { memoryRef: "tencent:l1:1" } },
+        code: { tool: `${LEGACY_TOOL_SERVER_IDS.gateway}_memory_read`, input: { memoryRef: "tencent:l1:1" } },
       }),
     );
     expect(legacy.label).toBe("Recalled memory");
@@ -210,7 +231,7 @@ describe("summarizeToolStep", () => {
     const boot = summarizeToolStep(
       step({ kind: "task", chip: "codex", label: "Creating sandbox" }),
     );
-    expect(boot.label).toBe("Sandbox");
+    expect(boot.label).toBe("Starting up");
     expect(boot.detail).toBe("Creating sandbox");
   });
 

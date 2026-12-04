@@ -11,6 +11,7 @@ import {
   BLUEPRINT_DEFAULT_LIMIT,
   BLUEPRINT_MAX_LIMIT,
 } from "./blueprint-tool-catalog";
+import { isUuid } from "../../util/uuid";
 
 const BLUEPRINT_TAG = "blueprint";
 const MAX_BLUEPRINT_PREVIEW_CHARS = 8_000;
@@ -45,10 +46,6 @@ function cleanVersion(value: unknown): number | undefined {
   return typeof value === "number" && Number.isInteger(value) && value > 0
     ? value
     : undefined;
-}
-
-function isUuid(value: string): boolean {
-  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
 }
 
 function boundedLimit(value: unknown): number {

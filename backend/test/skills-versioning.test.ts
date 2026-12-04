@@ -1,3 +1,4 @@
+import { PLATFORM_EVENT_LANES } from "@useagent/agent-harness/canonical";
 import { describe, expect, test } from "bun:test";
 import { and, eq } from "drizzle-orm";
 import { db } from "../src/db/client";
@@ -174,7 +175,7 @@ describe("skill revisions + versioning", () => {
         );
       return r ?? null;
     });
-    expect(row.provider).toBe("skynet");
+    expect(row.provider).toBe(PLATFORM_EVENT_LANES.platform);
 
     // …and replays on the SSE stream as a native frame carrying metadata ONLY.
     const res = await fetchApi(`/api/runs/${runId}/events`, { cookies: s.cookies });
@@ -442,5 +443,48 @@ describe("skill revisions + versioning", () => {
       body: { prompt: "x" },
     });
     expect(cross.status).toBe(404);
+  });
+
+  test("POST /api/skills/:id/run explains an unavailable model provider", async () => {
+    const s = await createOrgSession("skill-run-provider");
+    const skill = await createSkill(s.cookies, {
+      name: `Provider ${uid()}`,
+      description: "d",
+      tags: [],
+      sections: sections(["a"], ["b"], ["c"]),
+    });
+    // The preload marks every provider healthy; only the selected model's
+    // provider (Anthropic) is made unhealthy here.
+    const previous = process.env.PROVIDER_HEALTH_ANTHROPIC;
+
+    try {
+      process.env.PROVIDER_HEALTH_ANTHROPIC = "401";
+
+      const ran = await json<{
+        error: string;
+        engine: string;
+        model: string;
+        message: string;
+      }>(`/api/skills/${skill.id}/run`, {
+        method: "POST",
+        cookies: s.cookies,
+        body: {
+          prompt: "run via skill endpoint",
+          engine: "opencode",
+          model: "claude-opus-5",
+        },
+      });
+      expect(ran.status).toBe(403);
+      expect(ran.body).toMatchObject({
+        error: "model_provider_not_ready",
+        engine: "opencode",
+        model: "claude-opus-5",
+        message:
+          "Anthropic cannot run claude-opus-5. Check provider credentials and billing in Settings, then retry.",
+      });
+    } finally {
+      if (previous === undefined) delete process.env.PROVIDER_HEALTH_ANTHROPIC;
+      else process.env.PROVIDER_HEALTH_ANTHROPIC = previous;
+    }
   });
 });

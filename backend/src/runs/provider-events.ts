@@ -119,6 +119,7 @@ async function persistWithRetry(inputs: readonly ProviderEventInput[], seq: RunS
       console.warn(
         `[provider-events] capture attempt ${attempt + 1} failed (${inputs[0]?.eventType}); retrying in ${delay}ms:`,
         errorMessage(err),
+        `run=${inputs[0]?.runId} event=${inputs[0]?.id}`,
       );
       await new Promise((r) => setTimeout(r, delay));
     }
@@ -275,8 +276,8 @@ export function recordProviderEvents(
       // The chain must stay resolved (a rejected link stalls the run's later captures), so
       // failures are logged, not thrown. `critical` raises the level so an authoritative frame
       // (a command catalog) fails VISIBLY instead of being silently dropped.
-      if (opts.critical) console.error(`[provider-events] CRITICAL capture failed (${input.eventType}):`, msg);
-      else console.warn("[provider-events] capture failed:", msg);
+      if (opts.critical) console.error(`[provider-events] CRITICAL capture failed (${input.eventType}):`, msg, `run=${input.runId} event=${input.id}`);
+      else console.warn("[provider-events] capture failed:", msg, `run=${input.runId} event=${input.id}`);
       // A required capture hands its failure to the caller, who retries or fails the run.
       // Anything else is a LOST frame: record it so the run seals degraded, never complete.
       if (!opts.required && !fence) noteCaptureLoss(input, msg);
@@ -319,6 +320,7 @@ export function recordProviderEventIfAbsent(
     console.error(
       `[provider-events] CRITICAL immutable capture failed (${input.eventType}):`,
       errorMessage(err),
+      `run=${input.runId} event=${input.id}`,
     );
   });
   entry.chain = done;

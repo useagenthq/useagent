@@ -11,9 +11,12 @@ import {
   engineReadiness,
   modelProviderReadyForEngine,
   modelProviderReadinessErrorBody,
+  modelNotAllowedBody,
+  modelRefusalFor,
   persistedEngineModelReadyForDispatch,
   readyUserFacingEngines,
   resolveAcceptedEngine,
+  replyModelRefusalFor,
 } from "./engine-readiness";
 
 const PROD = {
@@ -231,6 +234,249 @@ describe("engine readiness advertisement", () => {
     ]);
   });
 
+  test("a model refusal lists the allowed models for its engine", async () => {
+    const body = await modelNotAllowedBody("chat", "unknown/model", null, PROD);
+
+    expect(body).toEqual({
+      error: "model_not_allowed",
+      engine: "chat",
+      model: "unknown/model",
+      message: "unknown/model is not offered for Chat. Pick one of the listed models.",
+      models: [
+        "anthropic/claude-sonnet-5",
+        "anthropic/claude-opus-4.8",
+        "anthropic/claude-haiku-4.5",
+        "z-ai/glm-5.2",
+      ],
+    });
+  });
+
+  test("a model refusal filters the catalog for the caller's account", async () => {
+    const env = { ...PROD, PROVIDER_ACCOUNTS: "openrouter:owner@example.com" };
+    const body = await modelNotAllowedBody("chat", "unknown/model", "owner@example.com", env);
+
+    expect(body.models).toEqual([
+      "anthropic/claude-sonnet-5",
+      "anthropic/claude-opus-4.8",
+      "anthropic/claude-haiku-4.5",
+      "z-ai/glm-5.2",
+    ]);
+  });
+
+  test("a refusal lists nobody's catalog when the account lookup fails", async () => {
+    const env = { ...PROD, PROVIDER_ACCOUNTS: "anthropic:owner@example.com" };
+    const body = await modelRefusalFor("daytona", "unknown/model", "owner", env, async () => {
+      throw new Error("database unavailable");
+    });
+
+    expect(body?.models).toEqual([
+      "openai/gpt-5.6-sol",
+      "openai/gpt-5.6-luna",
+      "openai/gpt-5.6-terra",
+      "moonshotai/kimi-k3",
+      "deepseek/deepseek-v4-flash",
+      "google/gemini-3.7-flash",
+    ]);
+  });
+
+  test("a restricted model is refused when the account lookup fails", async () => {
+    const env = { ...PROD, PROVIDER_ACCOUNTS: "anthropic:owner@example.com" };
+    const body = await modelRefusalFor("daytona", "claude-opus-5", "owner", env, async () => {
+      throw new Error("database unavailable");
+    });
+
+    expect(body?.error).toBe("model_not_allowed");
+    expect(body?.models).not.toContain("claude-opus-5");
+  });
+
+  test("an unrestricted model is admitted without reading the account", async () => {
+    const env = { ...PROD, PROVIDER_ACCOUNTS: "anthropic:owner@example.com" };
+    let calls = 0;
+    const emailOf = async () => {
+      calls += 1;
+      throw new Error("database unavailable");
+    };
+
+    expect(await modelRefusalFor("daytona", "openai/gpt-5.6-sol", "owner", env, emailOf)).toBeNull();
+    expect(await replyModelRefusalFor("daytona", "openai/gpt-5.6-sol", null, "owner", env, emailOf)).toBeNull();
+    expect(calls).toBe(0);
+  });
+
+  test("a restricted provider is refused and omitted for an unlisted account", async () => {
+    const env = { ...PROD, PROVIDER_ACCOUNTS: "anthropic:owner@example.com" };
+    let calls = 0;
+    const body = await modelRefusalFor("claude", "claude-opus-5", "other", env, async () => {
+      calls += 1;
+      return "other@example.com";
+    });
+
+    expect(calls).toBe(1);
+    expect(body).toEqual({
+      error: "model_not_allowed",
+      engine: "claude",
+      model: "claude-opus-5",
+      message: "claude-opus-5 is not offered for Claude Code. No model is offered for Claude Code right now.",
+      models: [],
+    });
+  });
+
+  test("a restricted provider admits a listed account", async () => {
+    const env = { ...PROD, PROVIDER_ACCOUNTS: "anthropic:owner@example.com" };
+
+    expect(await modelRefusalFor("claude", "claude-opus-5", "owner", env, async () => "owner@example.com")).toBeNull();
+  });
+
+  test("a model refusal lists models for a non-user-facing engine", async () => {
+    const body = await modelNotAllowedBody("daytona", "unknown/model", null, PROD);
+
+    expect(body.models).toEqual([
+      "claude-opus-5",
+      "claude-sonnet-5",
+      "claude-fable-5",
+      "claude-haiku-4-5",
+      "openai/gpt-5.6-sol",
+      "openai/gpt-5.6-luna",
+      "openai/gpt-5.6-terra",
+      "moonshotai/kimi-k3",
+      "deepseek/deepseek-v4-flash",
+      "google/gemini-3.7-flash",
+    ]);
+  });
+
+  test("a model refusal lists models for an engine that is configured but not ready", async () => {
+    const env = { ...PROD, ENABLED_ENGINES: "claude" };
+    const body = await modelNotAllowedBody(
+      "claude",
+      "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      null,
+      env,
+    );
+
+    expect(body).toEqual({
+      error: "model_not_allowed",
+      engine: "claude",
+      model: "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      message: "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx... is not offered for Claude Code. Pick one of the listed models.",
+      models: [
+        "claude-opus-5",
+        "claude-sonnet-5",
+        "claude-fable-5",
+        "claude-haiku-4-5",
+      ],
+    });
+  });
+
+  test("a model refusal appends an admitted inherited model once", async () => {
+    const body = await modelNotAllowedBody(
+      "claude",
+      "unknown/model",
+      null,
+      PROD,
+      ["retired-parent-model", "claude-opus-5", "retired-parent-model"],
+    );
+
+    expect(body).toEqual({
+      error: "model_not_allowed",
+      engine: "claude",
+      model: "unknown/model",
+      message: "unknown/model is not offered for Claude Code. Pick one of the listed models.",
+      models: [
+        "claude-opus-5",
+        "claude-sonnet-5",
+        "claude-fable-5",
+        "claude-haiku-4-5",
+        "retired-parent-model",
+      ],
+    });
+  });
+
+  test("a reply refusal filters a restricted parent model with the same account", async () => {
+    const env = {
+      ...PROD,
+      PROVIDER_ACCOUNTS: "anthropic:owner@example.com;openai:owner@example.com;openrouter:owner@example.com;cerebras:owner@example.com",
+    };
+    let calls = 0;
+    const body = await replyModelRefusalFor(
+      "opencode",
+      "unknown/model",
+      "cerebras/gemma-4-31b",
+      "other",
+      env,
+      async () => {
+        calls += 1;
+        return "other@example.com";
+      },
+    );
+
+    expect(calls).toBe(1);
+    expect(body).toEqual({
+      error: "model_not_allowed",
+      engine: "opencode",
+      model: "unknown/model",
+      message: "unknown/model is not offered for OpenCode. No model is offered for OpenCode right now.",
+      models: [],
+    });
+  });
+
+  test("a reply refusal lists an unrestricted retired parent model", async () => {
+    const body = await replyModelRefusalFor(
+      "opencode",
+      "unknown/model",
+      "cerebras/gemma-4-31b",
+      null,
+      PROD,
+    );
+
+    expect(body?.models).toEqual([
+      "claude-opus-5",
+      "claude-sonnet-5",
+      "claude-fable-5",
+      "claude-haiku-4-5",
+      "openai/gpt-5.6-sol",
+      "openai/gpt-5.6-luna",
+      "openai/gpt-5.6-terra",
+      "moonshotai/kimi-k3",
+      "deepseek/deepseek-v4-flash",
+      "google/gemini-3.7-flash",
+      "cerebras/qwen-3.8-27b",
+      "minimax/minimax-m3:free",
+      "dots-studio/dots-3-note-preview:free",
+      "nvidia/nemotron-3-super-120b-a12b:free",
+      "cerebras/gemma-4-31b",
+    ]);
+  });
+
+  test("a model refusal truncates its message by code point", async () => {
+    const model = "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx😀more";
+    const body = await modelNotAllowedBody("claude", model, null, PROD);
+
+    expect(body).toEqual({
+      error: "model_not_allowed",
+      engine: "claude",
+      model: "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx😀more",
+      message: "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx😀... is not offered for Claude Code. Pick one of the listed models.",
+      models: [
+        "claude-opus-5",
+        "claude-sonnet-5",
+        "claude-fable-5",
+        "claude-haiku-4-5",
+      ],
+    });
+  });
+
+  test("a model refusal does not direct the caller to an empty catalog", async () => {
+    const env = { ...PROD, PROVIDER_ACCOUNTS: "openrouter:owner@example.com" };
+    const body = await modelNotAllowedBody("chat", "unknown/model", "other@example.com", env);
+
+    expect(body).toEqual({
+      error: "model_not_allowed",
+      engine: "chat",
+      model: "unknown/model",
+      message: "unknown/model is not offered for Chat. No model is offered for Chat right now.",
+      models: [],
+    });
+  });
+
   test("explicit model switches cannot bypass provider readiness", () => {
     const env = {
       ...PROD,
@@ -300,6 +546,28 @@ describe("engine acceptance", () => {
     });
   });
 
+  test("a turned-off engine and Chat that is not set up say what to do", () => {
+    expect(resolveAcceptedEngine("codex", { ...PROD, ENABLED_ENGINES: "claude" })).toEqual({
+      ok: false,
+      status: 403,
+      error: "engine_not_enabled",
+      engine: "codex",
+      message:
+        "Codex is turned off on this server. Pick another engine, or ask whoever runs this server to turn it on.",
+    });
+    expect(resolveAcceptedEngine("chat", { ...PROD, ENABLED_ENGINES: "chat", CHAT: "off" })).toEqual({
+      ok: false,
+      status: 403,
+      error: "engine_not_ready",
+      engine: "chat",
+      reason: "not_proven",
+      provider: undefined,
+      providerHealth: undefined,
+      message:
+        "Chat is not set up on this server. Pick another engine, or ask whoever runs this server to set it up.",
+    });
+  });
+
   test("production explicit mock and not-ready Claude fail closed", () => {
     expect(resolveAcceptedEngine("mock", PROD)).toEqual({
       ok: false,
@@ -352,6 +620,87 @@ describe("readiness remedy text", () => {
       provider: "anthropic",
       message: "Claude Code is configured, but no Anthropic connection is verified. Connect an Anthropic key in Settings, then retry.",
     });
+  });
+
+  test("model provider errors describe known health without exposing health codes", () => {
+    const model = "rotated/model:free";
+    const base = {
+      ...PROD,
+      ENABLED_ENGINES: "opencode",
+      ENGINE_READINESS_OPENCODE: "verified",
+    };
+    const cases = [
+      {
+        env: base,
+        providerHealth: "not_proven",
+        message: "OpenRouter cannot run rotated/model:free. The OpenRouter connection has not been verified yet. Check provider credentials and billing in Settings, then retry.",
+      },
+      {
+        env: { ...base, PROVIDER_HEALTH_OPENROUTER: "insufficient_credit" },
+        providerHealth: "insufficient_credit",
+        message: "OpenRouter cannot run rotated/model:free. OpenRouter reports insufficient credits. Add credits or update the provider key in Settings, then retry.",
+      },
+      {
+        env: { ...base, PROVIDER_HEALTH_OPENROUTER: "401" },
+        providerHealth: "401",
+        message: "OpenRouter cannot run rotated/model:free. Check provider credentials and billing in Settings, then retry.",
+      },
+    ] as const;
+
+    for (const expected of cases) {
+      const body = modelProviderReadinessErrorBody("opencode", model, expected.env);
+      expect(body.message).toBe(expected.message);
+      expect(body.providerHealth).toBe(expected.providerHealth);
+      expect(body.message).not.toContain("(");
+      expect(body.message).not.toContain("not_proven");
+      expect(body.message).not.toContain("insufficient_credit");
+      expect(body.message).not.toContain("401");
+    }
+  });
+
+  test("unhealthy provider errors describe known health without exposing health codes", () => {
+    const base = {
+      ...PROD,
+      ENABLED_ENGINES: "claude",
+      ENGINE_READINESS_CLAUDE: "verified",
+    };
+    const cases = [
+      {
+        providerHealth: "401",
+        message: "Claude Code is configured, but Anthropic is unavailable. Check provider credentials and billing in Settings, then retry.",
+      },
+      {
+        providerHealth: "not_proven",
+        message: "Claude Code is configured, but Anthropic is unavailable. The Anthropic connection has not been verified yet. Check provider credentials and billing in Settings, then retry.",
+      },
+      {
+        providerHealth: "insufficient_credit",
+        message: "Claude Code is configured, but Anthropic reports insufficient credits. Add credits or update the provider key in Settings, then retry.",
+      },
+    ] as const;
+
+    for (const expected of cases) {
+      const env = { ...base, PROVIDER_HEALTH_ANTHROPIC: expected.providerHealth };
+      const readiness = engineReadiness("claude", env);
+      expect(readiness.reason).toBe("provider_unhealthy");
+      expect(readiness.message).toBe(expected.message);
+      expect(readiness.providerHealth).toBe(expected.providerHealth);
+      expect(readiness.message).not.toContain("(");
+      expect(readiness.message).not.toContain("not_proven");
+      expect(readiness.message).not.toContain("insufficient_credit");
+      expect(readiness.message).not.toContain("401");
+
+      const resolution = resolveAcceptedEngine("claude", env);
+      expect(resolution.ok).toBe(false);
+      if (resolution.ok) throw new Error("expected Claude to be rejected");
+      expect(resolution.reason).toBe("provider_unhealthy");
+      expect(resolution.message).toBe(expected.message);
+      expect(resolution.providerHealth).toBe(expected.providerHealth);
+      expect(resolution.message).not.toContain("(");
+      expect(resolution.message).not.toContain("not_proven");
+      expect(resolution.message).not.toContain("insufficient_credit");
+      expect(resolution.message).not.toContain("401");
+    }
   });
 });
 

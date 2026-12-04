@@ -2,9 +2,11 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import {
   Sandbox as E2BSandbox,
   SandboxNotFoundError as E2BSandboxNotFoundError,
+  type FilesystemWriteOpts,
   type SandboxInfo,
 } from "e2b";
 import { SandboxNotFoundError } from "@useagent/sandbox-contract";
+import { sandboxProviderConformance } from "@useagent/sandbox-contract/conformance";
 import {
   classifyCubeReadinessProbe,
   cubeReadinessProbeCommand,
@@ -13,6 +15,12 @@ import {
 } from "./provider";
 
 const originalEnv = { ...process.env };
+const originalE2BCreate = E2BSandbox.create;
+const originalE2BGetInfo = E2BSandbox.getInfo;
+const originalE2BConnect = E2BSandbox.connect;
+const originalE2BKill = E2BSandbox.kill;
+const originalE2BList = E2BSandbox.list;
+let conformanceFixtureRan = false;
 /** The control plane supplies the identity probe; these tests only need one that passes or one that checks root. */
 const ready = { identityPreflightCommand: "true" };
 const rootCheck = { identityPreflightCommand: 'test "$(id -u)" = "0"' };
@@ -27,7 +35,7 @@ function sandboxInfo(overrides: Partial<SandboxInfo> = {}): SandboxInfo {
     endAt: new Date(Date.now() + 60_000),
     envdVersion: "0.6.0",
     memoryMB: 8192,
-    metadata: { "skynet-run": "run-1" },
+    metadata: { "useagent-run": "run-1" },
     sandboxId: "cube-1",
     startedAt: new Date(),
     state: "running",
@@ -37,6 +45,7 @@ function sandboxInfo(overrides: Partial<SandboxInfo> = {}): SandboxInfo {
 }
 
 function fakeSandbox(options: {
+  id?: string;
   kill?: (pid: number) => Promise<boolean>;
   list?: () => Promise<Array<{ pid: number; envs: Record<string, string> }>>;
   onPtyCreate?: (options: unknown) => void;
@@ -44,8 +53,13 @@ function fakeSandbox(options: {
   ptyWait?: () => Promise<{ exitCode: number; error?: string; stdout: string; stderr: string }>;
   run?: (command: string, options?: unknown) => Promise<unknown>;
   setTimeout?: (timeoutMs: number) => Promise<void>;
-  write?: (path: string, data: string) => Promise<unknown>;
+  write?: (
+    path: string,
+    data: string,
+    options?: FilesystemWriteOpts,
+  ) => Promise<unknown>;
 } = {}): E2BSandbox {
+  const id = options.id ?? "cube-1";
   return {
     setTimeout: options.setTimeout ?? (async () => {}),
     commands: {
@@ -58,7 +72,7 @@ function fakeSandbox(options: {
       read: async () => new Uint8Array(),
       write: options.write ?? (async () => ({ path: "" })),
     },
-    getHost: (port: number) => `${port}-cube-1.sandbox.example.com`,
+    getHost: (port: number) => `${port}-${id}.sandbox.example.com`,
     pty: {
       create: async (ptyOptions: unknown) => {
         options.onPtyCreate?.(ptyOptions);
@@ -77,7 +91,7 @@ function fakeSandbox(options: {
       resize: async () => {},
       sendInput: options.ptySendInput ?? (async () => {}),
     },
-    sandboxId: "cube-1",
+    sandboxId: id,
     trafficAccessToken: "traffic-token",
   } as unknown as E2BSandbox;
 }
@@ -99,6 +113,81 @@ describe("Cube sandbox provider", () => {
     process.env.CUBE_API_URL = "https://cube-api.example.test";
     process.env.CUBE_SANDBOX_DOMAIN = "other-sandbox.example.test";
     expect(cubeSandboxProvider("fixture-key", ready).connectionFingerprint).not.toBe(identity);
+  });
+
+  describe("provider conformance", () => {
+    const conformanceSpies: Array<{ mockRestore(): void }> = [];
+
+    afterEach(() => {
+      for (const spy of conformanceSpies.splice(0).reverse()) spy.mockRestore();
+    });
+
+    sandboxProviderConformance("Cube", () => {
+      conformanceFixtureRan = true;
+      process.env.CUBE_API_URL = "http://127.0.0.1:3000";
+      process.env.CUBE_PROXY_SCHEME = "https";
+      process.env.CUBE_SANDBOX_DOMAIN = "sandbox.example.com";
+      process.env.CUBE_PROXY_PORT_HTTP = "443";
+      process.env.CUBE_READINESS_ATTEMPTS = "1";
+      const createdId = "cube-created-conformance";
+      const existingId = "cube-existing-conformance";
+      const created = fakeSandbox({ id: createdId });
+      const existing = fakeSandbox({ id: existingId });
+      const createdInfo = sandboxInfo({ sandboxId: createdId });
+      const existingInfo = sandboxInfo({ sandboxId: existingId, state: "paused" });
+      let hasNext = true;
+
+      const create = spyOn(E2BSandbox, "create").mockImplementation(async (template) => {
+        if (template !== "agent-template") throw new Error(`unexpected template: ${template}`);
+        return created;
+      });
+      conformanceSpies.push(create);
+      const getInfo = spyOn(E2BSandbox, "getInfo").mockImplementation(async (sandboxId) => {
+        if (sandboxId === createdId) return createdInfo;
+        if (sandboxId === existingId) return existingInfo;
+        throw new Error(`unexpected sandbox id: ${sandboxId}`);
+      });
+      conformanceSpies.push(getInfo);
+      const connect = spyOn(E2BSandbox, "connect").mockImplementation(async function <S extends typeof E2BSandbox>(
+        this: S,
+        sandboxId: string,
+      ): Promise<InstanceType<S>> {
+        if (sandboxId !== existingId) throw new Error(`unexpected sandbox id: ${sandboxId}`);
+        return existing as InstanceType<S>;
+      });
+      conformanceSpies.push(connect);
+      const kill = spyOn(E2BSandbox, "kill").mockImplementation(async (sandboxId) => {
+        throw new Error(`unexpected kill: ${sandboxId}`);
+      });
+      conformanceSpies.push(kill);
+      const list = spyOn(E2BSandbox, "list").mockReturnValue({
+        get hasNext() {
+          return hasNext;
+        },
+        nextItems: async () => {
+          hasNext = false;
+          return [createdInfo, existingInfo];
+        },
+      } as ReturnType<typeof E2BSandbox.list>);
+      conformanceSpies.push(list);
+
+      return {
+        provider: cubeSandboxProvider("fixture-key", ready),
+        createOptions: { snapshot: "agent-template" },
+        createdId,
+        existingId,
+        listedIds: [createdId, existingId],
+      };
+    });
+
+    test("restores Cube SDK methods after provider conformance", () => {
+      expect(conformanceFixtureRan).toBe(true);
+      expect(E2BSandbox.create).toBe(originalE2BCreate);
+      expect(E2BSandbox.getInfo).toBe(originalE2BGetInfo);
+      expect(E2BSandbox.connect).toBe(originalE2BConnect);
+      expect(E2BSandbox.kill).toBe(originalE2BKill);
+      expect(E2BSandbox.list).toBe(originalE2BList);
+    });
   });
 
   test("pins effective SDK fallbacks and rejects newly introduced ambient credentials or targets", async () => {
@@ -186,10 +275,10 @@ describe("Cube sandbox provider", () => {
     const handle = await cubeSandboxProvider("cube-key", ready).create({
       autoStopInterval: 15,
       envVars: {
-        BASH_ENV: "/tmp/skynet.env",
+        BASH_ENV: "/tmp/useagent.env",
         USEAGENT_PROVIDER_GATEWAY_URL: "http://gateway.internal",
       },
-      labels: { "skynet-run": "run-1" },
+      labels: { "useagent-run": "run-1" },
       snapshot: "agent-template",
     });
 
@@ -200,7 +289,7 @@ describe("Cube sandbox provider", () => {
         apiUrl: "http://127.0.0.1:3000",
         envs: { USEAGENT_PROVIDER_GATEWAY_URL: "http://gateway.internal" },
         lifecycle: { autoResume: true, onTimeout: "pause" },
-        metadata: { "skynet-run": "run-1" },
+        metadata: { "useagent-run": "run-1" },
         network: { allowPublicTraffic: false },
         secure: true,
         timeoutMs: 900_000,
@@ -311,6 +400,53 @@ describe("Cube sandbox provider", () => {
 
     create.mockRestore();
     getInfo.mockRestore();
+  });
+
+  test("passes an upload timeout to Cube in milliseconds", async () => {
+    const writes: Array<{ path: string; options: unknown }> = [];
+    const sandbox = fakeSandbox({
+      write: async (path, _data, options) => {
+        writes.push({ path, options });
+        return { path };
+      },
+    });
+    const create = spyOn(E2BSandbox, "create").mockResolvedValue(sandbox);
+    const getInfo = spyOn(E2BSandbox, "getInfo").mockResolvedValue(sandboxInfo());
+    try {
+      const handle = await cubeSandboxProvider("", ready).create({ snapshot: "agent-template" });
+      await handle.fs.uploadFile(Buffer.from("member file"), "/tmp/member.txt", 120);
+      expect(writes).toEqual([{
+        path: "/tmp/member.txt",
+        options: { requestTimeoutMs: 120_000, user: "root" },
+      }]);
+    } finally {
+      create.mockRestore();
+      getInfo.mockRestore();
+    }
+  });
+
+  test("keeps the Cube upload options unchanged without a timeout", async () => {
+    const writes: Array<{ path: string; options: unknown }> = [];
+    const sandbox = fakeSandbox({
+      write: async (path, _data, options) => {
+        writes.push({ path, options });
+        return { path };
+      },
+    });
+    const create = spyOn(E2BSandbox, "create").mockResolvedValue(sandbox);
+    const getInfo = spyOn(E2BSandbox, "getInfo").mockResolvedValue(sandboxInfo());
+    try {
+      const handle = await cubeSandboxProvider("", ready).create({ snapshot: "agent-template" });
+      await handle.fs.uploadFile(Buffer.from("member file"), "/tmp/member.txt");
+      expect(writes).toEqual([{
+        path: "/tmp/member.txt",
+        options: { user: "root" },
+      }]);
+      expect(writes[0]?.options).not.toHaveProperty("requestTimeoutMs");
+    } finally {
+      create.mockRestore();
+      getInfo.mockRestore();
+    }
   });
 
   test("preserves non-zero command output when the SDK throws", async () => {

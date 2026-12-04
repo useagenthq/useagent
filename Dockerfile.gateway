@@ -5,6 +5,7 @@ FROM ${BUN_IMAGE} AS dependencies
 WORKDIR /app
 
 COPY backend/package.json backend/bun.lock ./backend/
+COPY backend/patches ./backend/patches/
 COPY packages/agent-client/package.json ./packages/agent-client/
 COPY packages/agent-harness/package.json ./packages/agent-harness/
 COPY packages/artifact-formats/package.json ./packages/artifact-formats/

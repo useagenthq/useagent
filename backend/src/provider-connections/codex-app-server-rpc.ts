@@ -63,11 +63,14 @@ export class CodexAppServerRpcTransport {
     if (this.closed) throw new CodexAppServerAuthError("app_server_rejected");
     try {
       await this.initialized;
-      return await this.send(method, params);
     } catch (error) {
       this.close();
       throw error;
     }
+    // An error answer fails only its own request: the app server is still up and
+    // other requests on this shared client may be in flight. send() closes the
+    // client itself on a timeout or a broken pipe, and so does a child exit.
+    return this.send(method, params);
   }
 
   close(): void {

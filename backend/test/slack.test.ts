@@ -15,6 +15,7 @@ import {
   describe,
   expect,
   setDefaultTimeout,
+  spyOn,
   test,
 } from "bun:test";
 import { createHash, createHmac } from "node:crypto";
@@ -80,7 +81,11 @@ import {
 } from "../src/slack/workspaces";
 import { createOrgSession, fetchApi, json, uid, waitFor } from "./helpers";
 import { acceptConnectorRunCommand, acceptRunCommand, setRunAdmission } from "../src/commands";
-import { UploadScanError, setUploadScannerForTest } from "../src/uploads/scan";
+import {
+  UploadScanError,
+  UploadScannerUnavailableError,
+  setUploadScannerForTest,
+} from "../src/uploads/scan";
 
 // This DB-backed integration suite shares the CI Postgres service with the
 // full backend matrix. Keep its bounded async waits above Bun's 5s unit-test
@@ -569,7 +574,7 @@ describe("slack event → run", () => {
     // Prompt is cleaned (mention stripped) and scoped to the dev org.
     const run = await waitFor(async () => findRunByPrompt(`build ${marker}`));
     expect(run.prompt).toBe(`build ${marker}`);
-    expect(run.org_id).toBe("org-skynet-dev");
+    expect(run.org_id).toBe(DEV_ORG_ID);
     expect(run.parent_run_id).toBeNull();
     expect(run.thread_id).toBe(run.id); // a root run threads under itself
     const [persisted] = await db
@@ -1783,7 +1788,7 @@ describe("slack native stream and Block Kit fallback", () => {
     const search = (query: string, activityKind: string, output?: string) => ({
       source: "t3", activityKind, tool: "web_search", input: { query }, ...(output ? { output } : {}), error: false,
     });
-    await t.emit({ kind: "task", label: "Preparing context and runtime…", chip: "boot", code: { phase: "preparing" } });
+    await t.emit({ kind: "task", label: "Getting ready…", chip: "boot", code: { phase: "preparing" } });
     await t.emit({ kind: "task", label: "Waiting for provider activity…", chip: "runtime:claude", code: null });
     await t.emit({ kind: "command", label: "Update plan", chip: "plan", code: { source: "t3", activityKind: "turn.plan.updated", tool: "todowrite", input: { todos: [] } } });
     const first = await t.emit({ kind: "command", label: "Web search started", chip: "search", code: search("bun test timeout", "tool.started") });
@@ -1792,7 +1797,7 @@ describe("slack native stream and Block Kit fallback", () => {
     const live = await waitFor(async () => t.cards().find((c) => verbOf(c)) ?? null);
     expect(live).toMatchObject({ type: "task_card", task_id: "thread", title: "quiet steps", status: "in_progress" });
     expect(verbOf(live)).toBe("Searched the web");
-    expect(t.cards().some((c) => /Preparing|Waiting|plan|Context/.test(JSON.stringify(c)))).toBe(false);
+    expect(t.cards().some((c) => /Getting ready|Waiting|plan|Context/.test(JSON.stringify(c)))).toBe(false);
 
     t.end();
     await finalizeRun(t.runId, "completed", "Use --timeout.", 1);
@@ -3069,7 +3074,7 @@ describe("slack socket-mode ingest shares the HTTP handler", () => {
 
     // Run created via the shared handler, scoped to the dev org.
     const run = await waitFor(async () => findRunByPrompt(`socket ${marker}`));
-    expect(run.org_id).toBe("org-skynet-dev");
+    expect(run.org_id).toBe(DEV_ORG_ID);
 
     // Delivery attached downstream: the 👀 ack + the thread card land, and the
     // settled answer arrives as its own message.
@@ -3737,6 +3742,28 @@ describe("slack workspace identity (fail closed)", () => {
     });
     expect(await findSlackWorkspace("malformed-entry")).toBeNull();
   });
+
+  test("a user binding whose workspace was disconnected is skipped, not a boot crash", async () => {
+    // Settings replaced the Slack workspace, the env still bound a user to the
+    // old team, and the foreign key error exited every backend at boot.
+    const gone = `T-GONE-${uid("t")}`;
+    const kept = `T-KEPT-${uid("t")}`;
+    const saved = process.env.SLACK_WORKSPACE_BINDINGS;
+    const savedUsers = process.env.SLACK_USER_BINDINGS;
+    process.env.SLACK_WORKSPACE_BINDINGS = `${kept}:${DEV_ORG_ID}:${DEV_USER_ID}`;
+    process.env.SLACK_USER_BINDINGS =
+      `${gone}:U-STALE:${DEV_ORG_ID}:${DEV_USER_ID},${kept}:U-LIVE:${DEV_ORG_ID}:${DEV_USER_ID}`;
+    try {
+      await syncSlackWorkspaceBindings();
+    } finally {
+      if (saved === undefined) delete process.env.SLACK_WORKSPACE_BINDINGS;
+      else process.env.SLACK_WORKSPACE_BINDINGS = saved;
+      if (savedUsers === undefined) delete process.env.SLACK_USER_BINDINGS;
+      else process.env.SLACK_USER_BINDINGS = savedUsers;
+    }
+    expect(await findSlackUser(gone, "U-STALE")).toBeNull();
+    expect(await findSlackUser(kept, "U-LIVE")).toEqual({ orgId: DEV_ORG_ID, userId: DEV_USER_ID });
+  });
 });
 
 // Inbound attachments: files on an accepted message are downloaded bounded
@@ -3932,8 +3959,9 @@ describe("slack inbound attachments", () => {
     const channel = `D${uid("dm")}`;
     const ts = `${uid("ts")}.1`;
     setUploadScannerForTest(async () => {
-      throw new UploadScanError("scanner unavailable");
+      throw new UploadScanError("scanner rejected upload");
     });
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
     try {
       await postSlack(
         eventCallback({
@@ -3957,7 +3985,67 @@ describe("slack inbound attachments", () => {
       expect(
         rec.messages.find((message) => message.channel === channel && message.threadTs === ts)?.text,
       ).toContain("No run was started");
+      expect(
+        warn.mock.calls.some((call) =>
+          call.some((value) => String(value).includes("rejected by the upload scanner"))
+        ),
+      ).toBe(true);
     } finally {
+      warn.mockRestore();
+      setUploadScannerForTest(null);
+    }
+  });
+
+  test("scanner unavailability is explicit and never starts a text-only run", async () => {
+    const marker = uid("scan-unavailable");
+    const channel = `D${uid("dm")}`;
+    const ts = `${uid("ts")}.1`;
+    setUploadScannerForTest(async () => {
+      throw new UploadScannerUnavailableError(
+        "not_configured",
+        "upload scanner is required but UPLOAD_SCAN_COMMAND is not configured",
+      );
+    });
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await postSlack(
+        eventCallback({
+          type: "message",
+          subtype: "file_share",
+          channel,
+          channel_type: "im",
+          user: "U-HUMAN",
+          text: `describe ${marker}`,
+          ts,
+          files: [slackFile(`${marker}.png`, { mimetype: "image/png" })],
+        }),
+      );
+
+      await waitFor(async () =>
+        rec.messages.find((message) =>
+          message.channel === channel && message.threadTs === ts
+        ) ?? null,
+      );
+      expect(await findRunByPrompt(`describe ${marker}`)).toBeNull();
+      expect(
+        rec.messages.find((message) => message.channel === channel && message.threadTs === ts)?.text,
+      ).toContain("No run was started");
+      expect(
+        warn.mock.calls.filter((call) =>
+          call.some((value) =>
+            String(value).includes(
+              "upload scanner unavailable: upload scanner is required but UPLOAD_SCAN_COMMAND is not configured",
+            )
+          )
+        ),
+      ).toHaveLength(1);
+      expect(
+        warn.mock.calls.some((call) =>
+          call.some((value) => String(value).includes("rejected by the upload scanner"))
+        ),
+      ).toBe(false);
+    } finally {
+      warn.mockRestore();
       setUploadScannerForTest(null);
     }
   });

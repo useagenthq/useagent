@@ -445,16 +445,24 @@ export function evaluateWorkbook(workbook: Workbook): WorkbookEvaluation {
     return "#NAME?";
   }
 
-  function compare(op: string, left: Value, right: Value): Value {
+  function compare(
+    op: string,
+    left: Value,
+    right: Value,
+    leftIsBlankCell: boolean,
+    rightIsBlankCell: boolean,
+  ): Value {
     if (isError(left)) return left;
     if (isError(right)) return right;
-    const bothNumbers = typeof left === "number" && typeof right === "number";
+    const comparableLeft = leftIsBlankCell && typeof right === "number" ? 0 : left;
+    const comparableRight = rightIsBlankCell && typeof left === "number" ? 0 : right;
+    const bothNumbers = typeof comparableLeft === "number" && typeof comparableRight === "number";
     let cmp: number;
     if (bothNumbers) {
-      cmp = left < right ? -1 : left > right ? 1 : 0;
+      cmp = comparableLeft < comparableRight ? -1 : comparableLeft > comparableRight ? 1 : 0;
     } else {
-      const a = String(left).toLowerCase();
-      const b = String(right).toLowerCase();
+      const a = String(comparableLeft).toLowerCase();
+      const b = String(comparableRight).toLowerCase();
       cmp = a < b ? -1 : a > b ? 1 : 0;
     }
     switch (op) {
@@ -473,6 +481,14 @@ export function evaluateWorkbook(workbook: Workbook): WorkbookEvaluation {
       default:
         return "#ERR!";
     }
+  }
+
+  function isBlankCellReference(node: Node, currentSheetId: string): boolean {
+    if (node.kind !== "ref") return false;
+    const sheetId = resolveSheetId(node.sheet, currentSheetId);
+    if (!sheetId || !parseA1(node.ref)) return false;
+    const cell = rawCell(sheetId, node.ref);
+    return cell === undefined || (cell.f === undefined && cell.v === "");
   }
 
   function evalNode(node: Node, currentSheetId: string): Value {
@@ -503,6 +519,8 @@ export function evaluateWorkbook(workbook: Workbook): WorkbookEvaluation {
             node.op,
             evalNode(node.left, currentSheetId),
             evalNode(node.right, currentSheetId),
+            isBlankCellReference(node.left, currentSheetId),
+            isBlankCellReference(node.right, currentSheetId),
           );
         }
         const left = toNumber(evalNode(node.left, currentSheetId));

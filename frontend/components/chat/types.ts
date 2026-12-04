@@ -16,6 +16,7 @@ import {
   type RunUpload,
   type StepKind,
 } from "@useagent/agent-client/wire";
+import { stripForkWrapper } from "./fork-prompt";
 import { providerDisplayName } from "./provider-display";
 
 export type { ApiRun, ApiStep, EngineId, MemoryScope, PermissionMode, RunStatus, RunUpload, StepKind };
@@ -50,7 +51,7 @@ export function toThread(data: unknown): ApiRun[] {
  * plumbing leaks into the conversation.
  */
 export function cleanPrompt(prompt: string): string {
-  return stripBotPreamble(stripFollowupWrapper(prompt)).trim();
+  return stripBotPreamble(stripFollowupWrapper(stripForkWrapper(prompt))).trim();
 }
 
 function stripFollowupWrapper(prompt: string): string {
@@ -561,7 +562,7 @@ export function deriveTrace(step: ApiStep): StepTrace {
   if (step.chip === "subagent") {
     const prompt = pickString(input, ["prompt"]);
     const desc =
-      pickString(input, ["description"]) ?? prompt ?? label.replace(/^Subagent\s*—\s*/, "");
+      pickString(input, ["description"]) ?? prompt ?? label.replace(/^Subagent\s*(?:\u2014|:)\s*/, "");
     return {
       ...base,
       verb: "Subagent",
@@ -572,14 +573,14 @@ export function deriveTrace(step: ApiStep): StepTrace {
     };
   }
 
-  // 2. Sandbox lifecycle/boot rows (task steps chipped with the engine id).
-  // The live "Thinking…" indicator is NOT sandbox plumbing — render it as
+  // 2. Computer lifecycle/boot rows (task steps chipped with the engine id).
+  // The live "Thinking…" indicator is not startup work, so render it as
   // plain "Thinking" (user: "SandboxThinking change this to just thinking").
   if (step.kind === "task" && step.chip && ENGINE_CHIPS.has(step.chip)) {
     if (/^Thinking/.test(label)) {
       return { ...base, verb: "Thinking", target: "", glyph: "reasoning", accent: "boot" };
     }
-    return { ...base, verb: "Sandbox", target: label, glyph: "boot", accent: "boot" };
+    return { ...base, verb: "Starting up", target: label, glyph: "boot", accent: "boot" };
   }
 
   // 3. Codex reasoning.

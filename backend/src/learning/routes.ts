@@ -20,6 +20,7 @@ import {
   listSkillProposals,
   type SkillProposalRecord,
 } from "./proposals";
+import { isUuid } from "../util/uuid";
 
 // ---------------------------------------------------------------------------
 // Learning review API — the human-governance surface over the learning lane.
@@ -29,8 +30,6 @@ import {
 // (orgAdminScope), because they change (or decline to change) what the whole
 // org's agents know and how they work.
 // ---------------------------------------------------------------------------
-
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function toDraftApi(d: KnowledgeDraftRecord) {
   return {
@@ -92,7 +91,7 @@ knowledgeDraftRoutes.get("/", async (c) => {
 // knowledge record via the existing store path and may raise a skill proposal.
 knowledgeDraftRoutes.post("/:id/accept", orgAdminScope, async (c) => {
   const id = c.req.param("id");
-  if (!UUID_RE.test(id)) return c.json({ error: "draft not found" }, 404);
+  if (!isUuid(id)) return c.json({ error: "draft not found" }, 404);
   const result = await acceptKnowledgeDraft(c.get("orgId"), id, c.get("userId"));
   if (!result.ok) {
     return result.error === "not_found"
@@ -109,7 +108,7 @@ knowledgeDraftRoutes.post("/:id/accept", orgAdminScope, async (c) => {
 // POST /api/knowledge/drafts/:id/dismiss — org admin; recorded, never deleted.
 knowledgeDraftRoutes.post("/:id/dismiss", orgAdminScope, async (c) => {
   const id = c.req.param("id");
-  if (!UUID_RE.test(id)) return c.json({ error: "draft not found" }, 404);
+  if (!isUuid(id)) return c.json({ error: "draft not found" }, 404);
   const result = await dismissKnowledgeDraft(c.get("orgId"), id, c.get("userId"));
   if (!result.ok) {
     return result.error === "not_found"
@@ -137,7 +136,7 @@ skillProposalRoutes.get("/", async (c) => {
 // revision (or a new playbook) through the existing skills code path.
 skillProposalRoutes.post("/:id/accept", orgAdminScope, async (c) => {
   const id = c.req.param("id");
-  if (!UUID_RE.test(id)) return c.json({ error: "proposal not found" }, 404);
+  if (!isUuid(id)) return c.json({ error: "proposal not found" }, 404);
   const result = await acceptSkillProposal(c.get("orgId"), id, c.get("userId"));
   if (!result.ok) {
     return result.error === "not_found"
@@ -154,7 +153,7 @@ skillProposalRoutes.post("/:id/accept", orgAdminScope, async (c) => {
 // POST /api/skills/proposals/:id/dismiss — org admin; recorded, never deleted.
 skillProposalRoutes.post("/:id/dismiss", orgAdminScope, async (c) => {
   const id = c.req.param("id");
-  if (!UUID_RE.test(id)) return c.json({ error: "proposal not found" }, 404);
+  if (!isUuid(id)) return c.json({ error: "proposal not found" }, 404);
   const result = await dismissSkillProposal(c.get("orgId"), id, c.get("userId"));
   if (!result.ok) {
     return result.error === "not_found"

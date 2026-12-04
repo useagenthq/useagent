@@ -136,7 +136,8 @@ describe("unified shell contract", () => {
     const shellAndDesktop = `${Object.values(shellSources()).join("\n")}\n${desktopPane}\n${sessionView}`;
 
     expect(desktopPane).toContain("/api/desktop-proxy/");
-    expect(proxy).toContain('NextResponse.redirect(new URL("/login", request.url))');
+    expect(proxy).toContain('const login = new URL("/login", request.url);');
+    expect(proxy).toContain("return NextResponse.redirect(login);");
     expect(shellAndDesktop).not.toContain("auth-bypass");
     expect(shellAndDesktop).not.toContain("authBypass");
     expect(shellAndDesktop).not.toContain("/preview/");
@@ -293,12 +294,12 @@ describe("unified shell contract", () => {
     expect(sidebarFrame).toContain("<UserMenu");
   });
 
-  test("provides a direct Open a surface chooser for the right inspector", () => {
+  test("provides a direct Open a panel chooser for the right inspector", () => {
     const sessionView = readFromFrontend("components/chat/session-view.tsx");
     const chooser = readFromFrontend("components/chat/surface-chooser.tsx");
 
     expect(sessionView).toContain("<SurfaceChooser");
-    expect(chooser).toContain("Open a surface");
+    expect(chooser).toContain("Open a panel");
     for (const label of ["Browser", "Terminal", "Files", "Diff", "Agents"]) {
       expect(chooser).toContain(label);
     }

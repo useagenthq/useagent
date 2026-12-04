@@ -6,6 +6,7 @@ import {
   migrateSlidesToDeck,
 } from "@useagent/artifact-workspace";
 import {
+  ArtifactAuthoringError,
   exportWorkpieceState,
 } from "./authoring";
 import {
@@ -206,5 +207,68 @@ describe("artifact workpiece registry", () => {
     });
     expect(text.filename).toBe("report.txt");
     expect(text.contentType).toBe("text/plain; charset=utf-8");
+  });
+
+  test("names unsupported PDF characters and suggests exporting as text", async () => {
+    await expect(exportWorkpieceState({
+      name: "directions.pdf",
+      kind: "pdf",
+      state: { pdfText: "Continue →" },
+    })).rejects.toMatchObject({
+      name: "ArtifactAuthoringError",
+      status: 422,
+      message:
+        'PDF export cannot render these characters: "→" (U+2192); replace them, or export as text',
+    } satisfies Partial<ArtifactAuthoringError>);
+  });
+
+  test("shows only independently printable PDF characters as glyphs", async () => {
+    await expect(exportWorkpieceState({
+      name: "hidden.pdf",
+      kind: "pdf",
+      state: {
+        pdfText: "Heart ❤️ accents \u0301\u034F fillers \u3164\uF8FF zero\u200Bwidth",
+      },
+    })).rejects.toMatchObject({
+      status: 422,
+      message:
+        'PDF export cannot render these characters: "❤" (U+2764), U+FE0F, U+0301, U+034F, U+3164, U+F8FF, U+200B; replace them, or export as text',
+    } satisfies Partial<ArtifactAuthoringError>);
+  });
+
+  test("bounds the number of unsupported PDF characters in the message", async () => {
+    await expect(exportWorkpieceState({
+      name: "many.pdf",
+      kind: "pdf",
+      state: { pdfText: "😀 😃 😄 😁 😆 😅 😂 🤣 😊 😇" },
+    })).rejects.toMatchObject({
+      status: 422,
+      message: expect.stringMatching(
+        /"🤣" \(U\+1F923\), and 2 more; replace them, or export as text$/,
+      ),
+    } satisfies Partial<ArtifactAuthoringError>);
+  });
+
+  test("exports rejected PDF text unchanged as text", async () => {
+    const state = { pdfText: "Continue → with café and 🚀" };
+
+    await expect(exportWorkpieceState({
+      name: "unsupported.pdf",
+      kind: "pdf",
+      state,
+    })).rejects.toMatchObject({
+      status: 422,
+      message:
+        'PDF export cannot render these characters: "→" (U+2192), "🚀" (U+1F680); replace them, or export as text',
+    } satisfies Partial<ArtifactAuthoringError>);
+
+    const exported = await exportWorkpieceState({
+      name: "unsupported.pdf",
+      kind: "pdf",
+      state,
+      format: "text",
+    });
+
+    expect(new TextDecoder().decode(exported.bytes)).toBe(state.pdfText);
   });
 });

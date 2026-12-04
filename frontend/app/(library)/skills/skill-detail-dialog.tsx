@@ -6,6 +6,7 @@ import { RiPlayMiniLine, RiRefreshLine } from "@remixicon/react";
 import { Chip, type ChipProps } from "@/components/base/badges/chip";
 import { Button } from "@/components/base/buttons/button";
 import * as Modal from "@/components/base/modal/modal";
+import { SkillDeleteAction } from "./skill-delete-action";
 import { fetchSkill, importSkillPaths } from "./skills-api";
 import {
   sourceRepoLabel,
@@ -73,7 +74,7 @@ function SkillSections({ detail }: { detail: VariantDetail }) {
   if (detail === "error") {
     return (
       <p className="text-caption-1-regular text-text-error-primary">
-        Could not load the full instructions. Check the backend and try again.
+        Could not load the full instructions. Try again in a moment.
       </p>
     );
   }
@@ -113,6 +114,7 @@ function VariantBlock({
   onRun,
   resync,
   onResync,
+  onDeleted,
 }: {
   skill: Skill;
   detail: VariantDetail;
@@ -120,6 +122,8 @@ function VariantBlock({
   onRun: (skill: Skill) => void;
   resync: ResyncState | undefined;
   onResync: (skill: Skill) => void;
+  /** A variant was deleted - refetch the library (and close if it was last). */
+  onDeleted: () => void | Promise<void>;
 }) {
   const imported = Boolean(skill.sourceRepo && skill.sourcePath);
   const syncing = resync?.status === "syncing";
@@ -207,6 +211,13 @@ function VariantBlock({
           </span>
         )}
       </div>
+
+      <SkillDeleteAction
+        skillId={skill.id}
+        question="Delete this skill?"
+        consequence="It leaves your library. Runs that already used it keep their recorded version."
+        onDeleted={onDeleted}
+      />
     </section>
   );
 }
@@ -268,12 +279,11 @@ export function SkillDetailDialog({
         await onChanged();
       }
     } catch (error) {
-      // A 403 means the source repo is no longer available to this org - a
-      // different situation from the backend being down.
+      // A 403 means the source repo is no longer available to this org.
       const message =
         error instanceof Error && error.message.endsWith("403")
-          ? "Resync failed - the source repository is not available to this organization."
-          : "Resync failed. Check the backend and try again.";
+          ? "Could not resync this skill. Restore access to its source repository, then try again."
+          : "Could not resync this skill. Check your connection and try again.";
       setResyncById((prev) => ({
         ...prev,
         [skill.id]: { status: "error", message },
@@ -328,6 +338,7 @@ export function SkillDetailDialog({
                   onRun={onRun}
                   resync={resyncById[skill.id]}
                   onResync={onResync}
+                  onDeleted={onChanged}
                 />
               </div>
             ))}

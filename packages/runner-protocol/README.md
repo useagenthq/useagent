@@ -2,9 +2,9 @@
 
 The link between a per-machine runner and the control plane: one outbound
 WebSocket from the runner, multiplexed into RPC calls and independent byte
-streams. The runner (`packages/runner`) and the local sandbox plugin
-(`packages/sandbox-local`) both depend on this package, so a method's params
-and result have one definition.
+streams. The runner (`packages/runner`), the local sandbox plugin
+(`packages/sandbox-local`) and the backend depend on this package, so a
+method's params and result have one definition.
 
 Pure TypeScript on web standards (Promise, ReadableStream). No Bun or Node
 imports, no dependencies.
@@ -18,6 +18,13 @@ stream payload: one tag byte, a big-endian 32-bit stream id, the bytes.
 
 A peer ignores frames and fields it does not know. That is the additive rule
 behind `PROTOCOL_VERSION` (`src/version.ts`).
+
+## Close codes and defaults (`src/constants.ts`)
+
+The link close codes both sides agree on: `CLOSE_TOKEN_REJECTED` (4401) and
+`CLOSE_RUNNER_TOO_OLD` (4426) end the link for good, `CLOSE_NOT_CONFIGURED`
+(1013) means local runners are off or have no image, and the runner retries.
+`DEFAULT_COMMAND_SECONDS` (600) is the command time when the caller sets none.
 
 ## Mux (`src/mux.ts`)
 

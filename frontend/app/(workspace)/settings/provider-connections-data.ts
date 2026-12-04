@@ -163,25 +163,25 @@ export const PROVIDER_LABELS: Record<
 > = {
   openai: {
     name: "OpenAI",
-    scope: "Codex and OpenAI-compatible runs",
+    scope: "Codex and OpenAI-compatible models",
     keyHint: "OpenAI API key",
     keyPlaceholder: "sk-...",
   },
   anthropic: {
     name: "Anthropic",
-    scope: "Claude API and Anthropic-compatible runs",
+    scope: "Claude API and Anthropic-compatible models",
     keyHint: "Anthropic API key",
     keyPlaceholder: "sk-ant-...",
   },
   openrouter: {
     name: "OpenRouter",
-    scope: "OpenRouter model routing",
+    scope: "Models through OpenRouter",
     keyHint: "OpenRouter API key",
     keyPlaceholder: "sk-or-v1-...",
   },
   cerebras: {
     name: "Cerebras",
-    scope: "Cerebras inference models in OpenCode",
+    scope: "Cerebras models in OpenCode",
     keyHint: "Cerebras API key",
     keyPlaceholder: "csk-...",
   },
@@ -237,27 +237,28 @@ export function providerStatusConnection(
   );
 }
 
-export function accountLabel(connection: ProviderConnectionMeta | null): string {
-  if (!connection) return "No account metadata";
-  return connection.metadata.email ?? connection.metadata.planType ?? "Account metadata saved";
+export function accountLabel(connection: ProviderConnectionMeta | null): string | null {
+  if (!connection) return null;
+  return connection.metadata.email ?? connection.metadata.planType ?? "Account details saved";
 }
 
-/** Why a stored API key stopped serving runs: the provider rejected it, and
- *  only a new key brings it back. */
+/** Why a stored API key stopped working and what the person needs to do next. */
 export function rejectedKeyNotice(
   connection: ProviderConnectionMeta | null,
   providerName: string,
 ): string | null {
   return connection?.authMethod === "api_key" && connection.status === "reauth_required"
-    ? `${providerName} rejected this key (expired or revoked). Save a new key to reconnect.`
+    ? `${providerName} rejected this key because it expired or was revoked. Add a new key.`
     : null;
 }
 
 export function statusLabel(connection: ProviderConnectionMeta | null): string {
-  if (!connection) return "Not connected";
+  if (!connection) return "No key added";
   if (connection.status === "connected") return "Connected";
-  if (connection.status === "reauth_required") return "Reauth required";
-  return "Revoked";
+  if (connection.status === "reauth_required") {
+    return connection.authMethod === "api_key" ? "Add a new key" : "Sign in again";
+  }
+  return "Key removed";
 }
 
 /** Footer line under a computer provider form: whether a stored key changes
@@ -279,9 +280,8 @@ export function computerFooterCopy(
 }
 
 /** Quiet, consistent tone for a status chip. "Connected" is the only positive
- *  (green) state; "Reauth required" keeps a subdued attention tone; every other
- *  state - "Not connected" (a normal, expected state) and "Revoked" (a quiet
- *  outcome, not an alarm) - is neutral gray. The revoked chip adds a small red
+ *  state; a replacement-needed state keeps a subdued attention tone; every
+ *  other state is neutral gray. The removed chip adds a small red
  *  dot at the call site so it stays distinguishable without shouting. */
 export type ConnectionBadgeStatus = "completed" | "pending" | "disabled";
 
@@ -364,11 +364,11 @@ export function codexAuthStatusLabel(
   if (connection?.status === "connected" || status?.account?.authMode === "chatgpt") {
     return "Connected";
   }
-  // "Reauth required" is a state of a STORED connection; with nothing stored,
+  // "Sign in again" is a state of a STORED connection; with nothing stored,
   // the server's "needs OpenAI auth" flag just means not connected yet.
-  if (connection?.status === "reauth_required") return "Reauth required";
-  if (connection?.status === "revoked") return "Revoked";
-  return "Not connected";
+  if (connection?.status === "reauth_required") return "Sign in again";
+  if (connection?.status === "revoked") return "Account removed";
+  return "No account added";
 }
 
 /** The quiet-tone mapping for the ChatGPT connection chip, mirroring

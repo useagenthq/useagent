@@ -5,7 +5,7 @@
 // — plus crash recovery, concurrent-claim safety, and the backoff/dead-letter policy.
 // DB-backed (useAgent_test).
 
-import { describe, expect, test, beforeAll } from "bun:test";
+import { describe, expect, test, beforeAll, spyOn } from "bun:test";
 import { eq, sql } from "drizzle-orm";
 import { db } from "../src/db/client";
 import { runs, providerEvents, steps, canonicalEvents } from "../src/db/schema";
@@ -29,14 +29,18 @@ import {
   type DeliveredCanonicalEvent,
 } from "../src/runs/canonical-events";
 import {
+  afterNextCommittedFlushBatchForTest,
   announceRetryTimersForTest,
+  announcementRetryDelayForTest,
   announcementGenerationForTest,
   announcementOwedForTest,
   captureLossForRun,
+  captureLossRetryDelayForTest,
   captureLossLock,
   flushCaptureLoss,
   holdAnnouncementForTest,
   lastAnnouncementReadOfTest,
+  noteCaptureLoss,
   pendingCaptureLossForTest,
   resetCaptureLossMemoryForTest,
   setCaptureLossRetryDelayForTest,
@@ -46,6 +50,7 @@ import {
 } from "../src/runs/capture-loss";
 import { drainProviderEvents, recordProviderEvent } from "../src/runs/provider-events";
 import { updateStepCode } from "../src/runs/repo";
+import { PLATFORM_EVENT_LANES } from "@useagent/agent-harness/canonical";
 import { waitFor } from "./helpers"; // side-effect: imports src/index -> migrate
 
 beforeAll(async () => {
@@ -283,7 +288,7 @@ describe("canonicalization outbox: a lost capture seals complete_degraded, never
     try {
       // A post-finalize producer (follow-up suggestions run after the seal) loses its frame.
       await recordProviderEvent({
-        id: `folup_${RUN}`, runId: RUN, threadId: THREAD, provider: "skynet", eventType: null as never,
+        id: `folup_${RUN}`, runId: RUN, threadId: THREAD, provider: PLATFORM_EVENT_LANES.platform, eventType: null as never,
       });
       await drainProviderEvents(RUN);
       await flushCaptureLoss(RUN);
@@ -355,7 +360,7 @@ describe("canonicalization outbox: a lost capture seals complete_degraded, never
     const off = subscribeCanonicalizationComplete(THREAD, (e) => seen.push(e));
     try {
       simulateAnnouncementFailureForTest(RUN);
-      await recordProviderEvent({ id: `${RUN}-late`, runId: RUN, threadId: THREAD, provider: "skynet", eventType: null as never });
+      await recordProviderEvent({ id: `${RUN}-late`, runId: RUN, threadId: THREAD, provider: PLATFORM_EVENT_LANES.platform, eventType: null as never });
       await drainProviderEvents(RUN);
       await flushCaptureLoss(RUN); // the rows are down; the failed announcement is not the flush's failure
       expect((await outboxRow(RUN))?.state).toBe("complete_degraded"); // the correction committed
@@ -381,7 +386,7 @@ describe("canonicalization outbox: a lost capture seals complete_degraded, never
       // Batch A lands and is acknowledged; its correction commits but its announcement fails,
       // so the announcement is owed and its retry timer is 5 s away.
       simulateAnnouncementFailureForTest(RUN, 1);
-      await recordProviderEvent({ id: `${RUN}-owed-a`, runId: RUN, threadId: THREAD, provider: "skynet", eventType: null as never });
+      await recordProviderEvent({ id: `${RUN}-owed-a`, runId: RUN, threadId: THREAD, provider: PLATFORM_EVENT_LANES.platform, eventType: null as never });
       await drainProviderEvents(RUN);
       await flushCaptureLoss(RUN);
       expect((await outboxRow(RUN))?.state).toBe("complete_degraded");
@@ -390,7 +395,7 @@ describe("canonicalization outbox: a lost capture seals complete_degraded, never
       // A distinct batch B keeps failing (every commit loses its acknowledgement). That must
       // not hold back the announcement A already owes.
       simulateLostFlushAcknowledgementForTest(RUN, 5);
-      await recordProviderEvent({ id: `${RUN}-owed-b`, runId: RUN, threadId: THREAD, provider: "skynet", eventType: null as never });
+      await recordProviderEvent({ id: `${RUN}-owed-b`, runId: RUN, threadId: THREAD, provider: PLATFORM_EVENT_LANES.platform, eventType: null as never });
       await drainProviderEvents(RUN);
       await expect(flushCaptureLoss(RUN)).rejects.toThrow("simulated lost acknowledgement");
       expect(pendingCaptureLossForTest(RUN)).toBe(1); // B is still pending
@@ -415,7 +420,7 @@ describe("canonicalization outbox: a lost capture seals complete_degraded, never
     try {
       // The correction lands; its announcement fails twice in a row.
       simulateAnnouncementFailureForTest(RUN, 2);
-      await recordProviderEvent({ id: `${RUN}-overlap`, runId: RUN, threadId: THREAD, provider: "skynet", eventType: null as never });
+      await recordProviderEvent({ id: `${RUN}-overlap`, runId: RUN, threadId: THREAD, provider: PLATFORM_EVENT_LANES.platform, eventType: null as never });
       await drainProviderEvents(RUN);
       await new Promise((r) => setTimeout(r, 30));
       expect((await outboxRow(RUN))?.state).toBe("complete_degraded");
@@ -431,7 +436,7 @@ describe("canonicalization outbox: a lost capture seals complete_degraded, never
       const held = flushCaptureLoss(RUN); // attempt 3 clears the timer, reads the seal, then waits
       await new Promise((r) => setTimeout(r, 60));
       expect(announceRetryTimersForTest(RUN)).toBe(0);
-      await recordProviderEvent({ id: `${RUN}-overlap-late`, runId: RUN, threadId: THREAD, provider: "skynet", eventType: null as never });
+      await recordProviderEvent({ id: `${RUN}-overlap-late`, runId: RUN, threadId: THREAD, provider: PLATFORM_EVENT_LANES.platform, eventType: null as never });
       await drainProviderEvents(RUN); // its flush lands and joins the held attempt
       await new Promise((r) => setTimeout(r, 60));
       expect(seen.some((e) => e.runId === RUN)).toBe(false); // nothing published while held
@@ -462,7 +467,7 @@ describe("canonicalization outbox: a lost capture seals complete_degraded, never
       // right after it read the still-clean seal.
       simulateFlushFailureBeforeCommitForTest(RUN, 1);
       const hold = holdAnnouncementForTest(RUN);
-      await recordProviderEvent({ id: `${RUN}-gen-a`, runId: RUN, threadId: THREAD, provider: "skynet", eventType: null as never });
+      await recordProviderEvent({ id: `${RUN}-gen-a`, runId: RUN, threadId: THREAD, provider: PLATFORM_EVENT_LANES.platform, eventType: null as never });
       await drainProviderEvents(RUN);
       await new Promise((r) => setTimeout(r, 60));
       expect((await outboxRow(RUN))?.state).toBe("complete");
@@ -498,7 +503,7 @@ describe("canonicalization outbox: a lost capture seals complete_degraded, never
     const off = subscribeCanonicalizationComplete(THREAD, (e) => seen.push(e));
     const hold = holdAnnouncementForTest(RUN);
     try {
-      await recordProviderEvent({ id: `${RUN}-stream-0`, runId: RUN, threadId: THREAD, provider: "skynet", eventType: null as never });
+      await recordProviderEvent({ id: `${RUN}-stream-0`, runId: RUN, threadId: THREAD, provider: PLATFORM_EVENT_LANES.platform, eventType: null as never });
       await drainProviderEvents(RUN);
       await until(() => lastAnnouncementReadOfTest(RUN) !== null); // the first attempt is held on pass 1
       const caller = flushCaptureLoss(RUN); // joins that attempt
@@ -507,7 +512,7 @@ describe("canonicalization outbox: a lost capture seals complete_degraded, never
       // A new loss lands during every held pass, so the generation moves before each step.
       const land = async (n: number) => {
         const before = announcementGenerationForTest(RUN);
-        await recordProviderEvent({ id: `${RUN}-stream-${n}`, runId: RUN, threadId: THREAD, provider: "skynet", eventType: null as never });
+        await recordProviderEvent({ id: `${RUN}-stream-${n}`, runId: RUN, threadId: THREAD, provider: PLATFORM_EVENT_LANES.platform, eventType: null as never });
         await drainProviderEvents(RUN);
         await until(() => announcementGenerationForTest(RUN) > before); // its flush committed and owed anew
       };
@@ -541,7 +546,7 @@ describe("canonicalization outbox: a lost capture seals complete_degraded, never
       await Promise.all([
         runCanonicalizationOutboxOnce(),
         (async () => {
-          await recordProviderEvent({ id: `${RUN}-concurrent`, runId: RUN, threadId: THREAD, provider: "skynet", eventType: null as never });
+          await recordProviderEvent({ id: `${RUN}-concurrent`, runId: RUN, threadId: THREAD, provider: PLATFORM_EVENT_LANES.platform, eventType: null as never });
           await drainProviderEvents(RUN);
           await flushCaptureLoss(RUN);
         })(),
@@ -589,6 +594,119 @@ describe("canonicalization outbox: a lost capture seals complete_degraded, never
     expect((await outboxRow(RUN))?.state).toBe("complete_degraded");
     expect(seen.find((e) => e.runId === RUN)?.degraded).toBe(true);
   });
+
+  test("a failed flush warns once with the run id and pending frame count", async () => {
+    const { RUN, THREAD } = await seedRun("cob_flush_warning");
+    const warned = spyOn(console, "warn").mockImplementation(() => {});
+    setCaptureLossRetryDelayForTest(60_000);
+    try {
+      simulateFlushFailureBeforeCommitForTest(RUN);
+      noteCaptureLoss(
+        { runId: RUN, threadId: THREAD, id: `${RUN}-warning`, eventType: "part.text" },
+        "token=1234567890abcdef",
+      );
+      await expect(flushCaptureLoss(RUN)).rejects.toThrow("simulated failure before commit");
+      const mine = warned.mock.calls.filter(([message]) =>
+        String(message).startsWith("[capture-loss] flush failed") && String(message).includes(`run ${RUN}`));
+      expect(mine).toHaveLength(1);
+      expect(String(mine[0]![0])).toContain("1 frame(s) still waiting");
+      expect(String(mine[0]![0])).not.toContain("1234567890abcdef");
+    } finally {
+      warned.mockRestore();
+      resetCaptureLossMemoryForTest();
+    }
+  }, 15_000);
+
+  test("consecutive flush failures back off from 5 seconds to the cap", async () => {
+    const { RUN, THREAD } = await seedRun("cob_flush_backoff");
+    const warned = spyOn(console, "warn").mockImplementation(() => {});
+    setCaptureLossRetryDelayForTest(5_000, 60_000);
+    try {
+      simulateFlushFailureBeforeCommitForTest(RUN, 6);
+      noteCaptureLoss(
+        { runId: RUN, threadId: THREAD, id: `${RUN}-backoff`, eventType: "part.text" },
+        "capture failed",
+      );
+      const delays: number[] = [];
+      for (let attempt = 0; attempt < 6; attempt++) {
+        await expect(flushCaptureLoss(RUN)).rejects.toThrow("simulated failure before commit");
+        delays.push(captureLossRetryDelayForTest(RUN));
+      }
+      expect(delays).toEqual([5_000, 10_000, 20_000, 40_000, 60_000, 60_000]);
+      await flushCaptureLoss(RUN);
+      expect(captureLossRetryDelayForTest(RUN)).toBe(5_000);
+    } finally {
+      warned.mockRestore();
+      resetCaptureLossMemoryForTest();
+    }
+  }, 15_000);
+
+  test("a committed batch resets flush backoff before a later batch fails", async () => {
+    const { RUN, THREAD } = await seedRun("cob_flush_batch_reset");
+    const warned = spyOn(console, "warn").mockImplementation(() => {});
+    setCaptureLossRetryDelayForTest(5_000, 60_000);
+    try {
+      simulateFlushFailureBeforeCommitForTest(RUN, 2);
+      noteCaptureLoss(
+        { runId: RUN, threadId: THREAD, id: `${RUN}-first`, eventType: "part.text" },
+        "first capture failed",
+      );
+      await expect(flushCaptureLoss(RUN)).rejects.toThrow("simulated failure before commit");
+      await expect(flushCaptureLoss(RUN)).rejects.toThrow("simulated failure before commit");
+      expect(captureLossRetryDelayForTest(RUN)).toBe(10_000);
+      afterNextCommittedFlushBatchForTest(RUN, () => {
+        simulateFlushFailureBeforeCommitForTest(RUN);
+        noteCaptureLoss(
+          { runId: RUN, threadId: THREAD, id: `${RUN}-second`, eventType: "part.text" },
+          "second capture failed",
+        );
+      });
+      await expect(flushCaptureLoss(RUN)).rejects.toThrow("simulated failure before commit");
+      expect(pendingCaptureLossForTest(RUN)).toBe(1);
+      expect(captureLossRetryDelayForTest(RUN)).toBe(5_000);
+    } finally {
+      warned.mockRestore();
+      resetCaptureLossMemoryForTest();
+    }
+  }, 15_000);
+
+  test("announcement failures warn once, back off, and a landed announcement resets the delay", async () => {
+    const { RUN, THREAD } = await seedRun("cob_announcement_backoff");
+    await enqueueCanonicalization(RUN, THREAD);
+    for (let i = 0; i < 30 && (await outboxRow(RUN))?.state !== "complete"; i++) {
+      await runCanonicalizationOutboxOnce();
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    expect((await outboxRow(RUN))?.state).toBe("complete");
+    const warned = spyOn(console, "warn").mockImplementation(() => {});
+    const seen: CanonicalizationComplete[] = [];
+    const off = subscribeCanonicalizationComplete(THREAD, (event) => seen.push(event));
+    setCaptureLossRetryDelayForTest(5_000, 60_000);
+    try {
+      simulateAnnouncementFailureForTest(RUN, 4);
+      noteCaptureLoss(
+        { runId: RUN, threadId: THREAD, id: `${RUN}-announcement`, eventType: "part.text" },
+        "capture failed",
+      );
+      const delays: number[] = [];
+      for (let attempt = 0; attempt < 4; attempt++) {
+        await flushCaptureLoss(RUN);
+        delays.push(announcementRetryDelayForTest(RUN));
+      }
+      expect(delays).toEqual([5_000, 10_000, 20_000, 40_000]);
+      const mine = warned.mock.calls.filter(([message]) =>
+        String(message).startsWith("[capture-loss] seal announcement failed") && String(message).includes(`run ${RUN}`));
+      expect(mine).toHaveLength(4);
+      expect(mine.every(([message]) => String(message).includes("0 frame(s) still waiting"))).toBe(true);
+      await flushCaptureLoss(RUN);
+      expect(seen.some((event) => event.runId === RUN && event.degraded)).toBe(true);
+      expect(announcementRetryDelayForTest(RUN)).toBe(5_000);
+    } finally {
+      off();
+      warned.mockRestore();
+      resetCaptureLossMemoryForTest();
+    }
+  }, 15_000);
 
   test("re-enqueueing a degraded run never regresses its seal", async () => {
     const { RUN, THREAD } = await seedRun("cob_degraded_keep");

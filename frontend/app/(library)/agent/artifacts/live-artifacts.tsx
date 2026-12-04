@@ -12,11 +12,10 @@ import {
   type ArtifactWorkpieceKind,
 } from "@useagent/artifact-workspace";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   artifactViewFor,
   extractArtifactResult,
-  extractArtifacts,
   type ArtifactCategory,
   type ArtifactDescriptor,
 } from "@/components/artifacts/model";
@@ -32,6 +31,12 @@ import {
 import { Select, SelectItem } from "@/components/base/select/select";
 import { useOrgChanges } from "@/hooks/use-org-changes";
 import { backendFetch } from "@/lib/backend-fetch";
+import {
+  appendOlderPage,
+  artifactPagePath,
+  mergeNewestPage,
+  readArtifactPage,
+} from "@/lib/fetch-artifacts";
 import { ArtifactCard, ArtifactRow } from "./artifact-card";
 
 type Filter = "all" | ArtifactCategory;
@@ -42,8 +47,6 @@ const FILTERS: readonly { id: Filter; label: string }[] = [
   { id: "docs", label: "Docs" },
   { id: "media", label: "Media" },
 ];
-
-const REFRESH_MS = 5_000;
 
 function uniqueRuns(artifacts: readonly ArtifactDescriptor[], initialRunId?: string) {
   const byRun = new Map<string, { runId: string; label: string }>();
@@ -240,33 +243,55 @@ function UnavailableState({ onRetry }: { onRetry: () => void }) {
 }
 
 /** Durable artifact browser. Metadata refreshes independently of run history;
- * every card links to the authenticated content endpoint for its exact bytes. */
+ * every card links to the authenticated content endpoint for its exact bytes.
+ *
+ * The list re-reads on artifact changes from the org stream, never on a timer.
+ * Changes missed while the stream was down are covered by a read each time it
+ * opens (which also covers the gap after the server-rendered snapshot), and
+ * changes made in another tab by a read when this one comes back to view.
+ *
+ * Files past the newest page load on request, a page at a time. Those older
+ * pages stay loaded while the newest page refreshes, which then never moves
+ * the cursor of the next older page. */
 export function LiveArtifacts({
   initialArtifacts,
+  initialNextCursor = null,
   initialAvailable,
   initialRunId,
 }: {
   initialArtifacts: ArtifactDescriptor[];
+  initialNextCursor?: string | null;
   initialAvailable: boolean;
   initialRunId?: string;
 }) {
   const [artifacts, setArtifacts] = useState(initialArtifacts);
+  const [nextCursor, setNextCursor] = useState(initialNextCursor);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [olderFailed, setOlderFailed] = useState(false);
+  // Set once an older page is requested: a refresh then keeps what is loaded and its cursor.
+  const pagedOlder = useRef(false);
+  // One older page at a time, even for a second click before the button disables.
+  const loadingOlderRef = useRef(false);
   const [available, setAvailable] = useState(initialAvailable);
   const [filter, setFilter] = useState<Filter>("all");
   const [refreshing, setRefreshing] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
 
-  const load = useCallback(async (signal?: AbortSignal) => {
-    setRefreshing(true);
+  const fetchSnapshot = useCallback(async (signal?: AbortSignal) => {
     try {
-      const response = await backendFetch("/api/artifacts", { signal, cache: "no-store" });
+      const response = await backendFetch(artifactPagePath(), { signal, cache: "no-store" });
       if (!response.ok) {
         setAvailable(false);
         return;
       }
-      const parsed = extractArtifacts(await response.json());
-      if (parsed) {
-        setArtifacts(parsed);
+      const page = readArtifactPage(await response.json());
+      if (page) {
+        if (pagedOlder.current) {
+          setArtifacts((current) => mergeNewestPage(page.artifacts, current));
+        } else {
+          setArtifacts(page.artifacts);
+          setNextCursor(page.nextCursor);
+        }
         setAvailable(true);
       } else {
         setAvailable(false);
@@ -274,21 +299,87 @@ export function LiveArtifacts({
     } catch {
       // Keep the last known durable snapshot across transient reconnects.
       if (!signal?.aborted) setAvailable(false);
-    } finally {
-      if (!signal?.aborted) setRefreshing(false);
     }
   }, []);
 
-  useOrgChanges((change) => {
-    if (change.type === "artifact") void load();
-  });
+  // One read at a time: a burst of changes while a read is in flight queues a
+  // single follow-up read instead of one request per change.
+  const request = useRef<Promise<void> | null>(null);
+  const stale = useRef(false);
+  const lifetime = useRef<AbortController | null>(null);
+
+  const load = useCallback(
+    ({ manual = false }: { manual?: boolean } = {}) => {
+      // Only a click spins the icon; reads the page starts on its own are quiet.
+      if (manual) setRefreshing(true);
+      if (request.current) {
+        stale.current = true;
+        return request.current;
+      }
+      const signal = lifetime.current?.signal;
+      const read = (async () => {
+        do {
+          stale.current = false;
+          await fetchSnapshot(signal);
+        } while (stale.current && !signal?.aborted);
+      })().finally(() => {
+        request.current = null;
+        if (!signal?.aborted) setRefreshing(false);
+      });
+      request.current = read;
+      return read;
+    },
+    [fetchSnapshot],
+  );
+
+  const loadOlder = async () => {
+    if (!nextCursor || loadingOlderRef.current) return;
+    loadingOlderRef.current = true;
+    // Mark it before the fetch: a refresh landing meanwhile must keep the loaded files.
+    pagedOlder.current = true;
+    setLoadingOlder(true);
+    setOlderFailed(false);
+    try {
+      const response = await backendFetch(artifactPagePath(nextCursor), {
+        signal: lifetime.current?.signal,
+        cache: "no-store",
+      });
+      const page = response.ok ? readArtifactPage(await response.json()) : null;
+      if (!page) {
+        setOlderFailed(true);
+        return;
+      }
+      setArtifacts((current) => appendOlderPage(current, page.artifacts));
+      setNextCursor(page.nextCursor);
+    } catch {
+      if (!lifetime.current?.signal.aborted) setOlderFailed(true);
+    } finally {
+      loadingOlderRef.current = false;
+      setLoadingOlder(false);
+    }
+  };
+
+  useOrgChanges(
+    (change) => {
+      if (change.type === "artifact") void load();
+    },
+    () => void load(),
+  );
 
   useEffect(() => {
     const controller = new AbortController();
-    const interval = setInterval(() => void load(controller.signal), REFRESH_MS);
+    lifetime.current = controller;
+    const reload = () => void load();
+    const reloadWhenVisible = () => {
+      if (document.visibilityState === "visible") reload();
+    };
+    window.addEventListener("focus", reload);
+    document.addEventListener("visibilitychange", reloadWhenVisible);
     return () => {
       controller.abort();
-      clearInterval(interval);
+      lifetime.current = null;
+      window.removeEventListener("focus", reload);
+      document.removeEventListener("visibilitychange", reloadWhenVisible);
     };
   }, [load]);
 
@@ -372,7 +463,7 @@ export function LiveArtifacts({
           )}
           <button
             type="button"
-            onClick={() => void load()}
+            onClick={() => void load({ manual: true })}
             aria-label="Refresh artifacts"
             title="Refresh"
             disabled={refreshing}
@@ -408,7 +499,7 @@ export function LiveArtifacts({
       )}
 
       {!available && artifacts.length === 0 ? (
-        <UnavailableState onRetry={() => void load()} />
+        <UnavailableState onRetry={() => void load({ manual: true })} />
       ) : artifacts.length === 0 ? (
         <EmptyState />
       ) : visible.length > 0 ? (
@@ -430,8 +521,27 @@ export function LiveArtifacts({
         </>
       ) : (
         <p className="mt-10 text-body-2-regular text-text-secondary">
-          No {FILTERS.find((item) => item.id === filter)?.label.toLowerCase()} artifacts yet.
+          No {FILTERS.find((item) => item.id === filter)?.label.toLowerCase()} artifacts{" "}
+          {nextCursor ? "among the loaded files." : "yet."}
         </p>
+      )}
+
+      {artifacts.length > 0 && nextCursor && (
+        <div className="mt-6 flex flex-col items-center gap-2">
+          {olderFailed && (
+            <p role="alert" className="text-caption-1-regular text-text-error-primary">
+              Couldn't load older files.
+            </p>
+          )}
+          <button
+            type="button"
+            onClick={() => void loadOlder()}
+            disabled={loadingOlder}
+            className="inline-flex h-9 items-center rounded-lg border border-border-button-default bg-background-primary-default px-3 text-body-2-medium text-text-secondary outline-none hover:text-text-primary focus-visible:ring-2 focus-visible:ring-border-focus-ring disabled:opacity-50"
+          >
+            {loadingOlder ? "Loading older files…" : olderFailed ? "Try again" : "Show older files"}
+          </button>
+        </div>
       )}
     </div>
   );
