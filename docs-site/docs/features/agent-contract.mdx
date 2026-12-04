@@ -105,8 +105,8 @@ The two delegation flags are separate:
   `child.started`, `child.updated` and `child.completed`. Only an engine whose
   protocol reports child sessions sets it.
 - `gatewayChildSessions`: the product's child-session tools are available to the
-  agent. Each child runs as its own thread, so the parent engine's protocol does
-  not change.
+  agent. The product starts each child as a run of its own, so the parent
+  engine's protocol does not change.
 
 The UI gates every surface on this map and never on an engine name. A missing
 or non-boolean flag normalizes to `false`
