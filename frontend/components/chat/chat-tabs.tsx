@@ -87,7 +87,7 @@ export function ChatTabStrip({
         data-testid="chat-tabs"
         data-chat-tabs-pills
         onKeyDown={onKeyDown}
-        className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto pointer-coarse:self-stretch [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         {tabs.map((tab) => {
           const active = tab.id === activeId;
@@ -125,7 +125,7 @@ export function ChatTabStrip({
                 aria-label={`Close ${tab.title}`}
                 onClick={() => onClose(tab.id)}
                 className={cx(
-                  "flex size-5 shrink-0 items-center justify-center rounded-full text-text-tertiary transition-opacity hover:bg-background-tertiary-hover hover:text-text-primary focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring group-hover:opacity-100",
+                  "tap-area flex size-5 shrink-0 items-center justify-center rounded-full text-text-tertiary transition-opacity hover:bg-background-tertiary-hover hover:text-text-primary focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring group-hover:opacity-100 pointer-coarse:ml-2",
                   active ? "opacity-100" : "opacity-0",
                 )}
               >

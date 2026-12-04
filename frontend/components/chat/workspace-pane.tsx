@@ -76,7 +76,7 @@ export function WorkpieceTabStrip({
   readonly onClose: (id: string) => void;
 }) {
   return (
-    <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-border-button-default px-2 py-1.5">
+    <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-border-button-default px-2 py-1.5 pointer-coarse:py-2">
       {tabs.map((tab) => {
         const Icon = KIND_META[kindForName(tab.name)].icon;
         const active = tab.id === activeId;
@@ -114,7 +114,7 @@ export function WorkpieceTabStrip({
               onClick={() => onClose(tab.id)}
               aria-label={`Close ${tab.name}`}
               title="Close"
-              className="grid size-5 place-items-center rounded text-foreground-icon-tertiary hover:bg-background-tertiary-default hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring"
+              className="tap-area grid size-5 place-items-center rounded text-foreground-icon-tertiary hover:bg-background-tertiary-default hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring pointer-coarse:ml-2.5"
             >
               <RiCloseLine aria-hidden className="size-3.5" />
             </button>
