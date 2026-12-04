@@ -95,6 +95,16 @@ export function turnFailureLogMessage(error: unknown): string {
     : `${message}: ${detail}`;
 }
 
+/** Whether OpenRouter's words say no host of the model was left and the
+ *  account's own zero data retention left out each one ("0 endpoints out of N
+ *  requested ... ZDR violation (account settings): N endpoints excluded"). A
+ *  request that asked for zero retention itself says "(request)". */
+function zeroRetentionLeftOutEveryHost(text: string): boolean {
+  const requested = /\b0 endpoints? out of (\d+) requested\b/i.exec(text)?.[1];
+  const excluded = /\bZDR violation \(account settings\):\s*(\d+) endpoints? excluded\b/i.exec(text)?.[1];
+  return requested !== undefined && requested === excluded;
+}
+
 /** True when the error is a dropped provider stream (transient), NOT a real
  *  provider error. Cancellation + timeout are resolved BEFORE this by the
  *  worker; this only classifies the remaining engine errors. */
@@ -142,7 +152,21 @@ export function classifyTurnFailure(
   if (rejected) {
     return { kind: "provider", resumable: false, label: rejected.label, summary: rejected.reason };
   }
+  // Every host of the model left out by the zero data retention the OpenRouter
+  // account behind the key enforces (404 "0 endpoints out of 1 requested ...
+  // ZDR violation (account settings): 1 endpoint excluded"); a host the request
+  // itself ruled out is not that setting. The text does not say whose account it
+  // is. Read after redaction: a secret that happens to quote these words is not one.
   const message = redactText(failureText(error));
+  if (zeroRetentionLeftOutEveryHost(message)) {
+    return {
+      kind: "provider",
+      resumable: false,
+      label: "Model blocked by privacy settings",
+      summary: "This model can't run under the privacy settings of the OpenRouter account this task uses: " +
+        "every service that hosts it may keep a copy of what you send. Pick another model.",
+    };
+  }
   return {
     kind: "provider",
     resumable: false,
