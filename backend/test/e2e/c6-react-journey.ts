@@ -436,7 +436,7 @@ try {
       await sleep(750);
     }
     if (running) {
-      const stopButton = page.getByRole("button", { name: "Stop this run", exact: true });
+      const stopButton = page.getByRole("button", { name: "Stop this task", exact: true });
       const clickedStop = await stopButton
         .waitFor({ state: "visible", timeout: 20_000 })
         .then(async () => {

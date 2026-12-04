@@ -2,7 +2,7 @@
  * REAL browser "interrupt active tool via the UI" proof (directive Objective B).
  *
  * Not an API cancel: this clicks the actual composer Stop control (aria-label
- * "Stop this run") while a tool step is genuinely RUNNING, then asserts the run
+ * "Stop this task") while a tool step is genuinely RUNNING, then asserts the run
  * settles durably as "Stopped by user" and the UI reflects the stop (the Stop
  * control goes away, no duplicate/blank rows). Engine-parameterized so the same
  * flow proves the shared Stop path for opencode AND the ACP engines.
@@ -54,7 +54,7 @@ async function main() {
     ok("a tool step is genuinely RUNNING (mid-flight)", midflight, `after ${Math.round((Date.now() - startWait) / 1000)}s`);
 
     // The composer Stop control must be visible (running + empty input). CLICK IT.
-    const stopSel = 'button[aria-label="Stop this run"]';
+    const stopSel = 'button[aria-label="Stop this task"]';
     await page.waitForSelector(stopSel, { timeout: 20_000 });
     ok("UI Stop control is present while the run is active", true);
     await shot(page, `stop-${ENGINE}-1-before`);
