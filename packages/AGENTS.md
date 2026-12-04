@@ -14,7 +14,7 @@ in `.github/workflows/ci.yml`), and the root typecheck covers them too.
 | `agent-client` | the wire contract (`@useagent/agent-client/wire`, `ENGINE_IDS`), API client, reconnecting thread store and selectors | frontend, backend, cli, conformance |
 | `agent-harness` | native engine events (OpenCode, Claude Code, Codex, Pi) to one canonical vocabulary, plus the control seam | backend, frontend, agent-client |
 | `artifact-workspace` | browser-safe artifact MIME constants and workpiece helpers | frontend, backend, agent-client, artifact-formats |
-| `artifact-formats` | DOCX, XLSX, PPTX and PDF rendering and bounded text extraction | backend |
+| `artifact-formats` | DOCX, XLSX, PPTX and PDF rendering, structured Office import, bounded text extraction and PDF page operations | backend |
 | `sandbox-contract` | the provider-neutral sandbox contract (types) and its shared conformance suite (`@useagent/sandbox-contract/conformance`) | backend, every plugin |
 | `sandbox-daytona`, `sandbox-cube`, `sandbox-box`, `sandbox-local` | one plugin per sandbox vendor; each owns its client, env config, credential check, preview auth and workspace layout | `backend/src/sandboxes/plugins.ts` |
 | `runner-protocol` | the runner-to-plane wire: one outbound WebSocket split into RPC calls and byte streams | backend, runner, sandbox-local |
