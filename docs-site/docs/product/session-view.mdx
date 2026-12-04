@@ -9,6 +9,16 @@ The session view at `/session/:id` is where you watch and steer a run. It render
 the canonical event log through a consistent visual grammar, and hosts the panes
 that show the run's environment.
 
+<div style={{ background: "#ffffff", border: "1px solid #ebebeb", borderRadius: "12px", padding: "12px", margin: "16px 0 8px" }}>
+  <img
+    src="/screenshots/session-view.png"
+    alt="A finished thread named Draft a launch checklist, with the agent's work summary, a launch-checklist.docx document, and the Terminal pane."
+    style={{ display: "block", width: "100%", height: "auto" }}
+    width="1280"
+    height="800"
+  />
+</div>
+
 A thread opens at its newest turn. `/session/:id?message=:runId` opens it at
 that turn instead; picking a message match in the Cmd K search goes there.
 

@@ -5,8 +5,13 @@
  * where the doc says it is, or a documented `bun run` names no script, so a
  * rename or a move cannot leave the docs pointing at nothing. Fix the doc in
  * the same commit as the code. The docs-site pages (every .mdx file under
- * docs-site/docs) get the path check only: their example symbols and
- * package-local commands are not agent contracts.
+ * docs-site/docs) get the path check plus the Product screenshot checks below;
+ * their example symbols and package-local commands are not agent contracts.
+ *
+ * Screenshots: every Product screen page listed below must exist and reference
+ * a public image with alt text. Every image must exist and stay below 300 KB;
+ * PNG images must also have a PNG signature, an IHDR chunk and dimensions that
+ * match their declared JSX width and height.
  *
  * A doc is read in scopes: a table cell, a list item, a paragraph, a fenced
  * line. Paths: words of inline code spans, relative link targets and `@file`
@@ -19,7 +24,8 @@
  * Gitignored paths (CLAUDE.local.md, progress/) and absolute or home paths are
  * skipped. Docs-site page citations resolve only from the repository root;
  * bare names, ./ or ../ package subpaths, Markdown links, and JSX attributes
- * are not checked. Site routes are validated by the docs-site build.
+ * are not treated as path citations. Product screenshot JSX attributes are
+ * checked separately below. Site routes are validated by the docs-site build.
  *
  * Symbols: a code span that is one camelCase or PascalCase (two humps or more)
  * identifier must be declared or exported in a file or directory cited in the
@@ -417,6 +423,86 @@ test("the Built with UseAgent badge and page keep their public contract", () => 
   expect(page).toContain("https://app.useagent.org/agent/new?prompt=");
   expect(existsSync(metaFile)).toBe(true);
   expect(readFileSync(metaFile, "utf8")).toContain('"badge"');
+});
+
+const PRODUCT_SCREEN_PAGES = [
+  "artifacts",
+  "automations",
+  "bots",
+  "dashboard",
+  "knowledge-and-wiki",
+  "learnings",
+  "memory-hub",
+  "review-and-apps",
+  "secrets",
+  "session-view",
+  "settings",
+  "skills-and-playbooks",
+  "task-composer",
+  "tasks",
+  "themes-and-design",
+].map((name) => `docs-site/docs/product/${name}.mdx`);
+
+test("every Product screen page has a small public image with alt text", () => {
+  let checked = 0;
+  const problems: string[] = [];
+  for (const page of PRODUCT_SCREEN_PAGES) {
+    if (!PAGES.includes(page)) problems.push(`${page} must exist in the tracked Product pages`);
+  }
+  for (const page of PAGES.filter((path) => path.startsWith("docs-site/docs/product/"))) {
+    const tags = [...read(page).matchAll(/<img\b[\s\S]*?\/>/g)].map((match) => match[0]);
+    const publicImages = tags
+      .map((tag) => ({
+        src: /\bsrc="([^"]+)"/.exec(tag)?.[1] ?? "",
+        alt: /\balt="([^"]*)"/.exec(tag)?.[1] ?? "",
+        width: /\bwidth="(\d+)"/.exec(tag)?.[1] ?? "",
+        height: /\bheight="(\d+)"/.exec(tag)?.[1] ?? "",
+      }))
+      .filter((image) => image.src.startsWith("/"));
+
+    if (PRODUCT_SCREEN_PAGES.includes(page)) {
+      if (publicImages.length === 0) problems.push(`${page} must reference a public screenshot`);
+      for (const image of publicImages) {
+        if (image.alt.trim().length === 0) problems.push(`${page} image alt text must not be empty`);
+      }
+    }
+
+    for (const image of publicImages) {
+      const relative = `docs-site/public${image.src.split(/[?#]/, 1)[0]}`;
+      const absolute = resolve(ROOT, relative);
+      const present = existsSync(absolute);
+      if (!present) problems.push(`${page} references missing ${relative}`);
+      if (present) {
+        const bytes = statSync(absolute).size;
+        if (bytes > 300 * 1024) problems.push(`${relative} is ${bytes} bytes, above 300 KB`);
+        if (image.src.split(/[?#]/, 1)[0].endsWith(".png")) {
+          const png = readFileSync(absolute);
+          const signature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+          if (png.length < 24 || !png.subarray(0, 8).equals(signature)) {
+            problems.push(`${relative} does not have the PNG signature`);
+          } else if (png.subarray(12, 16).toString("ascii") !== "IHDR") {
+            problems.push(`${relative} does not start with a PNG IHDR chunk`);
+          } else {
+            const pngWidth = png.readUInt32BE(16);
+            const pngHeight = png.readUInt32BE(20);
+            const declaredWidth = Number(image.width);
+            const declaredHeight = Number(image.height);
+            if (!image.width || !image.height) {
+              problems.push(`${page} image must declare numeric width and height`);
+            } else if (pngWidth !== declaredWidth || pngHeight !== declaredHeight) {
+              problems.push(
+                `${page} declares ${declaredWidth}x${declaredHeight} for ${relative}, but its PNG IHDR is ${pngWidth}x${pngHeight}`,
+              );
+            }
+          }
+        }
+      }
+      checked += 1;
+    }
+  }
+  expect(checked).toBeGreaterThan(0);
+  if (problems.length) console.log(`[agent-docs] fix Product screenshots:\n${problems.join("\n")}`);
+  expect(problems).toEqual([]);
 });
 
 test("every symbol an agent doc cites is declared where it says", () => {
