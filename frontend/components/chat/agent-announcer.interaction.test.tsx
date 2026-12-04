@@ -65,10 +65,20 @@ describe("AgentAnnouncer", () => {
   });
 
   test("announces a finished reply once, not the baseline", () => {
-    mount({ ...IDLE, running: true });
+    // An old reply is the baseline: opening the thread does not replay it.
+    mount({ ...IDLE, outcome: "replied", turnId: "r1" });
     expect(region().textContent).toBe("");
-    rerender({ ...IDLE, outcome: "replied" });
+    rerender({ ...IDLE, outcome: "replied", turnId: "r2" });
     expect(region().textContent).toBe("The agent replied.");
+  });
+
+  test("says a run in progress once, however often it re-renders", () => {
+    mount({ ...IDLE, running: true });
+    const said = region().querySelector("span");
+    expect(said?.textContent).toBe("The agent is working.");
+    rerender({ ...IDLE, running: true });
+    // Same node, so the screen reader does not hear it again.
+    expect(region().querySelector("span")).toBe(said);
   });
 
   test("announces a newly waiting approval, and never streams tokens", () => {

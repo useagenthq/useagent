@@ -1,7 +1,9 @@
-// #350: picks what a screen reader should hear - a reply finishing, a user
-// stop, or a new approval/question. Pure so we can unit-test it without a DOM.
-// Running and real failures are left out on purpose: the running footer and the
-// error banner already announce those.
+// #350: picks what a screen reader should hear - a run starting, a reply
+// finishing, a user stop, or a new approval/question. Pure so we can unit-test
+// it without a DOM. A run in progress is said here once: the running footer's
+// live region arrives already filled, which screen readers skip, so the footer
+// only speaks its later step changes. Real failures are left out on purpose:
+// the error banner already announces those.
 
 /** completed = "replied", a user cancel = "stopped". A real failure is left to
  *  the error banner, so it isn't here. */
@@ -21,6 +23,7 @@ export interface AgentActivity {
 }
 
 const MESSAGES = {
+  working: "The agent is working.",
   replied: "The agent replied.",
   stopped: "The agent stopped.",
   approval: "The agent needs your approval.",
@@ -42,11 +45,12 @@ function gatewayAppeared(prev: readonly string[] | null, next: readonly string[]
 
 /**
  * What to announce going from `prev` to `next`, or null if nothing's new. First
- * snapshot (prev === null) stays quiet so opening an old thread doesn't replay
- * its last event. Something the user has to act on wins over a settled turn.
+ * snapshot (prev === null) only says a run in progress, so opening an old
+ * thread doesn't replay its last event while a new thread's first run is still
+ * heard. Something the user has to act on wins over a settled turn or a start.
  */
 export function agentAnnouncement(prev: AgentActivity | null, next: AgentActivity): string | null {
-  if (!prev) return null;
+  if (!prev) return next.running ? MESSAGES.working : null;
 
   // Waiting on the user comes first - that's what's blocking them now.
   if (
@@ -63,6 +67,8 @@ export function agentAnnouncement(prev: AgentActivity | null, next: AgentActivit
   if (next.outcome !== null && (next.outcome !== prev.outcome || next.turnId !== prev.turnId)) {
     return MESSAGES[next.outcome];
   }
+
+  if (next.running && !prev.running) return MESSAGES.working;
 
   return null;
 }

@@ -8,7 +8,8 @@
 // session already holds (see running-phase.ts). `onStop` is the durable cancel.
 // The live region holds the phase chip, step sentence and stopping notice; the
 // ticking clock and Stop button sit outside it so the footer is not re-read
-// every second.
+// every second. It mounts already filled, which screen readers skip, so the
+// thread's announcer says the run started (agent-announcement.ts).
 
 import { RiArrowDownSLine, RiStopFill } from "@remixicon/react";
 import { Dropdown, DropdownPopover, DropdownTrigger } from "@/components/base/dropdown/dropdown";

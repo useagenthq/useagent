@@ -98,12 +98,14 @@ describe("ConversationAnnouncer mapping", () => {
 
   test("a real failure stays silent (the error banner owns it)", () => {
     mount(RUNNING);
+    expect(text()).toBe("The agent is working.");
     rerender({
       ...RUNNING,
       running: false,
       turns: [turn("root", "failed", "The model returned an error.")],
     });
-    expect(text()).toBe("");
+    // Nothing new is said: the region keeps its last sentence.
+    expect(text()).toBe("The agent is working.");
   });
 
   test("a newly pending gateway approval is announced", () => {
