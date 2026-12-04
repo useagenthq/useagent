@@ -221,6 +221,26 @@ jobs:
       - run: bun run test
         working-directory: packages/${{ matrix.package }}
 
+  github-action-test:
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - name: Install agent client and linked package dependencies
+        run: bun scripts/install-package.ts agent-client
+      - name: Install GitHub Action dependencies
+        run: bun install --frozen-lockfile
+        working-directory: integrations/github-action
+      - name: Test GitHub Action
+        run: bun run test
+        working-directory: integrations/github-action
+      - name: Typecheck GitHub Action
+        run: bun run typecheck
+        working-directory: integrations/github-action
+
   # ── Private production release/rollback contracts ─────────────────────────
   # useagent-pro versions the Hetzner lane so the application commit is also
   # the immutable ops identity. Keep its hermetic canaries, rollback harnesses,

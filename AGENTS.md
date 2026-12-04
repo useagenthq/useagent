@@ -17,6 +17,8 @@ work, and the map of core seams. Read the area guide before touching an area:
 - `deploy/` release and runtime tooling (native runtime staging, the local
   sandbox image); `infra/self-host/` the self-hosting kit; `apps/desktop/` the
   Electron shell; `docs-site/` the docs; `docs/architecture/` decisions.
+- `integrations/` entry points that connect UseAgent to external developer
+  workflows, including the GitHub Action.
 
 No workspace: run `bun install --frozen-lockfile` in `frontend/`, `backend/` and
 every `packages/*/` (file: links copy a package and skip its deps).
