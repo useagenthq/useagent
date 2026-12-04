@@ -62,26 +62,22 @@ describe("parseRunArgs", () => {
     expect(() => parseRunArgs(["hi", "--engine"])).toThrow(/needs a value/);
   });
 
-  test("returns help for -h, --help, and --help=<value> wherever they appear before --", () => {
+  test("returns help for exact -h and --help wherever they appear before --", () => {
     expect(parseRunArgs(["-h"])).toEqual({ help: true });
     expect(parseRunArgs(["--help"])).toEqual({ help: true });
     expect(parseRunArgs(["fix", "-h"])).toEqual({ help: true });
     expect(parseRunArgs(["--bogus", "--help"])).toEqual({ help: true });
-    expect(parseRunArgs(["fix", "--help=anything"])).toEqual({ help: true });
+    expect(() => parseRunArgs(["fix", "--help=anything"])).toThrow("unknown flag: --help");
     expect(commandArgs(parseRunArgs(["fix", "-h="])).prompt).toBe("fix -h=");
   });
 
-  test("only rejects single-dash tokens matching the flag shape", () => {
-    expect(() => parseRunArgs(["fix", "-w"])).toThrow("unknown flag: -w");
-    expect(() => parseRunArgs(["fix", "-abc"])).toThrow("unknown flag: -abc");
-    expect(() => parseRunArgs(["fix", "-no-color"])).toThrow("unknown flag: -no-color");
+  test("keeps every other dash token in the prompt, as before", () => {
+    expect(commandArgs(parseRunArgs(["Explain", "-Wall"])).prompt).toBe("Explain -Wall");
     expect(
       commandArgs(
-        parseRunArgs(["-Wall breaks the build", "-tasks.jsonl", "-", "-1", "-0.5"]),
+        parseRunArgs(["fix", "-w", "-abc", "-no-color", "-tasks.jsonl", "-", "-1", "-0.5"]),
       ).prompt,
-    ).toBe(
-      "-Wall breaks the build -tasks.jsonl - -1 -0.5",
-    );
+    ).toBe("fix -w -abc -no-color -tasks.jsonl - -1 -0.5");
   });
 
   test("stops option parsing at --", () => {
@@ -121,10 +117,11 @@ describe("parseFanArgs", () => {
     expect(() => parseFanArgs(["a.jsonl", "b.jsonl"])).toThrow(/single tasks file/);
   });
 
-  test("returns help and rejects single-dash flags", () => {
+  test("returns help and keeps a dash-named tasks file, as before", () => {
     expect(parseFanArgs(["-h"])).toEqual({ help: true });
     expect(parseFanArgs(["--help"])).toEqual({ help: true });
-    expect(() => parseFanArgs(["tasks.jsonl", "-w"])).toThrow("unknown flag: -w");
+    expect(commandArgs(parseFanArgs(["-tasks"])).file).toBe("-tasks");
+    expect(() => parseFanArgs(["tasks.jsonl", "-w"])).toThrow(/single tasks file/);
   });
 
   test("consumes help-looking value flag values", () => {
@@ -144,10 +141,10 @@ describe("parseStatusArgs", () => {
     expect(() => parseStatusArgs([])).toThrow(/needs a run id/);
     expect(() => parseStatusArgs(["a", "b"])).toThrow(/single run id/);
   });
-  test("returns help and rejects single-dash flags", () => {
+  test("returns help and keeps other dash tokens as positionals, as before", () => {
     expect(parseStatusArgs(["-h"])).toEqual({ help: true });
     expect(parseStatusArgs(["--help"])).toEqual({ help: true });
-    expect(() => parseStatusArgs(["run_1", "-w"])).toThrow("unknown flag: -w");
+    expect(() => parseStatusArgs(["run_1", "-w"])).toThrow(/single run id/);
   });
 });
 
@@ -206,10 +203,11 @@ describe("CLI help", () => {
     });
   }
 
-  test("an unknown single-dash flag exits 2", async () => {
-    const result = await spawnCli(["run", "-w", "x"]);
-    expect(result.exitCode).toBe(2);
+  test("a dash word in the prompt reaches the API key check, as before", async () => {
+    const result = await spawnCli(["run", "Explain", "-Wall"]);
+    expect(result.exitCode).toBe(1);
     expect(result.stdout).toBe("");
-    expect(result.stderr).toContain("error: unknown flag: -w");
+    expect(result.stderr).toContain("USEAGENT_API_KEY is not set");
+    expect(result.stderr).not.toContain("unknown flag");
   });
 });

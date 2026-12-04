@@ -88,7 +88,7 @@ function requestsHelp(argv: readonly string[], valueFlags: ReadonlySet<string>):
       i++;
       continue;
     }
-    if (token === "-h" || name === "--help") return true;
+    if (token === "-h" || token === "--help") return true;
   }
   return false;
 }
@@ -108,10 +108,9 @@ function tokenize(argv: readonly string[], spec: FlagSpec): Tokens | HelpRequest
       options = false;
       continue;
     }
+    // Only exact -h is help; every other single-dash token stays text, so
+    // `run Explain -Wall` keeps "-Wall" in its prompt and `fan -tasks` reads "-tasks".
     if (!options || !token.startsWith("--")) {
-      if (options && /^-[A-Za-z][A-Za-z0-9-]*$/.test(token)) {
-        throw new CliError(`unknown flag: ${token}`, 2);
-      }
       positionals.push(token);
       continue;
     }
