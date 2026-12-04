@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { PERMISSION_MODES } from "@useagent/agent-client/wire";
 import type { AppEnv } from "../http";
 import {
   getPublicThreadRelationshipView,
@@ -12,31 +13,32 @@ import { isPermissionMode, PermissionModeUnsupportedError } from "../engines/per
 import { productChildThreadsEnabled, threadRelationshipsEnabled } from "./thread-relationship-switch";
 import { pumpThread } from "../worker";
 import { runQueueView } from "../fleet/view";
-import { RunPromptTooLargeError } from "../commands/prompt-policy";
-import { RunAdmissionClosedError } from "../commands/admission";
-import { SandboxMinutesExceededError } from "./sandbox-minutes";
-import { FleetQueueLimitError } from "../fleet/intake";
 import { and, desc, eq } from "drizzle-orm";
 import { db } from "../db/client";
 import { agentExecutions, finishedWorkReceipts, runs } from "../db/schema";
 import { createChildSession } from "./child-sessions";
-import { isReservedIdempotencyKey } from "../bots/handoff-keys";
+import { idempotencyKeyRefusal, isReservedIdempotencyKey } from "../bots/handoff-keys";
 import {
   CHILD_CONTEXT_MAX_BYTES,
   CHILD_CONTEXT_MAX_CHARS,
   CHILD_TRANSCRIPT_EVENT_LIMIT,
 } from "./child-session-policy";
-import { UploadClaimError } from "../uploads/repo";
 import { loadCanonicalExecutionEvents } from "./canonical-events";
 import { strictOrgSecretRedactor } from "../secrets/store";
 import { listArtifactsForOrg } from "../artifacts/repo";
-import { SpendAllowanceExceededError } from "./spend";
+import { runStartRefusalResponse } from "./start-refusal";
+import { isUuid } from "../util/uuid";
 
 const CONTINUE_REFERENCE_LIMIT = 4;
 const CONTINUE_RESULT_MAX_CHARS = 1_000;
+const MAX_IDEMPOTENCY_KEY_LENGTH = 240;
 const MAX_CURSOR_MICROSECONDS = 253_402_300_799_999_999n;
 
 const routes = new Hono<AppEnv>();
+
+function invalidBody(field: string, message: string) {
+  return { error: "invalid_body", field, message } as const;
+}
 
 function wire(view: ThreadRelationshipView) {
   return {
@@ -139,18 +141,29 @@ routes.post("/:parentThreadId/continue-native-child", async (c) => {
   if (Buffer.byteLength(raw, "utf8") > 128 * 1024) return c.json({ error: "request_too_large" }, 413);
   let body: unknown;
   try { body = JSON.parse(raw); } catch { return c.json({ error: "invalid_json" }, 400); }
-  if (!body || typeof body !== "object" || Array.isArray(body)) return c.json({ error: "invalid_body" }, 400);
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return c.json(invalidBody("body", "Send a JSON object."), 400);
+  }
   const record = body as Record<string, unknown>;
   const executionId = typeof record.executionId === "string" ? record.executionId.trim() : "";
   const title = typeof record.title === "string" ? record.title.trim() : "";
   const idempotencyKey = typeof record.idempotencyKey === "string"
     ? record.idempotencyKey.trim()
     : c.req.header("idempotency-key")?.trim() ?? "";
-  if (
-    !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(executionId) ||
-    !title || title.length > 160 || !idempotencyKey || idempotencyKey.length > 240
-  ) return c.json({ error: "invalid_body" }, 400);
-  if (isReservedIdempotencyKey(idempotencyKey)) return c.json({ error: "reserved_idempotency_key" }, 400);
+  if (!isUuid(executionId)) {
+    return c.json(invalidBody("executionId", "executionId must be the id of a native child execution."), 400);
+  }
+  if (!title) return c.json(invalidBody("title", "title is required."), 400);
+  if (title.length > 160) return c.json(invalidBody("title", "title can be up to 160 characters."), 400);
+  if (!idempotencyKey || idempotencyKey.length > MAX_IDEMPOTENCY_KEY_LENGTH) {
+    return c.json(invalidBody(
+      "idempotencyKey",
+      `Send an idempotencyKey field or Idempotency-Key header of 1 to ${MAX_IDEMPOTENCY_KEY_LENGTH} characters.`,
+    ), 400);
+  }
+  if (isReservedIdempotencyKey(idempotencyKey)) {
+    return c.json(idempotencyKeyRefusal("reserved_idempotency_key"), 400);
+  }
   const [source] = await db.select({ execution: agentExecutions, run: runs }).from(agentExecutions)
     .innerJoin(runs, eq(runs.id, agentExecutions.runId))
     .where(and(
@@ -243,8 +256,8 @@ routes.post("/:parentThreadId/continue-native-child", async (c) => {
       sourceExecutionId: source.execution.id,
     });
   } catch (error) {
-    if (error instanceof SpendAllowanceExceededError) return c.json(error.body, 402);
-    if (error instanceof SandboxMinutesExceededError) return c.json(error.body, 402);
+    const refusal = runStartRefusalResponse(error);
+    if (refusal) return c.json(refusal.body, refusal.status);
     throw error;
   }
   if (outcome.status === "conflict") return c.json({ error: "idempotency_key_reused" }, 409);
@@ -262,25 +275,47 @@ routes.post("/:parentThreadId/continue-native-child", async (c) => {
 routes.post("/:threadId/messages", async (c) => {
   if (!productChildThreadsEnabled()) return c.json({ error: "not_found" }, 404);
   const idempotencyKey = c.req.header("idempotency-key")?.trim();
-  if (!idempotencyKey || idempotencyKey.length > 240) return c.json({ error: "invalid_idempotency_key" }, 400);
-  if (isReservedIdempotencyKey(idempotencyKey)) return c.json({ error: "reserved_idempotency_key" }, 400);
+  if (!idempotencyKey || idempotencyKey.length > MAX_IDEMPOTENCY_KEY_LENGTH) {
+    return c.json(idempotencyKeyRefusal("invalid_idempotency_key", { maxLength: MAX_IDEMPOTENCY_KEY_LENGTH }), 400);
+  }
+  if (isReservedIdempotencyKey(idempotencyKey)) {
+    return c.json(idempotencyKeyRefusal("reserved_idempotency_key"), 400);
+  }
   const raw = await c.req.text();
   if (Buffer.byteLength(raw, "utf8") > 128 * 1024) return c.json({ error: "request_too_large" }, 413);
   let body: unknown;
   try { body = JSON.parse(raw); } catch { return c.json({ error: "invalid_json" }, 400); }
-  if (!body || typeof body !== "object" || Array.isArray(body)) return c.json({ error: "invalid_body" }, 400);
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return c.json(invalidBody("body", "Send a JSON object."), 400);
+  }
   const record = body as Record<string, unknown>;
-  if (Object.keys(record).some((key) => key !== "text" && key !== "attachments" && key !== "permission_mode")) return c.json({ error: "invalid_body" }, 400);
+  const unknownKey = Object.keys(record).find((key) => key !== "text" && key !== "attachments" && key !== "permission_mode");
+  if (unknownKey !== undefined) {
+    const shown = unknownKey.length > 64 ? `${unknownKey.slice(0, 64)}...` : unknownKey;
+    return c.json(invalidBody(
+      shown,
+      `Unknown field ${JSON.stringify(shown)}. Send only text, attachments and permission_mode.`,
+    ), 400);
+  }
   const text = typeof record.text === "string" ? record.text.trim() : "";
   const attachments = record.attachments === undefined ? [] : record.attachments;
   // The chip's choice for this turn; absent keeps the thread's current mode.
   const permissionMode = record.permission_mode === undefined ? undefined : record.permission_mode;
-  if (
-    !text || !Array.isArray(attachments) || attachments.length > 10 ||
-    attachments.some((id) => typeof id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) ||
-    (permissionMode !== undefined && !isPermissionMode(permissionMode))
-  ) {
-    return c.json({ error: "invalid_body" }, 400);
+  if (!text) return c.json(invalidBody("text", "text is required."), 400);
+  if (!Array.isArray(attachments)) {
+    return c.json(invalidBody("attachments", "attachments must be a list of upload ids."), 400);
+  }
+  if (attachments.length > 10) {
+    return c.json(invalidBody("attachments", "Send at most 10 attachments."), 400);
+  }
+  if (attachments.some((id) => typeof id !== "string" || !isUuid(id))) {
+    return c.json(invalidBody("attachments", "Each attachment must be an upload id."), 400);
+  }
+  if (permissionMode !== undefined && !isPermissionMode(permissionMode)) {
+    return c.json(invalidBody(
+      "permission_mode",
+      `permission_mode must be one of: ${PERMISSION_MODES.join(", ")}.`,
+    ), 400);
   }
   const attachmentIds = [...new Set(attachments as string[])];
   try {
@@ -302,12 +337,8 @@ routes.post("/:threadId/messages", async (c) => {
     const queue = await runQueueView(accepted.runId);
     return c.json({ id: accepted.runId, status: queue?.state === "queued" ? "queued" : "running", queue }, 201);
   } catch (error) {
-    if (error instanceof RunPromptTooLargeError) return c.json({ error: error.code }, 413);
-    if (error instanceof UploadClaimError) return c.json({ error: "upload_unavailable" }, 409);
-    if (error instanceof RunAdmissionClosedError) return c.json(error.body, 503);
-    if (error instanceof SpendAllowanceExceededError) return c.json(error.body, 402);
-    if (error instanceof SandboxMinutesExceededError) return c.json(error.body, 402);
-    if (error instanceof FleetQueueLimitError) return c.json({ error: error.code, retryable: true, limit: error.limit }, 429);
+    const refusal = runStartRefusalResponse(error);
+    if (refusal) return c.json(refusal.body, refusal.status);
     if (error instanceof PermissionModeUnsupportedError) return c.json({ error: error.code, engine: error.engine }, 400);
     throw error;
   }

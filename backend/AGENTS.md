@@ -8,7 +8,7 @@ below are relative to `backend/`.
 
 - `src/index.ts` is the backend (port 3201). Boot takes the single-backend lock
   (`src/db/single-backend.ts`), migrates, recovers stale runs, starts the
-  periodic jobs and mounts every route. A new router is session-protected
+  periodic jobs and builds the route table through `src/app.ts`. A new router is session-protected
   unless `src/middleware/org.ts` lists it public (in development, `allowDevOrg`
   in `src/env.ts` admits a seeded identity); API keys reach only what
   `src/middleware/bearer.ts` allows.

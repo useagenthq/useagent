@@ -1,5 +1,10 @@
 import { createHash } from "node:crypto";
-import { Daytona, DaytonaNotFoundError } from "@daytona/sdk";
+import {
+  Daytona,
+  DaytonaConnectionError,
+  DaytonaConnectionTimeoutError,
+  DaytonaNotFoundError,
+} from "@daytona/sdk";
 import type {
   SandboxComputerUse,
   SandboxCreateOptions,
@@ -12,7 +17,10 @@ import type {
   SandboxRecording,
   SandboxTemplateStatus,
 } from "@useagent/sandbox-contract";
-import { SandboxNotFoundError } from "@useagent/sandbox-contract";
+import {
+  SandboxNotFoundError,
+  SandboxUnresponsiveError,
+} from "@useagent/sandbox-contract";
 
 export interface DaytonaApiConfig {
   apiKey: string;
@@ -125,6 +133,24 @@ function isSnapshotNotFound(error: unknown): boolean {
     (error instanceof Error && /not found|does not exist/i.test(error.message));
 }
 
+async function sandboxOperation<T>(
+  operation: string,
+  run: () => Promise<T>,
+  mapConnectionTimeout = true,
+): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    if (
+      error instanceof DaytonaConnectionError &&
+      (mapConnectionTimeout || !(error instanceof DaytonaConnectionTimeoutError))
+    ) {
+      throw new SandboxUnresponsiveError(operation, error);
+    }
+    throw error;
+  }
+}
+
 class DaytonaProcess implements SandboxProcess {
   constructor(private readonly source: DaytonaProcessPort) {}
 
@@ -134,20 +160,28 @@ class DaytonaProcess implements SandboxProcess {
     env?: Record<string, string>,
     timeoutSeconds?: number,
   ) {
-    const result = await this.source.executeCommand(command, cwd, env, timeoutSeconds);
+    const result = await sandboxOperation(
+      "process.execute",
+      () => this.source.executeCommand(command, cwd, env, timeoutSeconds),
+      // The SDK uses this timeout for caller deadlines on commands and file transfers.
+      false,
+    );
     return { result: result.result, exitCode: result.exitCode };
   }
 
   async createSession(sessionId: string): Promise<unknown> {
-    return await this.source.createSession(sessionId);
+    return await sandboxOperation("process.session.create", () =>
+      this.source.createSession(sessionId));
   }
 
   async deleteSession(sessionId: string): Promise<unknown> {
-    return await this.source.deleteSession(sessionId);
+    return await sandboxOperation("process.session.delete", () =>
+      this.source.deleteSession(sessionId));
   }
 
   async getSession(sessionId: string) {
-    const session = await this.source.getSession(sessionId);
+    const session = await sandboxOperation("process.session.get", () =>
+      this.source.getSession(sessionId));
     return {
       ...(session.sessionId === undefined ? {} : { sessionId: session.sessionId }),
       commands: session.commands.map(({ id, exitCode }) => ({
@@ -158,7 +192,8 @@ class DaytonaProcess implements SandboxProcess {
   }
 
   async getSessionCommand(sessionId: string, commandId: string) {
-    const command = await this.source.getSessionCommand(sessionId, commandId);
+    const command = await sandboxOperation("process.session.command", () =>
+      this.source.getSessionCommand(sessionId, commandId));
     return {
       id: command.id,
       ...(command.exitCode === undefined ? {} : { exitCode: command.exitCode }),
@@ -170,7 +205,12 @@ class DaytonaProcess implements SandboxProcess {
     request: { command: string; runAsync?: boolean; suppressInputEcho?: boolean },
     timeoutSeconds?: number,
   ) {
-    const result = await this.source.executeSessionCommand(sessionId, request, timeoutSeconds);
+    const result = await sandboxOperation(
+      "process.session.execute",
+      () => this.source.executeSessionCommand(sessionId, request, timeoutSeconds),
+      // The SDK uses this timeout for caller deadlines on commands and file transfers.
+      false,
+    );
     return {
       cmdId: result.cmdId,
       output: result.output,
@@ -181,7 +221,8 @@ class DaytonaProcess implements SandboxProcess {
   }
 
   async getSessionCommandLogs(sessionId: string, commandId: string) {
-    const logs = await this.source.getSessionCommandLogs(sessionId, commandId);
+    const logs = await sandboxOperation("process.session.logs", () =>
+      this.source.getSessionCommandLogs(sessionId, commandId));
     return { output: logs.output, stdout: logs.stdout, stderr: logs.stderr };
   }
 
@@ -192,7 +233,8 @@ class DaytonaProcess implements SandboxProcess {
     onStderr: (chunk: string) => void,
   ): Promise<void> {
     // Daytona's callback is live-only: reconnects do not provide a byte-offset replay contract.
-    await this.source.getSessionCommandLogs(sessionId, commandId, onStdout, onStderr);
+    await sandboxOperation("process.session.logs.follow", () =>
+      this.source.getSessionCommandLogs(sessionId, commandId, onStdout, onStderr));
   }
 
   async sendSessionCommandInput(
@@ -200,11 +242,13 @@ class DaytonaProcess implements SandboxProcess {
     commandId: string,
     data: string,
   ): Promise<void> {
-    await this.source.sendSessionCommandInput(sessionId, commandId, data);
+    await sandboxOperation("process.session.input", () =>
+      this.source.sendSessionCommandInput(sessionId, commandId, data));
   }
 
   async listSessions() {
-    const sessions = await this.source.listSessions();
+    const sessions = await sandboxOperation("process.session.list", () =>
+      this.source.listSessions());
     return sessions.map((session) => ({
       sessionId: session.sessionId,
       commands: session.commands.map(({ id, exitCode }) => ({
@@ -215,11 +259,13 @@ class DaytonaProcess implements SandboxProcess {
   }
 
   async listPtySessions() {
-    return (await this.source.listPtySessions()).map(({ id }) => ({ id }));
+    return (await sandboxOperation("process.pty.list", () =>
+      this.source.listPtySessions())).map(({ id }) => ({ id }));
   }
 
   async killPtySession(sessionId: string): Promise<void> {
-    await this.source.killPtySession(sessionId);
+    await sandboxOperation("process.pty.kill", () =>
+      this.source.killPtySession(sessionId));
   }
 
   async createPty(options: {
@@ -309,7 +355,7 @@ class DaytonaProcess implements SandboxProcess {
       waitForConnection: () => pty.waitForConnection(),
       waitForTermination,
       sendInput: (data) => pty.sendInput(data),
-      resize: (cols, rows) => pty.resize(cols, rows),
+      resize: (cols, rows) => sandboxOperation("process.pty.resize", () => pty.resize(cols, rows)),
       disconnect: async () => {
         try {
           await pty.disconnect();
@@ -318,7 +364,7 @@ class DaytonaProcess implements SandboxProcess {
           settleTermination?.({ error: DAYTONA_PTY_DISCONNECTED });
         }
       },
-      kill: () => pty.kill(),
+      kill: () => sandboxOperation("process.pty.kill", () => pty.kill()),
     };
   }
 }
@@ -327,16 +373,25 @@ class DaytonaFileSystem implements SandboxFileSystem {
   constructor(private readonly source: SandboxFileSystem) {}
 
   async getFileDetails(path: string): Promise<{ size?: number }> {
-    const details = await this.source.getFileDetails(path);
+    const details = await sandboxOperation("file.details", () =>
+      this.source.getFileDetails(path));
     return { size: details.size };
   }
 
   async downloadFile(path: string): Promise<Buffer> {
-    return Buffer.from(await this.source.downloadFile(path));
+    return Buffer.from(await sandboxOperation(
+      "file.download",
+      () => this.source.downloadFile(path),
+      false,
+    ));
   }
 
   async uploadFile(file: Buffer, remotePath: string, timeout?: number): Promise<void> {
-    await this.source.uploadFile(file, remotePath, timeout);
+    await sandboxOperation(
+      "file.upload",
+      () => this.source.uploadFile(file, remotePath, timeout),
+      false,
+    );
   }
 }
 

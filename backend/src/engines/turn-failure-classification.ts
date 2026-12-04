@@ -24,6 +24,8 @@
 
 import { providerKeyLimitReason } from "../provider-gateway/key-limit";
 import { relayedKeyRejectedFailure } from "../provider-gateway/rejected-key";
+import { isSandboxUnresponsiveError } from "@useagent/sandbox-contract";
+import { errorMessage } from "../util/error-message";
 
 /** Substrings that mark a dropped provider stream (transient infrastructure
  *  interruption, e.g. the backend restarting under a live turn) rather than a
@@ -48,19 +50,56 @@ export interface TurnFailureClassification {
   readonly summary: string;
 }
 
-function errorMessage(error: unknown): string {
-  // An Error's own message wins (even empty, so a message-less throw stays a
-  // bare "engine error" rather than the string "Error"); non-Error throws
-  // stringify.
-  if (error instanceof Error) return error.message;
-  return String(error ?? "");
+const MAX_CAUSE_DEPTH = 5;
+
+function causeChain(error: unknown): unknown[] {
+  const chain: unknown[] = [];
+  const seen = new Set<object>();
+  let current: unknown = error;
+  while (chain.length < MAX_CAUSE_DEPTH) {
+    if (typeof current === "object" && current !== null && seen.has(current)) break;
+    chain.push(current);
+    if (typeof current !== "object" || current === null) break;
+    seen.add(current);
+    let cause: unknown;
+    try {
+      if (!("cause" in current)) break;
+      cause = (current as { cause?: unknown }).cause;
+    } catch {
+      break;
+    }
+    if (cause === undefined) break;
+    current = cause;
+  }
+  return chain;
+}
+
+function failureText(error: unknown): string {
+  return errorMessage(error ?? "");
+}
+
+function sandboxFailureChain(error: unknown): { chain: unknown[]; index: number } | null {
+  const chain = causeChain(error);
+  const index = chain.findIndex(isSandboxUnresponsiveError);
+  return index === -1 ? null : { chain, index };
+}
+
+/** Preserve an unresponsive operation's original SDK or RPC text in operator logs. */
+export function turnFailureLogMessage(error: unknown): string {
+  const failure = sandboxFailureChain(error);
+  if (!failure) return errorMessage(error);
+  const message = errorMessage(failure.chain[failure.index]);
+  const detail = errorMessage(failure.chain.at(-1));
+  return failure.index === failure.chain.length - 1 || !detail
+    ? message
+    : `${message}: ${detail}`;
 }
 
 /** True when the error is a dropped provider stream (transient), NOT a real
  *  provider error. Cancellation + timeout are resolved BEFORE this by the
  *  worker; this only classifies the remaining engine errors. */
 export function isTransientStreamDrop(error: unknown): boolean {
-  const message = errorMessage(error);
+  const message = failureText(error);
   return TRANSIENT_STREAM_MARKERS.some((marker) => message.includes(marker));
 }
 
@@ -72,6 +111,14 @@ export function classifyTurnFailure(
   error: unknown,
   redactText: (text: string) => string = (text) => text,
 ): TurnFailureClassification {
+  if (sandboxFailureChain(error)) {
+    return {
+      kind: "transient",
+      resumable: true,
+      label: "Computer stopped responding",
+      summary: "This task's computer stopped responding. Send your message again.",
+    };
+  }
   if (isTransientStreamDrop(error)) {
     return {
       kind: "transient",
@@ -85,17 +132,17 @@ export function classifyTurnFailure(
   }
   // A spent provider key is the one provider error worth naming plainly: the
   // engine relays the provider's refusal text, and the fix is an admin's.
-  const keyLimit = providerKeyLimitReason(errorMessage(error));
+  const keyLimit = providerKeyLimitReason(failureText(error));
   if (keyLimit) {
     return { kind: "provider", resumable: false, label: "Provider key limit reached", summary: keyLimit };
   }
   // A member's key the provider rejected: the gateway marked it and handed the
   // engine this remedy, which the engine relays in its error.
-  const rejected = relayedKeyRejectedFailure(errorMessage(error));
+  const rejected = relayedKeyRejectedFailure(failureText(error));
   if (rejected) {
     return { kind: "provider", resumable: false, label: rejected.label, summary: rejected.reason };
   }
-  const message = redactText(errorMessage(error));
+  const message = redactText(failureText(error));
   return {
     kind: "provider",
     resumable: false,

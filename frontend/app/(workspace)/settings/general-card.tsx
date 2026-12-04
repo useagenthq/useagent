@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/base/buttons/button";
 import { InputBase, TextField } from "@/components/base/input/input";
+import { Skeleton } from "@/components/base/skeleton/skeleton";
 import { listWorkspaces, useSession, type Workspace, workspacesChanged } from "@/lib/auth";
 import { cx } from "@/utils/cx";
 import { canManageTeam, renameWorkspace } from "./team-api";
@@ -25,7 +26,7 @@ export type ActiveWorkspace = Pick<Workspace, "id" | "name" | "role">;
 
 /** A read-only value; `null` while the session is still loading. */
 function Value({ value }: { value: string | null }) {
-  if (value === null) return null;
+  if (value === null) return <Skeleton className="h-4 w-28 rounded-lg" />;
   return (
     <p className={cx("text-body-2-regular", value ? "text-text-primary" : "text-text-secondary")}>
       {value || "Not set"}

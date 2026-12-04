@@ -14,7 +14,7 @@ import { activeSectionIndex, settingsAnchorOffset } from "./settings-rail-active
 
 export const SETTINGS_SECTIONS = [
   { id: "general", label: "General" },
-  { id: "providers", label: "Providers" },
+  { id: "providers", label: "Model keys" },
   { id: "integrations", label: "Integrations" },
   { id: "usage", label: "Usage" },
   { id: "infrastructure", label: "Infrastructure" },

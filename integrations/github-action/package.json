@@ -1,0 +1,16 @@
+{
+  "name": "@useagent/github-action",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "bunx -p typescript@5.9.3 tsc --noEmit",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@useagent/agent-client": "file:../../packages/agent-client"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.3.14"
+  }
+}

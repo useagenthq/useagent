@@ -125,6 +125,37 @@ describe("child session gateway tools", () => {
     expect(JSON.stringify(schemas)).not.toContain("actorId");
   });
 
+  test("batch errors identify the child index and field", async () => {
+    process.env.PRODUCT_CHILD_THREADS = "on";
+    const claims = await fixture();
+    const missingTitle = await executeChildSessionTool(
+      claims,
+      "child_session_create_many",
+      {
+        idempotencyKey: "invalid-title",
+        children: [
+          { title: "ok", prompt: "p" },
+          { prompt: "p" },
+        ],
+      },
+    );
+    expect(missingTitle.isError).toBe(true);
+    expect(missingTitle.content[0]?.text).toBe("children[1].title is required.");
+
+    const unknownEngine = await executeChildSessionTool(
+      claims,
+      "child_session_create_many",
+      {
+        idempotencyKey: "invalid-engine",
+        children: [{ title: "title", prompt: "p", engine: "unknown" }],
+      },
+    );
+    expect(unknownEngine.isError).toBe(true);
+    expect(unknownEngine.content[0]?.text).toBe(
+      "children[0].engine must be one of: mock, opencode, claude, codex, pi, chat, daytona, claude-sdk.",
+    );
+  });
+
   test("advertisement follows live child-session capability and readiness", async () => {
     const app = createGatewayApp();
     const enabledClaims = await fixture();

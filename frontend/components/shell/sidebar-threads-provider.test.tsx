@@ -7,10 +7,11 @@ import {
   refreshesSidebarThreads,
   SidebarThreadsProvider,
   useSidebarThreads,
+  useSidebarThreadsLoading,
 } from "./sidebar-threads-provider";
 
 function Probe(): ReactNode {
-  return <span data-count={useSidebarThreads().length} />;
+  return <span data-count={useSidebarThreads().length} data-loading={useSidebarThreadsLoading()} />;
 }
 
 test("the AppShell provider supplies one shared initial snapshot to consumers", () => {
@@ -21,6 +22,13 @@ test("the AppShell provider supplies one shared initial snapshot to consumers", 
       </SidebarThreadsProvider>,
     ),
   ).toContain('data-count="0"');
+  expect(
+    renderToStaticMarkup(
+      <SidebarThreadsProvider>
+        <Probe />
+      </SidebarThreadsProvider>,
+    ),
+  ).toContain('data-loading="true"');
 });
 
 test("run, relationship, execution, and fired-automation invalidations refresh the snapshot", () => {

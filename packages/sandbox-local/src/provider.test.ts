@@ -1,9 +1,19 @@
 import { describe, expect, test } from "bun:test";
-import type { LocalSandboxInfo } from "@useagent/runner-protocol";
-import { SandboxNotFoundError, memorySandboxLabelStore } from "@useagent/sandbox-contract";
+import { type LocalSandboxInfo, RpcError } from "@useagent/runner-protocol";
+import {
+  SandboxNotFoundError,
+  SandboxUnresponsiveError,
+  memorySandboxLabelStore,
+} from "@useagent/sandbox-contract";
+import { sandboxProviderConformance } from "@useagent/sandbox-contract/conformance";
 import { type FakeLink, fakeLink, fakeLinkDirectory } from "./fake-link";
 import { localProviderConfig } from "./plugin";
-import { LocalProvider, RunnerOfflineError, SandboxImageUnavailableError } from "./provider";
+import {
+  LocalProvider,
+  RunnerOfflineError,
+  RunnerPreparingError,
+  SandboxImageUnavailableError,
+} from "./provider";
 
 const IMAGE = { ref: "ghcr.io/useagenthq/sandbox:test", digest: "sha256:" + "a".repeat(64) };
 const ENV = { SANDBOX_IMAGE_REF: IMAGE.ref, SANDBOX_IMAGE_DIGEST: IMAGE.digest, SANDBOX_CPU: "2", SANDBOX_MEMORY_GIB: "4" };
@@ -52,7 +62,59 @@ function runner(overrides: Partial<Parameters<typeof fakeLink>[0]> = {}): FakeLi
   });
 }
 
+async function drain(provider: LocalProvider): Promise<void> {
+  for await (const _ of provider.list()) {
+    /* drain */
+  }
+}
+
+async function within<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), ms);
+  });
+  try {
+    return await Promise.race([promise, deadline]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 describe("local provider", () => {
+  sandboxProviderConformance("Local", () => {
+    const link = runner({
+      onCall: async (method, params) => {
+        switch (method) {
+          case "sandbox.create": {
+            const request = params as { image?: unknown; labels: Record<string, string> };
+            if (!request.image) throw new Error("sandbox.create requires an image");
+            return info({ id: "created-by-conformance", labels: { ...request.labels, "useagent.runner": "rn1" } });
+          }
+          case "sandbox.get":
+            if ((params as { sandboxId: string }).sandboxId !== "existing-for-get") {
+              throw Object.assign(new Error("no"), { code: "not_found" });
+            }
+            return info({ id: "existing-for-get", state: "stopped" });
+          case "sandbox.list":
+            if (params && typeof params === "object" && "sandboxId" in params) throw new Error("sandbox.list does not accept a sandbox id");
+            return [
+              info({ id: "listed-running" }),
+              info({ id: "listed-stopped", state: "stopped" }),
+            ];
+          default:
+            throw new Error(`unexpected conformance call: ${method}`);
+        }
+      },
+    });
+    return {
+      provider: new LocalProvider(localProviderConfig(ENV, { runnerId: "rn1" }), { links: fakeLinkDirectory([link]) }),
+      createOptions: { labels: { "useagent.run": "conformance" } },
+      createdId: "local:rn1:created-by-conformance",
+      existingId: "local:rn1:existing-for-get",
+      listedIds: ["local:rn1:listed-running", "local:rn1:listed-stopped"],
+    };
+  });
+
   test("creates on the selected runner with the deployment image, resources, logins and labels", async () => {
     const link = runner();
     const labels = memorySandboxLabelStore();
@@ -92,6 +154,32 @@ describe("local provider", () => {
     await expect(new LocalProvider(localProviderConfig(ENV, { runnerId: "rn1" }), {}).create()).rejects.toThrow(/link directory/);
   });
 
+  test("get and create report an offline runner without exposing its id", async () => {
+    const provider = new LocalProvider(localProviderConfig(ENV, { runnerId: "rn1" }), {
+      links: fakeLinkDirectory([runner({ online: false })]),
+    });
+    for (const operation of [() => provider.get("local:rn1:c1"), () => provider.create()]) {
+      const error = await operation().catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(RunnerOfflineError);
+      expect((error as RunnerOfflineError).message).toBe("Your machine is not connected. Open the desktop app to connect it.");
+      expect((error as RunnerOfflineError).message).not.toContain("rn1");
+      expect((error as RunnerOfflineError).runnerId).toBe("rn1");
+    }
+  });
+
+  test("get and create report a connected runner that is preparing its image", async () => {
+    const provider = new LocalProvider(localProviderConfig(ENV, { runnerId: "rn1" }), {
+      links: fakeLinkDirectory([runner({ online: false, preparing: true })]),
+    });
+    for (const operation of [() => provider.get("local:rn1:c1"), () => provider.create()]) {
+      const error = await operation().catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(RunnerPreparingError);
+      expect((error as RunnerPreparingError).message).toBe("Your machine is connected and still getting its sandbox image ready. Try again in a few minutes.");
+      expect((error as RunnerPreparingError).message).not.toContain("rn1");
+      expect((error as RunnerPreparingError).runnerId).toBe("rn1");
+    }
+  });
+
   test("get resolves the runner from the id and merges the plane's labels", async () => {
     const link = runner();
     const labels = memorySandboxLabelStore();
@@ -104,15 +192,47 @@ describe("local provider", () => {
     await expect(provider.get("local:rn2:c1")).rejects.toBeInstanceOf(RunnerOfflineError);
   });
 
-  test("list is complete or it fails: a bound provider lists its machine, an unbound one every machine", async () => {
+  test("get reports a runner missing from the directory without exposing its id", async () => {
+    const provider = new LocalProvider(localProviderConfig(ENV), { links: fakeLinkDirectory([runner()]) });
+    const error = await provider.get("local:rn2:c1").catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(RunnerOfflineError);
+    expect((error as RunnerOfflineError).message).toBe("Your machine is not connected. Open the desktop app to connect it.");
+    expect((error as RunnerOfflineError).message).not.toContain("rn2");
+    expect((error as RunnerOfflineError).runnerId).toBe("rn2");
+  });
+
+  test("list is complete or it fails", async () => {
+    const away = runner({ id: "rn2", online: false });
+    const directory = fakeLinkDirectory([runner(), away]);
+    const bound = new LocalProvider(localProviderConfig(ENV, { runnerId: "rn2" }), { links: directory });
+    await expect(drain(bound)).rejects.toBeInstanceOf(RunnerOfflineError);
+    const unbound = new LocalProvider(localProviderConfig(ENV), { links: directory });
+    await expect(drain(unbound)).rejects.toBeInstanceOf(RunnerOfflineError);
+  });
+
+  test("a bound provider lists its machine", async () => {
     const bound = new LocalProvider(localProviderConfig(ENV, { runnerId: "rn1" }), { links: fakeLinkDirectory([runner(), runner({ id: "rn2", online: false })]) });
     const ids: string[] = [];
     for await (const handle of bound.list()) ids.push(`${handle.id}:${handle.state}`);
     expect(ids).toEqual(["local:rn1:c1:started", "local:rn1:c2:stopped"]);
-    const away = new LocalProvider(localProviderConfig(ENV, { runnerId: "rn2" }), { links: fakeLinkDirectory([runner(), runner({ id: "rn2", online: false })]) });
-    await expect((async () => { for await (const _ of away.list()) { /* drain */ } })()).rejects.toBeInstanceOf(RunnerOfflineError);
+  });
+
+  test("an unbound list reports an offline runner without exposing its id", async () => {
     const unbound = new LocalProvider(localProviderConfig(ENV), { links: fakeLinkDirectory([runner(), runner({ id: "rn2", online: false })]) });
-    await expect((async () => { for await (const _ of unbound.list()) { /* drain */ } })()).rejects.toBeInstanceOf(RunnerOfflineError);
+    const error = await drain(unbound).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(RunnerOfflineError);
+    expect((error as RunnerOfflineError).message).toBe("Your machine is not connected. Open the desktop app to connect it.");
+    expect((error as RunnerOfflineError).message).not.toContain("rn2");
+    expect((error as RunnerOfflineError).runnerId).toBe("rn2");
+  });
+
+  test("an unbound list reports a connected runner that is preparing its image", async () => {
+    const unbound = new LocalProvider(localProviderConfig(ENV), { links: fakeLinkDirectory([runner(), runner({ id: "rn2", online: false, preparing: true })]) });
+    const error = await drain(unbound).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(RunnerPreparingError);
+    expect((error as RunnerPreparingError).message).toBe("Your machine is connected and still getting its sandbox image ready. Try again in a few minutes.");
+    expect((error as RunnerPreparingError).message).not.toContain("rn2");
+    expect((error as RunnerPreparingError).runnerId).toBe("rn2");
   });
 
   test("calls carry deadlines that outlast the command they ask for", async () => {
@@ -152,6 +272,72 @@ describe("local provider", () => {
 });
 
 describe("local process and file system", () => {
+  test("maps an RPC timeout to the neutral unresponsive error", async () => {
+    const cause = new RpcError("timeout", "process.execute did not answer within 605000 ms");
+    const link = runner({
+      onCall: async (method, params) => {
+        if (method === "process.execute") throw cause;
+        return runner().call(method, params);
+      },
+    });
+    const provider = new LocalProvider(localProviderConfig(ENV), { links: fakeLinkDirectory([link]) });
+    const { process } = await provider.get("local:rn1:c1");
+
+    const error = await process.executeCommand("sleep 600", undefined, undefined, 600)
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(SandboxUnresponsiveError);
+    expect((error as SandboxUnresponsiveError).operation).toBe("process.execute");
+    expect((error as Error).cause).toBe(cause);
+  });
+
+  test("maps a closed RpcError from another package copy", async () => {
+    const cause = Object.assign(new Error("link closed"), { name: "RpcError", code: "closed" });
+    const link = runner({
+      onCall: async (method, params) => {
+        if (method === "session.logs") throw cause;
+        return runner().call(method, params);
+      },
+    });
+    const provider = new LocalProvider(localProviderConfig(ENV), { links: fakeLinkDirectory([link]) });
+    const { process } = await provider.get("local:rn1:c1");
+
+    const error = await process.getSessionCommandLogs("s", "cmd-1")
+      .catch((caught: unknown) => caught);
+
+    expect(error).toBeInstanceOf(SandboxUnresponsiveError);
+    expect((error as SandboxUnresponsiveError).operation).toBe("session.logs");
+    expect((error as Error).cause).toBe(cause);
+  });
+
+  test("passes a lifecycle RPC timeout through unchanged", async () => {
+    const cause = Object.assign(new Error("sandbox.start did not answer"), { name: "RpcError", code: "timeout" });
+    const link = runner({
+      onCall: async (method, params) => {
+        if (method === "sandbox.start") throw cause;
+        return runner().call(method, params);
+      },
+    });
+    const provider = new LocalProvider(localProviderConfig(ENV), { links: fakeLinkDirectory([link]) });
+    const handle = await provider.get("local:rn1:c1");
+
+    await expect(handle.start()).rejects.toBe(cause);
+  });
+
+  test("passes another RpcError through unchanged", async () => {
+    const cause = new RpcError("refused", "command was refused");
+    const link = runner({
+      onCall: async (method, params) => {
+        if (method === "process.execute") throw cause;
+        return runner().call(method, params);
+      },
+    });
+    const provider = new LocalProvider(localProviderConfig(ENV), { links: fakeLinkDirectory([link]) });
+    const { process } = await provider.get("local:rn1:c1");
+
+    await expect(process.executeCommand("false")).rejects.toBe(cause);
+  });
+
   test("maps every SandboxProcess call to its rpc", async () => {
     const link = runner();
     const provider = new LocalProvider(localProviderConfig(ENV), { links: fakeLinkDirectory([link]) });
@@ -236,6 +422,122 @@ describe("local process and file system", () => {
     const provider = new LocalProvider(localProviderConfig(ENV), { links: fakeLinkDirectory([link]) });
     const { fs } = await provider.get("local:rn1:c1");
     await expect(fs.uploadFile(Buffer.from("x"), "/home/user/c.txt")).rejects.toThrow(/disk full/);
+  });
+
+  test("maps closed and timed-out file stream opens from another package copy", async () => {
+    for (const { code, operation, invoke } of [
+      {
+        code: "closed",
+        operation: "file.download",
+        invoke: (fs: Awaited<ReturnType<LocalProvider["get"]>>["fs"]) => fs.downloadFile("/home/user/a.txt"),
+      },
+      {
+        code: "timeout",
+        operation: "file.upload",
+        invoke: (fs: Awaited<ReturnType<LocalProvider["get"]>>["fs"]) => fs.uploadFile(Buffer.from("x"), "/home/user/a.txt"),
+      },
+    ] as const) {
+      const cause = Object.assign(new Error(`stream ${code}`), { name: "StreamRefusedError", code });
+      const link = runner({ onStream: async () => { throw cause; } });
+      const provider = new LocalProvider(localProviderConfig(ENV), { links: fakeLinkDirectory([link]) });
+      const { fs } = await provider.get("local:rn1:c1");
+
+      const error = await invoke(fs).catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(SandboxUnresponsiveError);
+      expect((error as SandboxUnresponsiveError).operation).toBe(operation);
+      expect((error as Error).message).toBe(`The sandbox stopped responding (${operation})`);
+      expect((error as Error).cause).toBe(cause);
+    }
+  });
+
+  test("passes another file stream refusal through unchanged", async () => {
+    const cause = Object.assign(new Error("file is missing"), { name: "StreamRefusedError", code: "not_found" });
+    const link = runner({ onStream: async () => { throw cause; } });
+    const provider = new LocalProvider(localProviderConfig(ENV), { links: fakeLinkDirectory([link]) });
+    const { fs } = await provider.get("local:rn1:c1");
+
+    await expect(fs.downloadFile("/home/user/missing.txt")).rejects.toBe(cause);
+  });
+
+  test("maps a link close after a file stream opens", async () => {
+    for (const { operation, invoke } of [
+      {
+        operation: "file.download",
+        invoke: (fs: Awaited<ReturnType<LocalProvider["get"]>>["fs"]) =>
+          fs.downloadFile("/home/user/a.txt"),
+      },
+      {
+        operation: "file.upload",
+        invoke: (fs: Awaited<ReturnType<LocalProvider["get"]>>["fs"]) =>
+          fs.uploadFile(Buffer.from("x"), "/home/user/a.txt"),
+      },
+    ] as const) {
+      let link!: FakeLink;
+      link = runner({
+        onStream: async (target, far) => {
+          if ((target as { kind: string }).kind === "file.read") {
+            await far.write(new TextEncoder().encode("partial"));
+          }
+          setTimeout(() => {
+            link.online = false;
+            far.reset("link closed during file transfer");
+          }, 0);
+        },
+      });
+      const provider = new LocalProvider(localProviderConfig(ENV), {
+        links: fakeLinkDirectory([link]),
+      });
+      const { fs } = await provider.get("local:rn1:c1");
+
+      const error = await invoke(fs).catch((caught: unknown) => caught);
+
+      expect(error).toBeInstanceOf(SandboxUnresponsiveError);
+      expect((error as SandboxUnresponsiveError).operation).toBe(operation);
+      expect((error as Error).cause).toBeInstanceOf(Error);
+      expect(((error as Error).cause as Error).message).toBe(
+        "stream reset by peer: link closed during file transfer",
+      );
+    }
+  });
+
+  test("an upload times out and resets a runner that never half-closes", async () => {
+    const reset = Promise.withResolvers<Error>();
+    const link = runner({
+      onStream: async (_target, far) => {
+        void far.done.catch((error: unknown) => reset.resolve(error as Error));
+      },
+    });
+    const provider = new LocalProvider(localProviderConfig(ENV), { links: fakeLinkDirectory([link]) });
+    const { fs } = await provider.get("local:rn1:c1");
+    const testDeadlineMs = 1_000;
+    await expect(
+      within(
+        fs.uploadFile(Buffer.from("x"), "/home/user/slow.txt", 0.05),
+        testDeadlineMs,
+        "upload did not settle within the test deadline",
+      ),
+    ).rejects.toThrow("upload to /home/user/slow.txt timed out after 0.05 seconds");
+    await expect(
+      within(reset.promise, testDeadlineMs, "peer reset did not settle within the test deadline"),
+    ).resolves.toMatchObject({
+      message: "stream reset by peer: upload to /home/user/slow.txt timed out after 0.05 seconds",
+    });
+  });
+
+  test("an upload that finishes resolves when it has a timeout", async () => {
+    const link = runner({
+      onStream: async (_target, far) => {
+        void (async () => {
+          const reader = far.readable.getReader();
+          while (!(await reader.read()).done) {}
+          far.end();
+        })();
+      },
+    });
+    const provider = new LocalProvider(localProviderConfig(ENV), { links: fakeLinkDirectory([link]) });
+    const { fs } = await provider.get("local:rn1:c1");
+    await expect(fs.uploadFile(Buffer.from("x"), "/home/user/fast.txt", 0.2)).resolves.toBeUndefined();
   });
 
   test("a pty is a stream with resize over rpc", async () => {

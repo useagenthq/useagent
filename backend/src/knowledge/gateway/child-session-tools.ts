@@ -200,6 +200,54 @@ function cleanString(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
+export function parseChildBatchChildren(values: unknown[], parentEngine: EngineId): {
+  children: Array<{
+    title: string;
+    prompt: string;
+    engine: EngineId | null;
+    model: string | null;
+  }>;
+} | { error: string } {
+  const children = [];
+  for (const [index, value] of values.entries()) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+      return { error: `children[${index}] must be an object with title and prompt.` };
+    }
+    const child = value as Record<string, unknown>;
+    if (child.title !== undefined && child.title !== null && typeof child.title !== "string") {
+      return { error: `children[${index}].title must be a string.` };
+    }
+    const title = cleanString(child.title);
+    if (!title) return { error: `children[${index}].title is required.` };
+    if (title.length > CHILD_TITLE_MAX_CHARS) {
+      return { error: `children[${index}].title is longer than ${CHILD_TITLE_MAX_CHARS} characters.` };
+    }
+    if (child.prompt !== undefined && child.prompt !== null && typeof child.prompt !== "string") {
+      return { error: `children[${index}].prompt must be a string.` };
+    }
+    const prompt = cleanString(child.prompt);
+    if (!prompt) return { error: `children[${index}].prompt is required.` };
+    const engine = cleanString(child.engine);
+    if (engine && !(ENGINE_IDS as readonly string[]).includes(engine)) {
+      return { error: `children[${index}].engine must be one of: ${ENGINE_IDS.join(", ")}.` };
+    }
+    const model = cleanString(child.model);
+    if (prompt.length > CHILD_PROMPT_MAX_CHARS) {
+      return { error: `children[${index}].prompt is longer than ${CHILD_PROMPT_MAX_CHARS} characters.` };
+    }
+    if (engine && engine !== parentEngine && !model) {
+      return { error: `children[${index}].model is required when engine differs from this run's engine (${parentEngine}).` };
+    }
+    children.push({
+      title,
+      prompt,
+      engine: (engine as EngineId) || null,
+      model: model || null,
+    });
+  }
+  return { children };
+}
+
 function stableJsonValue(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(stableJsonValue);
   if (value && typeof value === "object") {
@@ -324,22 +372,9 @@ async function createMany(
   if (!Array.isArray(args.children) || args.children.length < 1 || args.children.length > CHILD_BATCH_LIMIT) {
     return errorResult(`child_session_create_many requires 1 to ${CHILD_BATCH_LIMIT} children.`);
   }
-  const children = args.children.map((value) => {
-    if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-    const child = value as Record<string, unknown>;
-    const title = cleanString(child.title);
-    const prompt = cleanString(child.prompt);
-    const engine = cleanString(child.engine);
-    const model = cleanString(child.model);
-    if (!title || !prompt || (engine && !(ENGINE_IDS as readonly string[]).includes(engine))) return null;
-    return {
-      title,
-      prompt,
-      engine: (engine as EngineId) || null,
-      model: model || null,
-    };
-  });
-  if (children.some((child) => child === null)) return errorResult("invalid child_session_create_many child.");
+  const result = parseChildBatchChildren(args.children, run.engine);
+  if ("error" in result) return errorResult(result.error);
+  const { children } = result;
   try {
     const outcome = await acceptProductChildBatch({
       orgId: claims.orgId,

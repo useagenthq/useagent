@@ -50,16 +50,9 @@ import {
 } from "./proposals";
 import { publishOrgChange } from "../runs/org-signals";
 import { UploadClaimError } from "../uploads/repo";
+import { contentDisposition } from "../util/content-disposition";
 import { getArtifactQualityForOrg } from "./quality";
-
-function disposition(name: string, inline: boolean): string {
-  const fallback = name.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
-  const encoded = encodeURIComponent(name).replace(
-    /['()*]/g,
-    (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
-  );
-  return `${inline ? "inline" : "attachment"}; filename="${fallback}"; filename*=UTF-8''${encoded}`;
-}
+import { uuidParam } from "../util/uuid-param";
 
 function parseRange(value: string | undefined, size: number): ArtifactByteRange | null {
   if (!value) return null;
@@ -98,7 +91,7 @@ function contentHeaders(
   const headers = new Headers({
     "accept-ranges": "bytes",
     "cache-control": "private, max-age=300",
-    "content-disposition": disposition(artifact.name, inline),
+    "content-disposition": contentDisposition(artifact.name, inline),
     "content-type": artifact.contentType,
     "cross-origin-resource-policy": "same-origin",
     etag: `"sha256-${artifact.sha256}"`,
@@ -110,10 +103,12 @@ function contentHeaders(
   return headers;
 }
 
-// A run's artifacts are packaged in-memory before streaming, so their summed
-// byte size is bounded. Every artifact of the run goes in, or the request is
-// refused: an archive never leaves a file out without saying so.
+// A run's artifacts are packaged in-memory before streaming, so their count and
+// the bytes read for them are bounded. Every artifact of the run goes in, or the
+// request is refused: an archive never leaves a file out without saying so.
+const ARCHIVE_MAX_ENTRIES = 1000;
 const ARCHIVE_MAX_TOTAL_BYTES = 100 * 1024 * 1024;
+const ARCHIVE_TOO_LARGE = { error: "run artifacts exceed the archive size limit" } as const;
 
 export const artifactRoutes = new Hono<AppEnv>();
 artifactRoutes.use("*", orgScope);
@@ -153,18 +148,24 @@ artifactRoutes.get("/", async (c) => {
 artifactRoutes.get("/runs/:runId/archive", async (c) => {
   const orgId = c.get("orgId");
   const runId = c.req.param("runId");
-  const rows = await listRunArtifactFilesForOrg({ orgId, runId });
+  const rows = await listRunArtifactFilesForOrg({ orgId, runId, limit: ARCHIVE_MAX_ENTRIES + 1 });
   if (rows.length === 0) return c.json({ error: "no artifacts to archive" }, 404);
-
-  const totalBytes = rows.reduce((sum, row) => sum + row.sizeBytes, 0);
-  if (totalBytes > ARCHIVE_MAX_TOTAL_BYTES) {
-    return c.json({ error: "run artifacts exceed the archive size limit" }, 413);
+  if (rows.length > ARCHIVE_MAX_ENTRIES) {
+    return c.json({ error: "run has too many artifacts to archive", max_files: ARCHIVE_MAX_ENTRIES }, 413);
   }
 
+  const totalBytes = rows.reduce((sum, row) => sum + row.sizeBytes, 0);
+  if (totalBytes > ARCHIVE_MAX_TOTAL_BYTES) return c.json(ARCHIVE_TOO_LARGE, 413);
+
+  // The recorded sizes are only a promise: count the bytes actually read too.
   const entries: ArtifactBundleEntry[] = [];
+  let readBytes = 0;
   try {
     for (const row of rows) {
-      entries.push({ name: row.name, bytes: await artifactStorage().read(row.storageKey) });
+      const bytes = await artifactStorage().read(row.storageKey);
+      readBytes += bytes.byteLength;
+      if (readBytes > ARCHIVE_MAX_TOTAL_BYTES) return c.json(ARCHIVE_TOO_LARGE, 413);
+      entries.push({ name: row.name, bytes });
     }
   } catch {
     return c.json({ error: "artifact bytes unavailable" }, 410);
@@ -174,7 +175,7 @@ artifactRoutes.get("/runs/:runId/archive", async (c) => {
   return new Response(bundle.bytes, {
     headers: {
       "cache-control": "private, no-store",
-      "content-disposition": disposition(`run-${runId}-artifacts.zip`, false),
+      "content-disposition": contentDisposition(`run-${runId}-artifacts.zip`, false),
       "content-length": String(bundle.bytes.byteLength),
       "content-type": bundle.contentType,
       "cross-origin-resource-policy": "same-origin",
@@ -233,12 +234,15 @@ artifactRoutes.post("/", async (c) => {
   }
 });
 
-artifactRoutes.get("/:id", async (c) => {
+const artifactId = uuidParam("id", { error: "not found" });
+const proposalId = uuidParam("proposalId", { error: "not found" });
+
+artifactRoutes.get("/:id", artifactId, async (c) => {
   const row = await getArtifactForOrg(c.get("orgId"), c.req.param("id"));
   return row ? c.json({ artifact: toArtifactDescriptor(row) }) : c.json({ error: "not found" }, 404);
 });
 
-artifactRoutes.get("/:id/quality", async (c) => {
+artifactRoutes.get("/:id/quality", artifactId, async (c) => {
   const quality = await getArtifactQualityForOrg(c.get("orgId"), c.req.param("id"));
   if (quality.status === "not_found") return c.json({ error: "not found" }, 404);
   if (quality.status === "unverified") return c.json(quality);
@@ -334,7 +338,7 @@ function workpieceResponse(artifact: ArtifactRecord) {
   };
 }
 
-artifactRoutes.get("/:id/workpiece", async (c) => {
+artifactRoutes.get("/:id/workpiece", artifactId, async (c) => {
   let artifact = await getArtifactForOrg(c.get("orgId"), c.req.param("id"));
   if (!artifact?.workpieceKind) return c.json({ error: "not found" }, 404);
   artifact = await hydrateNativeWorkpieceState(artifact);
@@ -343,7 +347,7 @@ artifactRoutes.get("/:id/workpiece", async (c) => {
 
 // The rendered-PDF preview of an Office binary (from an in-sandbox soffice
 // conversion), served read-only and inline. Org-scoped like every other read.
-artifactRoutes.get("/:id/preview", async (c) => {
+artifactRoutes.get("/:id/preview", artifactId, async (c) => {
   const artifact = await getArtifactForOrg(c.get("orgId"), c.req.param("id"));
   if (!artifact?.previewStorageKey) return c.json({ error: "not found" }, 404);
   const requestedVersion = c.req.query("v");
@@ -374,7 +378,7 @@ artifactRoutes.get("/:id/preview", async (c) => {
   return new Response(bytes, {
     headers: {
       "cache-control": cacheControl,
-      "content-disposition": disposition(previewName, true),
+      "content-disposition": contentDisposition(previewName, true),
       "content-length": String(bytes.byteLength),
       "content-type": PDF_CONTENT_TYPE,
       "cross-origin-resource-policy": "same-origin",
@@ -384,7 +388,7 @@ artifactRoutes.get("/:id/preview", async (c) => {
   });
 });
 
-artifactRoutes.get("/:id/workpiece/export", async (c) => {
+artifactRoutes.get("/:id/workpiece/export", artifactId, async (c) => {
   const artifact = await getArtifactForOrg(c.get("orgId"), c.req.param("id"));
   if (!artifact?.workpieceKind || !artifact.workpieceState) {
     return c.json({ error: "not found" }, 404);
@@ -410,7 +414,7 @@ artifactRoutes.get("/:id/workpiece/export", async (c) => {
   return new Response(exported.bytes, {
     headers: {
       "cache-control": "private, no-store",
-      "content-disposition": disposition(exported.filename, false),
+      "content-disposition": contentDisposition(exported.filename, false),
       "content-length": String(exported.bytes.byteLength),
       "content-type": exported.contentType,
       "cross-origin-resource-policy": "same-origin",
@@ -419,7 +423,7 @@ artifactRoutes.get("/:id/workpiece/export", async (c) => {
   });
 });
 
-artifactRoutes.patch("/:id/workpiece", async (c) => {
+artifactRoutes.patch("/:id/workpiece", artifactId, async (c) => {
   const artifact = await getArtifactForOrg(c.get("orgId"), c.req.param("id"));
   if (!artifact?.workpieceKind) return c.json({ error: "not found" }, 404);
 
@@ -466,7 +470,7 @@ artifactRoutes.patch("/:id/workpiece", async (c) => {
 // Agent-proposed workpiece revisions. Agents write here (via the gateway tool),
 // not to mainline; the human reviews and accepts/dismisses through these routes.
 // The rendered view keeps showing mainline until an accept lands.
-artifactRoutes.get("/:id/proposals", async (c) => {
+artifactRoutes.get("/:id/proposals", artifactId, async (c) => {
   const artifact = await getArtifactForOrg(c.get("orgId"), c.req.param("id"));
   if (!artifact?.workpieceKind) return c.json({ error: "not found" }, 404);
   const proposals = await listWorkpieceProposals({
@@ -478,7 +482,7 @@ artifactRoutes.get("/:id/proposals", async (c) => {
 });
 
 // Fold a pending proposal into mainline as a new revision, preserving provenance.
-artifactRoutes.post("/:id/proposals/:proposalId/accept", async (c) => {
+artifactRoutes.post("/:id/proposals/:proposalId/accept", artifactId, proposalId, async (c) => {
   const orgId = c.get("orgId");
   const artifact = await getArtifactForOrg(orgId, c.req.param("id"));
   if (!artifact?.workpieceKind) return c.json({ error: "not found" }, 404);
@@ -517,7 +521,7 @@ artifactRoutes.post("/:id/proposals/:proposalId/accept", async (c) => {
 });
 
 // Drop a pending proposal, recording the dismissal in history; mainline untouched.
-artifactRoutes.post("/:id/proposals/:proposalId/dismiss", async (c) => {
+artifactRoutes.post("/:id/proposals/:proposalId/dismiss", artifactId, proposalId, async (c) => {
   const orgId = c.get("orgId");
   const artifact = await getArtifactForOrg(orgId, c.req.param("id"));
   if (!artifact?.workpieceKind) return c.json({ error: "not found" }, 404);
@@ -573,7 +577,7 @@ function parsePdfPageOperation(value: unknown): PdfPageOperation | null {
 // revision of the same artifact. Only byte-authoritative PDFs (published or
 // generated, no text state) are eligible; a text-authored PDF is edited through
 // its pdfText workpiece so its bytes are never the source of truth.
-artifactRoutes.post("/:id/workpiece/pdf-pages", async (c) => {
+artifactRoutes.post("/:id/workpiece/pdf-pages", artifactId, async (c) => {
   const artifact = await getArtifactForOrg(c.get("orgId"), c.req.param("id"));
   if (!artifact?.workpieceKind) return c.json({ error: "not found" }, 404);
   if (artifact.workpieceKind !== "pdf") {
@@ -672,5 +676,5 @@ async function serveContent(c: Context<AppEnv>) {
   }
 }
 
-artifactRoutes.get("/:id/content", serveContent);
-artifactRoutes.on("HEAD", "/:id/content", serveContent);
+artifactRoutes.get("/:id/content", artifactId, serveContent);
+artifactRoutes.on("HEAD", "/:id/content", artifactId, serveContent);

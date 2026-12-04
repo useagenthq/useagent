@@ -53,13 +53,42 @@ export function jumpToTurn(
   container.scrollTop += turn.getBoundingClientRect().top - container.getBoundingClientRect().top - 8;
 }
 
+function findRunTurn(container: HTMLElement, runId: string): HTMLElement | null {
+  return container.querySelector<HTMLElement>(`[data-run-id="${CSS.escape(runId)}"]`);
+}
+
 /** Jump to the turn of run `runId` inside the conversation's scroll container.
  *  False when no turn of that run is rendered there. */
 export function jumpToRunTurn(container: HTMLElement, runId: string): boolean {
-  const turn = container.querySelector<HTMLElement>(`[data-run-id="${CSS.escape(runId)}"]`);
+  const turn = findRunTurn(container, runId);
   if (!turn) return false;
   jumpToTurn(container, turn);
   return true;
+}
+
+/** Jump to the turn of run `runId` and move focus onto it, so keyboard and
+ *  screen reader users land on the message the rail took them to. The turn
+ *  becomes programmatically focusable (tabIndex -1) without joining the tab
+ *  order; the scroll stays where the jump put it. */
+export function jumpToRunTurnAndFocus(container: HTMLElement, runId: string): boolean {
+  const turn = findRunTurn(container, runId);
+  if (!turn) return false;
+  jumpToTurn(container, turn);
+  if (!turn.hasAttribute("tabindex")) turn.tabIndex = -1;
+  turn.focus({ preventScroll: true });
+  return true;
+}
+
+/** Scroll the rail itself (never its ancestors) just enough to show `tick`,
+ *  so the in-view turn's tick stays visible on a rail longer than its height. */
+export function revealTick(
+  rail: Pick<HTMLElement, "scrollTop" | "clientHeight">,
+  tick: Pick<HTMLElement, "offsetTop" | "offsetHeight">,
+): void {
+  const top = tick.offsetTop;
+  const bottom = top + tick.offsetHeight;
+  if (top < rail.scrollTop) rail.scrollTop = top;
+  else if (bottom > rail.scrollTop + rail.clientHeight) rail.scrollTop = bottom - rail.clientHeight;
 }
 
 /** Reader input anywhere on the page (the rail and the scroll-to-end pill
@@ -139,20 +168,34 @@ export function MessageScrollerRail({
     return () => observer.disconnect();
   }, [scrollRef, idsKey]);
 
+  // A rail with more ticks than fit scrolls; keep the in-view turn's tick on it.
+  const railRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const rail = railRef.current;
+    const tick = rail?.children[activeIndex];
+    if (rail && tick instanceof HTMLElement) revealTick(rail, tick);
+  }, [activeIndex, idsKey]);
+
   if (ticks.length < MIN_TURNS_FOR_SCROLLER) return null;
 
   const jumpTo = (index: number) => {
     const container = scrollRef.current;
     const id = idsRef.current[index];
     if (!container || id === undefined) return;
-    jumpToRunTurn(container, id);
+    jumpToRunTurnAndFocus(container, id);
   };
 
+  // The ticks never shrink and the rail scrolls once they outgrow it, so the
+  // first and newest turns stay reachable on a long thread. Auto margins on the
+  // first and last tick center a short rail without the overflow clipping the
+  // top that justify-center causes on a long one. Each tick's 18px hit area is
+  // the old 14px button plus its 4px gap, so the spacing is unchanged.
   return (
     <nav
+      ref={railRef}
       data-session-ui="message-scroller-rail"
       aria-label="Jump to a message"
-      className="pointer-events-none absolute inset-y-4 right-2 z-20 hidden flex-col items-end justify-center gap-1 overflow-hidden lg:flex"
+      className="pointer-events-none absolute inset-y-4 right-2 z-20 hidden flex-col items-end overflow-y-auto [scrollbar-width:none] lg:flex [&::-webkit-scrollbar]:hidden"
     >
       {ticks.map((tick, index) => {
         const active = index === activeIndex;
@@ -164,7 +207,7 @@ export function MessageScrollerRail({
             aria-label={`Jump to message ${index + 1}: ${tick.snippet}`}
             aria-current={active ? "true" : undefined}
             onClick={() => jumpTo(index)}
-            className="group pointer-events-auto flex h-3.5 w-3 items-center justify-end rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring"
+            className="group pointer-events-auto flex h-4.5 w-3 shrink-0 items-center justify-end rounded-sm outline-none first:mt-auto last:mb-auto focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-border-focus-ring"
           >
             <span
               className={cn(

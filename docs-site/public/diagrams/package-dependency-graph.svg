@@ -1,5 +1,6 @@
-<svg viewBox="0 0 940 520" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Package dependency graph: frontend and backend depend on the shared packages; conformance guards agent-client and agent-harness">
-  <title>Package dependency graph</title>
+<svg viewBox="0 0 925 1175" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="pkg-title" aria-describedby="pkg-desc">
+  <title id="pkg-title">Package dependency graph</title>
+  <desc id="pkg-desc">Every arrow is a file: dependency in a package.json. frontend depends on agent-client, agent-harness, and artifact-workspace; backend depends on agent-client, agent-harness, artifact-formats, artifact-workspace, runner-protocol, sandbox-box, sandbox-contract, sandbox-cube, sandbox-daytona, and sandbox-local; agent-client depends on agent-harness and artifact-workspace; artifact-formats depends on artifact-workspace; cli depends on agent-client; conformance depends on agent-client and agent-harness; runner depends on runner-protocol; sandbox-box depends on sandbox-contract; sandbox-cube depends on sandbox-contract; sandbox-daytona depends on sandbox-contract; sandbox-local depends on runner-protocol and sandbox-contract.</desc>
   <defs>
     <marker id="ah-accent" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M 0 0 L 10 5 L 0 10 z" fill="#3392ff" />
@@ -10,77 +11,99 @@
   </defs>
 
   <!-- canvas -->
-  <rect x="0" y="0" width="940" height="520" rx="12" fill="#f7f7f7" />
+  <rect x="0" y="0" width="925" height="1175" rx="12" fill="#f7f7f7" />
 
   <!-- app dependency arrows (accent) -->
   <g fill="none" stroke="#3392ff" stroke-width="1.5">
-    <path d="M 300 96 C 308 140, 322 168, 333 200" marker-end="url(#ah-accent)" />
-    <path d="M 214 96 C 196 190, 200 300, 296 383" marker-end="url(#ah-accent)" />
-    <path d="M 348 96 C 425 180, 470 280, 578 383" marker-end="url(#ah-accent)" />
-    <path d="M 560 78 C 486 96, 432 140, 404 200" marker-end="url(#ah-accent)" />
-    <path d="M 630 96 C 626 136, 620 168, 616 200" marker-end="url(#ah-accent)" />
-    <path d="M 588 96 C 496 150, 466 280, 408 383" marker-end="url(#ah-accent)" />
-    <path d="M 690 96 C 740 180, 745 290, 668 383" marker-end="url(#ah-accent)" />
+    <path data-edge="frontend->agent-client" d="M 180.3 181.6 C 238.7 186.9, 324.4 195.1, 398.9 204.7 C 424.9 208.0, 453.2 212.3, 478.7 216.3 L 489.8 218.0" marker-end="url(#ah-accent)" />
+    <path data-edge="frontend->agent-harness" d="M 136.3 147.2 C 163.4 119.1, 209.3 77.8, 259.0 60.7 C 424.7 3.9, 630.9 77.8, 735.1 124.6 L 745.4 129.4" marker-end="url(#ah-accent)" />
+    <path data-edge="frontend->artifact-workspace" d="M 140.8 204.0 C 169.3 229.7, 214.3 267.0, 259.0 290.7 C 407.8 369.5, 598.2 421.2, 709.5 447.1 L 720.7 449.7" marker-end="url(#ah-accent)" />
+    <path data-edge="backend->agent-client" d="M 115.2 684.7 C 126.6 618.8, 163.7 452.6, 259.0 356.7 C 275.4 340.1, 395.6 292.0, 478.8 260.0 L 489.5 255.9" marker-end="url(#ah-accent)" />
+    <path data-edge="backend->agent-harness" d="M 130.1 684.5 C 156.3 647.0, 206.4 579.7, 259.0 531.7 C 410.7 393.1, 473.4 390.2, 642.0 272.7 C 679.9 246.3, 722.4 215.7, 754.0 192.7 L 763.1 186.1" marker-end="url(#ah-accent)" />
+    <path data-edge="backend->artifact-formats" d="M 146.5 684.3 C 175.2 662.9, 217.5 634.6, 259.0 618.7 C 325.8 593.1, 406.0 580.6, 466.6 574.5 L 477.7 573.4" marker-end="url(#ah-accent)" />
+    <path data-edge="backend->artifact-workspace" d="M 134.7 684.3 C 161.7 653.9, 208.6 606.4, 259.0 579.7 C 404.2 502.8, 597.1 478.2, 709.5 470.4 L 720.8 469.6" marker-end="url(#ah-accent)" />
+    <path data-edge="backend->runner-protocol" d="M 113.0 741.1 C 119.7 810.1, 147.4 986.9, 259.0 1060.7 C 399.6 1153.7, 608.5 1106.6, 721.9 1069.7 L 732.5 1066.2" marker-end="url(#ah-accent)" />
+    <path data-edge="backend->sandbox-box" d="M 180.0 725.8 C 260.4 741.1, 393.2 766.3, 478.3 782.4 L 489.5 784.5" marker-end="url(#ah-accent)" />
+    <path data-edge="backend->sandbox-contract" d="M 180.3 689.5 C 284.0 658.7, 484.0 614.3, 642.0 669.7 C 693.6 687.8, 740.9 730.3, 770.5 761.4 L 778.0 769.5" marker-end="url(#ah-accent)" />
+    <path data-edge="backend->sandbox-cube" d="M 179.7 741.1 C 204.6 751.3, 233.0 762.7, 259.0 772.7 C 333.2 801.3, 418.4 832.4, 478.9 854.2 L 489.6 858.0" marker-end="url(#ah-accent)" />
+    <path data-edge="backend->sandbox-daytona" d="M 180.0 712.7 C 260.4 712.7, 392.9 712.7, 478.1 712.7 L 489.5 712.7" marker-end="url(#ah-accent)" />
+    <path data-edge="backend->sandbox-local" d="M 141.6 741.2 C 170.4 767.0, 215.4 804.9, 259.0 831.7 C 329.9 875.3, 417.1 913.3, 479.2 938.0 L 489.8 942.1" marker-end="url(#ah-accent)" />
   </g>
 
   <!-- package-to-package dependency arrows (neutral) -->
   <g fill="none" stroke="#a3a3a3" stroke-width="1.5">
-    <path d="M 337 260 L 337 382" marker-end="url(#ah-gray)" />
-    <path d="M 396 260 C 436 300, 478 336, 540 383" marker-end="url(#ah-gray)" />
-    <path d="M 616 260 L 620 382" marker-end="url(#ah-gray)" />
+    <path data-edge="agent-client->agent-harness" d="M 630.3 209.0 C 655.1 201.6, 683.5 193.1, 709.9 185.2 L 720.7 182.0" marker-end="url(#ah-gray)" />
+    <path data-edge="agent-client->artifact-workspace" d="M 589.5 257.8 C 633.3 300.8, 716.8 382.9, 765.0 430.4 L 773.0 438.3" marker-end="url(#ah-gray)" />
+    <path data-edge="artifact-formats->artifact-workspace" d="M 628.1 540.3 C 658.0 527.6, 693.4 512.6, 724.4 499.5 L 734.8 495.1" marker-end="url(#ah-gray)" />
+    <path data-edge="cli->agent-client" d="M 399.3 242.3 C 424.3 240.3, 452.7 238.1, 478.6 236.0 L 489.9 235.1" marker-end="url(#ah-gray)" />
+    <path data-edge="conformance->agent-client" d="M 381.6 132.1 C 416.0 151.0, 461.3 176.0, 497.5 195.9 L 507.5 201.4" marker-end="url(#ah-gray)" />
+    <path data-edge="conformance->agent-harness" d="M 399.3 111.6 C 481.4 121.0, 618.4 136.7, 709.4 147.1 L 720.8 148.4" marker-end="url(#ah-gray)" />
+    <path data-edge="runner->runner-protocol" d="M 399.3 1020.9 C 485.1 1024.9, 630.8 1031.7, 721.4 1036.0 L 732.7 1036.5" marker-end="url(#ah-gray)" />
+    <path data-edge="sandbox-box->sandbox-contract" d="M 630.3 797.7 C 654.9 797.7, 683.0 797.7, 709.2 797.7 L 720.7 797.7" marker-end="url(#ah-gray)" />
+    <path data-edge="sandbox-cube->sandbox-contract" d="M 630.3 858.2 C 655.3 849.4, 683.8 839.4, 710.3 830.0 L 721.2 826.2" marker-end="url(#ah-gray)" />
+    <path data-edge="sandbox-daytona->sandbox-contract" d="M 630.3 737.2 C 655.3 746.0, 683.8 756.0, 710.3 765.4 L 721.2 769.2" marker-end="url(#ah-gray)" />
+    <path data-edge="sandbox-local->runner-protocol" d="M 630.3 988.4 C 658.9 997.0, 692.3 1006.9, 721.9 1015.8 L 732.6 1019.0" marker-end="url(#ah-gray)" />
+    <path data-edge="sandbox-local->sandbox-contract" d="M 619.3 939.2 C 627.0 934.9, 634.8 930.4, 642.0 925.7 C 685.0 897.7, 730.4 860.6, 761.8 833.5 L 770.3 826.1" marker-end="url(#ah-gray)" />
   </g>
 
-  <!-- conformance guard arrows (dashed) -->
-  <g fill="none" stroke="#a3a3a3" stroke-width="1.5" stroke-dasharray="5 4">
-    <path d="M 186 414 L 244 414" marker-end="url(#ah-gray)" />
-    <path d="M 111 386 C 111 310, 160 260, 244 236" marker-end="url(#ah-gray)" />
-  </g>
-  <text x="215" y="406" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-size="11" fill="#737373">guards</text>
-
-  <!-- apps row -->
+  <!-- apps -->
   <g font-family="Inter, system-ui, sans-serif" text-anchor="middle">
-    <rect x="200" y="40" width="164" height="56" rx="10" fill="#ffffff" stroke="#ebebeb" />
-    <text x="282" y="65" font-size="13" font-weight="600" fill="#171717">frontend</text>
-    <text x="282" y="82" font-size="11" fill="#737373">Next.js UI</text>
-
-    <rect x="560" y="40" width="164" height="56" rx="10" fill="#ffffff" stroke="#ebebeb" />
-    <text x="642" y="65" font-size="13" font-weight="600" fill="#171717">backend</text>
-    <text x="642" y="82" font-size="11" fill="#737373">Hono control plane</text>
+    <rect data-node="frontend" x="40.0" y="147.7" width="140" height="56" rx="10" fill="#ffffff" stroke="#ebebeb" />
+    <text x="110.0" y="172.7" font-size="13" font-weight="600" fill="#171717">frontend</text>
+    <text x="110.0" y="189.7" font-size="11" fill="#737373">Next.js UI</text>
+    <rect data-node="backend" x="40.0" y="684.7" width="140" height="56" rx="10" fill="#ffffff" stroke="#ebebeb" />
+    <text x="110.0" y="709.7" font-size="13" font-weight="600" fill="#171717">backend</text>
+    <text x="110.0" y="726.7" font-size="11" fill="#737373">Hono control plane</text>
   </g>
 
-  <!-- shared packages row -->
+  <!-- packages -->
   <g font-family="Inter, system-ui, sans-serif" text-anchor="middle">
-    <rect x="250" y="204" width="174" height="56" rx="10" fill="#ffffff" stroke="#ebebeb" />
-    <text x="337" y="229" font-size="13" font-weight="600" fill="#171717">agent-client</text>
-    <text x="337" y="246" font-size="11" fill="#737373">thread events + SSE</text>
-
-    <rect x="520" y="204" width="186" height="56" rx="10" fill="#ffffff" stroke="#ebebeb" />
-    <text x="613" y="229" font-size="13" font-weight="600" fill="#171717">artifact-formats</text>
-    <text x="613" y="246" font-size="11" fill="#737373">Office + PDF renderers</text>
-  </g>
-
-  <!-- contract layer row -->
-  <g font-family="Inter, system-ui, sans-serif" text-anchor="middle">
-    <rect x="36" y="386" width="150" height="56" rx="10" fill="#ffffff" stroke="#d4d4d4" stroke-dasharray="5 4" />
-    <text x="111" y="411" font-size="13" font-weight="600" fill="#171717">conformance</text>
-    <text x="111" y="428" font-size="11" fill="#737373">contract tests</text>
-
-    <rect x="250" y="386" width="174" height="56" rx="10" fill="#eaf3ff" stroke="#bcdaff" />
-    <text x="337" y="411" font-size="13" font-weight="600" fill="#171717">agent-harness</text>
-    <text x="337" y="428" font-size="11" fill="#2f7bd0">canonical event contract</text>
-
-    <rect x="520" y="386" width="204" height="56" rx="10" fill="#ffffff" stroke="#ebebeb" />
-    <text x="622" y="411" font-size="13" font-weight="600" fill="#171717">artifact-workspace</text>
-    <text x="622" y="428" font-size="11" fill="#737373">workpiece kinds + exports</text>
+    <rect data-node="agent-client" x="489.9" y="201.7" width="140" height="56" rx="10" fill="#ffffff" stroke="#ebebeb" />
+    <text x="559.9" y="226.7" font-size="13" font-weight="600" fill="#171717">agent-client</text>
+    <text x="559.9" y="243.7" font-size="11" fill="#737373">thread events + SSE</text>
+    <rect data-node="agent-harness" x="721.0" y="129.7" width="164" height="56" rx="10" fill="#eaf3ff" stroke="#bcdaff" />
+    <text x="803.0" y="154.7" font-size="13" font-weight="600" fill="#171717">agent-harness</text>
+    <text x="803.0" y="171.7" font-size="11" fill="#2f7bd0">canonical event contract</text>
+    <rect data-node="artifact-formats" x="477.9" y="540.7" width="164" height="56" rx="10" fill="#ffffff" stroke="#ebebeb" />
+    <text x="559.9" y="565.7" font-size="13" font-weight="600" fill="#171717">artifact-formats</text>
+    <text x="559.9" y="582.7" font-size="11" fill="#737373">Office + PDF renderers</text>
+    <rect data-node="artifact-workspace" x="721.0" y="438.7" width="164" height="56" rx="10" fill="#ffffff" stroke="#ebebeb" />
+    <text x="803.0" y="463.7" font-size="13" font-weight="600" fill="#171717">artifact-workspace</text>
+    <text x="803.0" y="480.7" font-size="11" fill="#737373">workpiece kinds + exports</text>
+    <rect data-node="cli" x="258.9" y="219.7" width="140" height="56" rx="10" fill="#ffffff" stroke="#ebebeb" />
+    <text x="328.9" y="244.7" font-size="13" font-weight="600" fill="#171717">cli</text>
+    <text x="328.9" y="261.7" font-size="11" fill="#737373">command-line client</text>
+    <rect data-node="conformance" x="258.9" y="75.7" width="140" height="56" rx="10" fill="#ffffff" stroke="#ebebeb" />
+    <text x="328.9" y="100.7" font-size="13" font-weight="600" fill="#171717">conformance</text>
+    <text x="328.9" y="117.7" font-size="11" fill="#737373">contract tests</text>
+    <rect data-node="runner" x="258.9" y="989.7" width="140" height="56" rx="10" fill="#ffffff" stroke="#ebebeb" />
+    <text x="328.9" y="1014.7" font-size="13" font-weight="600" fill="#171717">runner</text>
+    <text x="328.9" y="1031.7" font-size="11" fill="#737373">local runner service</text>
+    <rect data-node="runner-protocol" x="733.0" y="1011.7" width="140" height="56" rx="10" fill="#ffffff" stroke="#ebebeb" />
+    <text x="803.0" y="1036.7" font-size="13" font-weight="600" fill="#171717">runner-protocol</text>
+    <text x="803.0" y="1053.7" font-size="11" fill="#737373">runner wire contract</text>
+    <rect data-node="sandbox-box" x="489.9" y="769.7" width="140" height="56" rx="10" fill="#ffffff" stroke="#ebebeb" />
+    <text x="559.9" y="794.7" font-size="13" font-weight="600" fill="#171717">sandbox-box</text>
+    <text x="559.9" y="811.7" font-size="11" fill="#737373">Box provider</text>
+    <rect data-node="sandbox-contract" x="721.0" y="769.7" width="164" height="56" rx="10" fill="#ffffff" stroke="#ebebeb" />
+    <text x="803.0" y="794.7" font-size="13" font-weight="600" fill="#171717">sandbox-contract</text>
+    <text x="803.0" y="811.7" font-size="11" fill="#737373">provider-neutral contract</text>
+    <rect data-node="sandbox-cube" x="489.9" y="854.7" width="140" height="56" rx="10" fill="#ffffff" stroke="#ebebeb" />
+    <text x="559.9" y="879.7" font-size="13" font-weight="600" fill="#171717">sandbox-cube</text>
+    <text x="559.9" y="896.7" font-size="11" fill="#737373">Cube provider</text>
+    <rect data-node="sandbox-daytona" x="489.9" y="684.7" width="140" height="56" rx="10" fill="#ffffff" stroke="#ebebeb" />
+    <text x="559.9" y="709.7" font-size="13" font-weight="600" fill="#171717">sandbox-daytona</text>
+    <text x="559.9" y="726.7" font-size="11" fill="#737373">Daytona provider</text>
+    <rect data-node="sandbox-local" x="489.9" y="939.7" width="140" height="56" rx="10" fill="#ffffff" stroke="#ebebeb" />
+    <text x="559.9" y="964.7" font-size="13" font-weight="600" fill="#171717">sandbox-local</text>
+    <text x="559.9" y="981.7" font-size="11" fill="#737373">local runner provider</text>
   </g>
 
   <!-- legend -->
   <g font-family="Inter, system-ui, sans-serif" font-size="11" fill="#737373">
-    <line x1="240" y1="497" x2="268" y2="497" stroke="#3392ff" stroke-width="1.5" />
-    <text x="276" y="501">app dependency</text>
-    <line x1="390" y1="497" x2="418" y2="497" stroke="#a3a3a3" stroke-width="1.5" />
-    <text x="426" y="501">package dependency</text>
-    <line x1="560" y1="497" x2="588" y2="497" stroke="#a3a3a3" stroke-width="1.5" stroke-dasharray="5 4" />
-    <text x="596" y="501">conformance guards</text>
+    <line x1="312" y1="1149" x2="340" y2="1149" stroke="#3392ff" stroke-width="1.5" />
+    <text x="348" y="1153">app dependency</text>
+    <line x1="472" y1="1149" x2="500" y2="1149" stroke="#a3a3a3" stroke-width="1.5" />
+    <text x="508" y="1153">package dependency</text>
   </g>
 </svg>

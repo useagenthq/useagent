@@ -7,7 +7,7 @@ export { outboxEntryExists };
 import { kickSlackOutbox } from "./delivery";
 import { chunkSlackText } from "../chunk";
 import { toSlackMrkdwn } from "../mrkdwn";
-import { codePointCut } from "../streaming";
+import { codePointCut } from "../../util/truncate";
 
 /** Units of the answer a stop row keeps as its notification preview. */
 const STOP_PREVIEW_UNITS = 1_000;

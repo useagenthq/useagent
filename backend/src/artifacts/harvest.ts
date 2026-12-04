@@ -11,6 +11,7 @@ import {
 } from "../sandboxes/workspace";
 import { awaitWithSignal } from "../util/abortable-operation";
 import { MAX_ARTIFACT_BYTES } from "./publish";
+import { isSandboxUnresponsiveError } from "@useagent/sandbox-contract";
 
 const DELIVERABLE_EXTENSIONS = [
   "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "csv", "md", "html",
@@ -75,7 +76,8 @@ export interface DiscoveryDependencies {
 /** A request that never came back: E2B's dropped or timed-out RPC, or a
  *  network error. The only listing failure worth repeating; any other error
  *  (a truncated or refused result, say) is an answer and fails delivery. */
-function isTransportFailure(error: unknown): boolean {
+export function isTransportFailure(error: unknown): boolean {
+  if (isSandboxUnresponsiveError(error)) return true;
   if (!(error instanceof Error)) return false;
   if (error.name === "SandboxError" || error.name === "TimeoutError") return true;
   const code = (error as { code?: unknown }).code;

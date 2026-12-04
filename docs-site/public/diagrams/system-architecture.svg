@@ -1,5 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="528" viewBox="0 0 960 528" role="img" aria-label="useAgent system architecture: browser UI, /api rewrite, Bun + Hono backend, Postgres event log, engine adapters in a Daytona sandbox">
-  <title>useAgent system architecture</title>
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="528" viewBox="0 0 960 528" role="img" aria-labelledby="system-title" aria-describedby="system-desc">
+  <title id="system-title">useAgent system architecture with retained thread sessions</title>
+  <desc id="system-desc">The browser uses the Bun and Hono backend and its Postgres event log. The backend drives one retained provider sandbox and resident engine session per thread.</desc>
   <defs>
     <marker id="arr-accent" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0 0 L10 5 L0 10 z" fill="#3392ff"/>
@@ -50,10 +51,10 @@
     <text x="344" y="273" font-size="12" font-weight="600" fill="#171717">SSE fan-out</text>
     <text x="344" y="291" font-size="10.5" fill="#737373">GET /api/runs/:rootRunId/thread-events</text>
 
-    <!-- spawn arrow: worker -> sandbox -->
+    <!-- retained thread session: worker -> sandbox -->
     <rect x="602" y="178" width="98" height="32" fill="#f7f7f7"/>
-    <text x="651" y="190" font-size="10.5" fill="#737373" text-anchor="middle">spawn engine</text>
-    <text x="651" y="203" font-size="10.5" fill="#737373" text-anchor="middle">one-shot per run</text>
+    <text x="651" y="190" font-size="10.5" fill="#737373" text-anchor="middle">thread-retained</text>
+    <text x="651" y="203" font-size="10.5" fill="#737373" text-anchor="middle">resident session</text>
     <line x1="606" y1="215" x2="690" y2="215" stroke="#3392ff" stroke-width="1.5" marker-end="url(#arr-accent)"/>
 
     <!-- provider events return: sandbox -> backend -->

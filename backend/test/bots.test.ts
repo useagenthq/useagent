@@ -148,6 +148,47 @@ describe("bots", () => {
     expect(followup.status).toBe(201);
   });
 
+  test("bot preset create and update return the offered models for an unknown model", async () => {
+    const { cookies } = await createOrgSession("bots-model-refusal");
+    const previousEngines = process.env.ENABLED_ENGINES;
+    const previousAccounts = process.env.PROVIDER_ACCOUNTS;
+    process.env.ENABLED_ENGINES = "claude";
+    delete process.env.PROVIDER_ACCOUNTS;
+    const refusal = {
+      status: 400,
+      body: {
+        error: "model_not_allowed",
+        engine: "claude",
+        model: "unknown/model",
+        message: "unknown/model is not offered for Claude Code. Pick one of the listed models.",
+        models: ["claude-opus-5", "claude-sonnet-5", "claude-fable-5", "claude-haiku-4-5"],
+        field: "model",
+        reason: "unknown/model is not offered for claude",
+      },
+    };
+    try {
+      const create = await json("/api/bots", {
+        method: "POST",
+        cookies,
+        body: { name: "Unknown model", engine: "claude", model: "unknown/model" },
+      });
+      expect(create).toEqual(refusal);
+
+      const bot = await createBot(cookies, "Editable model");
+      const update = await json(`/api/bots/${bot.id}`, {
+        method: "PATCH",
+        cookies,
+        body: { engine: "claude", model: "unknown/model" },
+      });
+      expect(update).toEqual(refusal);
+    } finally {
+      if (previousEngines === undefined) delete process.env.ENABLED_ENGINES;
+      else process.env.ENABLED_ENGINES = previousEngines;
+      if (previousAccounts === undefined) delete process.env.PROVIDER_ACCOUNTS;
+      else process.env.PROVIDER_ACCOUNTS = previousAccounts;
+    }
+  });
+
   test("two concurrent first messages leave exactly one home thread", async () => {
     const { cookies, orgId } = await createOrgSession("bots-race");
     const bot = await createBot(cookies, "Scout");

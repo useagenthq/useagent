@@ -13,10 +13,10 @@ import {
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { type CSSProperties, type ReactNode, useEffect, useState } from "react";
 
+import { EASE_OUT } from "@/lib/motion";
 import { cx } from "@/utils/cx";
 
 // -- motion tokens ---------------------------------------------------------
-const EASE_OUT = [0.16, 1, 0.3, 1] as const;
 const EASE_IN_OUT = [0.77, 0, 0.175, 1] as const;
 const SPRING_PRESS = { type: "spring", stiffness: 500, damping: 30, mass: 0.6 } as const;
 

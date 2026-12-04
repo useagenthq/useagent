@@ -1,10 +1,11 @@
 import { ENGINE_IDS, type EngineId } from "../db/schema";
-import { modelOfferedTo } from "../provider-gateway/provider-accounts";
+import { catalogAccount, modelOfferedTo, userEmail } from "../provider-gateway/provider-accounts";
 import {
   allowedModelsForEngine,
   defaultModelForEngine,
   isModelAllowedForEngine,
   isPersistedModelAllowedForEngine,
+  isReplyModelAllowedForEngine,
 } from "./model-policy";
 import { providerForEngine, type ProviderId } from "../provider-gateway/provider";
 import { engineAuthMode, engineUsesProviderGateway } from "./engine-auth-mode";
@@ -80,6 +81,12 @@ export const ENGINE_DISPLAY_NAMES: Record<UserFacingEngineId, string> = {
   pi: "Pi",
 };
 
+function providerHealthClause(provider: string, health: string | undefined): string | null {
+  if (health === "insufficient_credit") return `${provider} reports insufficient credits.`;
+  if (health === "not_proven") return `The ${provider} connection has not been verified yet.`;
+  return null;
+}
+
 function unavailableMessage(readiness: EngineReadiness): string {
   const label = ENGINE_DISPLAY_NAMES[readiness.engine];
   const provider = readiness.provider === "anthropic"
@@ -95,9 +102,15 @@ function unavailableMessage(readiness: EngineReadiness): string {
     if (readiness.providerHealth === "insufficient_credit") {
       return `${label} is configured, but ${provider} reports insufficient credits. Add credits or update the provider key in Settings, then retry.`;
     }
-    return `${label} is configured, but ${provider} is unavailable${readiness.providerHealth ? ` (${readiness.providerHealth})` : ""}. Check provider credentials and billing in Settings, then retry.`;
+    const healthClause = providerHealthClause(provider, readiness.providerHealth);
+    return `${label} is configured, but ${provider} is unavailable.${healthClause ? ` ${healthClause}` : ""} Check provider credentials and billing in Settings, then retry.`;
   }
-  if (readiness.reason === "disabled") return `${label} is disabled on this server.`;
+  if (readiness.reason === "disabled") {
+    return `${label} is turned off on this server. Pick another engine, or ask whoever runs this server to turn it on.`;
+  }
+  if (readiness.engine === "chat") {
+    return "Chat is not set up on this server. Pick another engine, or ask whoever runs this server to set it up.";
+  }
   if (readiness.reason === "gateway_unconfigured") {
     return `${label} runs in a sandbox that reaches models through the provider gateway, which is not wired: set GATEWAY_PUBLIC_URL and PROVIDER_GATEWAY_SECRET on the backend and restart it${readiness.providerHealth ? ` (${readiness.providerHealth})` : ""}.`;
   }
@@ -199,13 +212,14 @@ export function modelProviderReadinessErrorBody(
   const action = health === "insufficient_credit"
     ? "Add credits or update the provider key in Settings, then retry."
     : "Check provider credentials and billing in Settings, then retry.";
+  const healthClause = providerHealthClause(providerLabel, health);
   return {
     error: "model_provider_not_ready",
     engine,
     model,
     ...(provider ? { provider } : {}),
     ...(health ? { providerHealth: health } : {}),
-    message: `${providerLabel} cannot run ${model}${health ? ` (${health})` : ""}. ${action}`,
+    message: `${providerLabel} cannot run ${model}.${healthClause ? ` ${healthClause}` : ""} ${action}`,
   };
 }
 
@@ -356,7 +370,21 @@ export function resolveAcceptedEngine(
       return { ok: false, status: 403, error: "engine_not_enabled", engine };
     }
     if (!enabledEnginesForEnv(env).has(engine)) {
-      return { ok: false, status: 403, error: "engine_not_enabled", engine };
+      return {
+        ok: false,
+        status: 403,
+        error: "engine_not_enabled",
+        engine,
+        ...(USER_FACING_ENGINE_SET.has(engine)
+          ? {
+              message: unavailableMessage({
+                engine: engine as UserFacingEngineId,
+                ready: false,
+                reason: "disabled",
+              }),
+            }
+          : {}),
+      };
     }
     if (USER_FACING_ENGINE_SET.has(engine)) {
       const readiness = engineReadiness(engine as UserFacingEngineId, env);
@@ -369,7 +397,7 @@ export function resolveAcceptedEngine(
           reason: readiness.reason,
           provider: readiness.provider,
           providerHealth: readiness.providerHealth,
-          message: readiness.message,
+          message: readiness.message ?? unavailableMessage(readiness),
         };
       }
     }
@@ -396,6 +424,74 @@ export function engineModelsForReadyEngines(
       .filter((model) => modelProviderReadyForEngine(engine, model, env) && modelOfferedTo(engine, model, account, env));
   }
   return models;
+}
+
+export function modelNotAllowedBody(
+  engine: EngineId,
+  model: string,
+  account: string | null,
+  env: Record<string, string | undefined> = process.env,
+  extraAcceptedModels: readonly string[] = [],
+) {
+  const models = [...new Set([
+    ...allowedModelsForEngine(engine, env),
+    ...extraAcceptedModels,
+  ])].filter((candidate) => modelOfferedTo(engine, candidate, account, env));
+  const modelCodePoints = Array.from(model);
+  const shownModel = modelCodePoints.length > 64 ? `${modelCodePoints.slice(0, 64).join("")}...` : model;
+  const engineLabel = (ENGINE_DISPLAY_NAMES as Partial<Record<EngineId, string>>)[engine] ?? engine;
+  const message = models.length > 0
+    ? `${shownModel} is not offered for ${engineLabel}. Pick one of the listed models.`
+    : `${shownModel} is not offered for ${engineLabel}. No model is offered for ${engineLabel} right now.`;
+  return { error: "model_not_allowed" as const, engine, model, message, models };
+}
+
+/** The caller's account for one admission check and its refusal list. A lookup
+ *  that fails reads as nobody's account: restricted providers are refused and
+ *  left out of the list, and the answer stays a 400 instead of a 500. */
+async function refusalAccount(
+  userId: string | null | undefined,
+  env: Record<string, string | undefined>,
+  emailOf: (userId: string) => Promise<string | null>,
+): Promise<string | null> {
+  try {
+    return await catalogAccount(userId, env, emailOf);
+  } catch {
+    return null;
+  }
+}
+
+export async function modelRefusalFor(
+  engine: EngineId,
+  model: string,
+  userId: string | null | undefined,
+  env: Record<string, string | undefined> = process.env,
+  emailOf: (userId: string) => Promise<string | null> = userEmail,
+) {
+  const allowed = isModelAllowedForEngine(engine, model, env);
+  // An unrestricted provider needs no account, as in modelOfferedToUser.
+  if (allowed && modelOfferedTo(engine, model, null, env)) return null;
+  const account = await refusalAccount(userId, env, emailOf);
+  if (allowed && modelOfferedTo(engine, model, account, env)) return null;
+  return modelNotAllowedBody(engine, model, account, env);
+}
+
+export async function replyModelRefusalFor(
+  engine: EngineId,
+  model: string,
+  parentModel: string | null,
+  userId: string | null | undefined,
+  env: Record<string, string | undefined> = process.env,
+  emailOf: (userId: string) => Promise<string | null> = userEmail,
+) {
+  const allowed = isReplyModelAllowedForEngine(engine, model, parentModel, env);
+  if (allowed && modelOfferedTo(engine, model, null, env)) return null;
+  const account = await refusalAccount(userId, env, emailOf);
+  if (allowed && modelOfferedTo(engine, model, account, env)) return null;
+  const extras = parentModel && isReplyModelAllowedForEngine(engine, parentModel, parentModel, env)
+    ? [parentModel]
+    : [];
+  return modelNotAllowedBody(engine, model, account, env, extras);
 }
 
 export function engineModelsForConfiguredEngines(

@@ -50,6 +50,39 @@ async function createBot(cookies: string, name: string): Promise<BotBody> {
 }
 
 describe("bot routines", () => {
+  test("routine run-now answers 429 when the workspace queue is full", async () => {
+    const previousGlobal = process.env.FLEET_GLOBAL_MAX_ACTIVE_SANDBOXES;
+    const previousDepth = process.env.FLEET_ORG_MAX_QUEUE_DEPTH;
+    process.env.FLEET_GLOBAL_MAX_ACTIVE_SANDBOXES = "0";
+    process.env.FLEET_ORG_MAX_QUEUE_DEPTH = "1";
+    try {
+      const { cookies } = await createOrgSession("bot-routine-full-queue");
+      const bot = await createBot(cookies, "Queue watcher");
+      const created = await json<{ routine: RoutineBody }>(`/api/bots/${bot.id}/routines`, {
+        method: "POST",
+        cookies,
+        body: { name: "Queue test", cron: "0 7 * * 1", prompt: "stay queued" },
+      });
+      expect(created.status).toBe(201);
+      const route = `/api/bots/${bot.id}/routines/${created.body.routine.id}/run-now`;
+      expect((await json(route, { method: "POST", cookies })).status).toBe(202);
+
+      const refused = await json<{ error: string; retryable: boolean; limit: number }>(route, {
+        method: "POST",
+        cookies,
+      });
+      expect(refused).toEqual({
+        status: 429,
+        body: { error: "fleet_queue_full", retryable: true, limit: 1 },
+      });
+    } finally {
+      if (previousGlobal === undefined) delete process.env.FLEET_GLOBAL_MAX_ACTIVE_SANDBOXES;
+      else process.env.FLEET_GLOBAL_MAX_ACTIVE_SANDBOXES = previousGlobal;
+      if (previousDepth === undefined) delete process.env.FLEET_ORG_MAX_QUEUE_DEPTH;
+      else process.env.FLEET_ORG_MAX_QUEUE_DEPTH = previousDepth;
+    }
+  });
+
   test("a routine fires into the bot's home thread, opening it on the first firing", async () => {
     const { cookies, orgId } = await createOrgSession("bot-routines");
     const bot = await createBot(cookies, "Ledger");

@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useRef } from 'react';
 
 import { useOrgChanges } from '@/hooks/use-org-changes';
+import { syncDashboardTimezoneCookie } from './dashboard-timezone';
 
 /** Minimum spacing between server-snapshot refreshes. An active run streams a
  *  change per event; refreshing on each one kept the RSC page re-rendering
@@ -19,6 +20,19 @@ export function DashboardLiveRefresh() {
   const router = useRouter();
   const lastRefreshRef = useRef(0);
   const pendingRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    syncDashboardTimezoneCookie(
+      document.cookie,
+      Intl.DateTimeFormat().resolvedOptions().timeZone,
+      (value) => {
+        // biome-ignore lint/suspicious/noDocumentCookie: The server-rendered page reads this browser zone.
+        document.cookie = value;
+      },
+      () => document.cookie,
+      () => router.refresh(),
+    );
+  }, [router]);
 
   useEffect(
     () => () => {

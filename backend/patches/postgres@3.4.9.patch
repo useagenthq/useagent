@@ -1,0 +1,147 @@
+postgres 3.4.9: a session the server ends under sql.begin() or sql.reserve() must not take the
+process down.
+
+Upstream: porsager/postgres#1248 (sql.begin() keeps sending on the closed connection), #1208
+(nextWrite() writes to a null socket outside any promise), #1199 (release() hands a closed
+reserved connection back as open) and #1358 (a close can leave statements, and an end() waiting
+for them, on the connection). Fixed upstream only in 4.x; 3.4.10 does not change these paths and
+3.x gets no further fixes. Drop this patch when the backend moves to postgres 4.
+
+- begin(): once the transaction's connection closes, its queued and later statements, its own
+  ROLLBACK, COMMIT and savepoints included, reject with that CONNECTION_CLOSED error and are never
+  sent: not on the closed connection, and not on the session the pool opens on it next.
+- reserve(): the same for a reservation; release() after the close leaves the connection to the
+  pool, which reconnects it, instead of handing it back as open without a socket.
+- closed(): settle every statement still on the connection whatever the close (a socket error's,
+  or one during a multi-host connection's first statement, included) and complete an end()
+  waiting for them; drop the ended session's unflushed write and its FATAL, so nothing of it
+  reaches the next session on that connection.
+- nextWrite(): without a socket, write nothing and reject the queries waiting on that write.
+
+diff --git a/src/connection.js b/src/connection.js
+index 1b1cccde43b4570d5d071d6ffaab2669b3c2065a..9f0ea7b08892abc57d2b1b46438081d7fe965505 100644
+--- a/src/connection.js
++++ b/src/connection.js
+@@ -252,6 +252,16 @@ function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose
+   }
+ 
+   function nextWrite(fn) {
++    if (!socket) {
++      // Patched (porsager/postgres#1208): the session is gone, so write nothing and reject what was
++      // queued for it, instead of throwing on the null socket outside any promise.
++      nextWriteTimer !== null && clearImmediate(nextWriteTimer)
++      chunk = nextWriteTimer = null
++      query && (queryError(query, Errors.connection('CONNECTION_CLOSED', options)), query = null)
++      while (sent.length)
++        queryError(sent.shift(), Errors.connection('CONNECTION_CLOSED', options))
++      return true
++    }
+     const x = socket.write(chunk, fn)
+     nextWriteTimer !== null && clearImmediate(nextWriteTimer)
+     chunk = nextWriteTimer = null
+@@ -438,6 +448,11 @@ function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose
+     remaining = 0
+     incomings = null
+     clearImmediate(nextWriteTimer)
++    // Patched (porsager/postgres#1248): nothing of the ended session carries over to the next one,
++    // not its unflushed write (a cleared timer left set stops every later flush) and not a FATAL it
++    // sent, which the next session's first ReadyForQuery would hand to an unrelated query.
++    chunk = nextWriteTimer = null
++    errorResponse = null
+     socket.removeListener('data', data)
+     socket.removeListener('connect', connected)
+     idleTimer.cancel()
+@@ -450,7 +465,19 @@ function Connection(options, queues = {}, { onopen = noop, onend = noop, onclose
+     if (initial)
+       return reconnect()
+ 
+-    !hadError && (query || sent.length) && error(Errors.connection('CONNECTION_CLOSED', options, socket))
++    // Patched (porsager/postgres#1358): settle every statement still on the connection, whatever the
++    // close and however many hosts (error() leaves them all pending while the connection is still in
++    // `connecting`, as it is through its first query). One handed to it between an 'error' event and
++    // this close would otherwise stay in `sent`, and the next session would make it the active query
++    // and wait for an answer that never comes. An end() waiting for them completes with them.
++    if (query || sent.length) {
++      const err = Errors.connection('CONNECTION_CLOSED', options, socket)
++      errored(err)
++      while (sent.length)
++        queryError(sent.shift(), err)
++    }
++    query = null
++    ended && (ended(), ending = ended = null)
+     closedTime = performance.now()
+     hadError && options.shared.retries++
+     delay = (typeof backoff === 'function' ? backoff(options.shared.retries) : backoff) * 1000
+diff --git a/src/index.js b/src/index.js
+index c7fba3dace20173f4cb13f3f138bb6d213b43683..9ec0417642028217d1acf552351e43d38820feb6 100644
+--- a/src/index.js
++++ b/src/index.js
+@@ -202,6 +202,7 @@ function Postgres(a, b) {
+ 
+   async function reserve() {
+     const queue = Queue()
++    let closedError = null
+     const c = open.length
+       ? open.shift()
+       : await new Promise((resolve, reject) => {
+@@ -215,9 +216,19 @@ function Postgres(a, b) {
+       ? c.execute(queue.shift())
+       : move(c, reserved)
+     c.reserved.release = true
++    c.onclose = e => {
++      // Patched (porsager/postgres#1199, #1208): as in begin(), once the session ends nothing more of
++      // this reservation reaches the connection, and release() leaves it to the pool, which reconnects
++      // it on demand; handed back as open without a socket, it would take writes it can never send.
++      closedError = e
++      while (queue.length)
++        queue.shift().reject(e)
++    }
+ 
+     const sql = Sql(handler)
+     sql.release = () => {
++      if (closedError)
++        return
+       c.reserved = null
+       onopen(c)
+     }
+@@ -225,6 +236,8 @@ function Postgres(a, b) {
+     return sql
+ 
+     function handler(q) {
++      if (closedError)
++        return q.reject(closedError)
+       c.queue === full
+         ? queue.push(q)
+         : c.execute(q) || move(c, full)
+@@ -237,12 +250,21 @@ function Postgres(a, b) {
+     let savepoints = 0
+       , connection
+       , prepare = null
++      , closedError = null
+ 
+     try {
+       await sql.unsafe('begin ' + options.replace(/[^a-z ]/ig, ''), [], { onexecute }).execute()
+       return await Promise.race([
+         scope(connection, fn),
+-        new Promise((_, reject) => connection.onclose = reject)
++        new Promise((_, reject) => connection.onclose = e => {
++          // Patched (porsager/postgres#1248): the session ended, so no later statement of this
++          // transaction, its own ROLLBACK or COMMIT included, may reach the connection: it has no
++          // socket (a write throws outside any promise), or the pool reopened it for other work.
++          closedError = e
++          while (queries.length)
++            queries.shift().reject(e)
++          reject(e)
++        })
+       ])
+     } catch (error) {
+       throw error
+@@ -290,6 +312,8 @@ function Postgres(a, b) {
+ 
+       function handler(q) {
+         q.catch(e => uncaughtError || (uncaughtError = e))
++        if (closedError)
++          return q.reject(closedError)
+         c.queue === full
+           ? queries.push(q)
+           : c.execute(q) || move(c, full)

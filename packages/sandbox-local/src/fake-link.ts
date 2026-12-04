@@ -101,6 +101,7 @@ export interface FakeLinkOptions {
   readonly fingerprint?: string;
   readonly enrolledAt?: string;
   readonly online?: boolean;
+  readonly preparing?: boolean;
   /** The image name the fake machine pulled under. */
   readonly image?: { readonly ref: string; readonly digest: string };
   /** Answer a call, or throw an error carrying a `code`. */
@@ -111,6 +112,7 @@ export interface FakeLinkOptions {
 
 export interface FakeLink extends SandboxLink {
   online: boolean;
+  preparing: boolean;
   readonly calls: Array<{ method: string; params: unknown; timeoutMs?: number }>;
   readonly forwards: Array<{ sandboxId: string; port: number }>;
   readonly released: string[];
@@ -124,6 +126,7 @@ export function fakeLink(spec: FakeLinkOptions): FakeLink {
     fingerprint: spec.fingerprint ?? "f".repeat(64),
     enrolledAt: spec.enrolledAt ?? "2026-09-08T00:00:00.000Z",
     online: spec.online ?? true,
+    preparing: spec.preparing ?? false,
     ...(spec.image ? { image: spec.image } : {}),
     calls: [],
     forwards: [],

@@ -1,12 +1,17 @@
 import type { Metadata } from "next";
+import { cookies } from "next/headers";
 import { Suspense } from "react";
 import {
   computeStats,
-  extractDashboardSummary,
   extractRuns,
   recentRuns,
+  runsReadFailed,
 } from "@/components/dashboard/dashboard-data";
 import { DashboardLiveRefresh } from "@/components/dashboard/dashboard-live-refresh";
+import {
+  DASHBOARD_TIMEZONE_COOKIE,
+  loadDashboardSummary,
+} from "@/components/dashboard/dashboard-timezone";
 import {
   StatCard,
   StatCards,
@@ -22,6 +27,7 @@ import {
   groupIntoLanes,
 } from "@/components/fleet/fleet-lanes-data";
 import { FleetLimits } from "@/components/fleet/fleet-limits";
+import { BackendUnreachable } from "@/components/shared/backend-unreachable";
 import { backendFetch } from "@/lib/backend-fetch";
 import { compactNumber } from "@/utils/format";
 
@@ -49,8 +55,8 @@ async function getJson(path: string): Promise<unknown> {
  * sections (~18 MB for 1.7K skills) while this card only prints a count.
  * The 2000-row picker cap is fine for a compactNumber display.
  */
-async function DashboardSummary() {
-  const summary = extractDashboardSummary(await getJson("/api/dashboard/summary"));
+async function DashboardSummary({ timezone }: { timezone: string | undefined }) {
+  const summary = await loadDashboardSummary(getJson, timezone);
   if (!summary) {
     return (
       <StatCards stats={[
@@ -87,6 +93,7 @@ async function DashboardSummary() {
           daily={summary.daily}
           combo={summary.weekly}
           settlementHistoryFrom={summary.settlementHistoryFrom}
+          timezone={summary.timezone}
         />
       )}
     </>
@@ -94,7 +101,9 @@ async function DashboardSummary() {
 }
 
 export default async function DashboardPage() {
+  const timezone = (await cookies()).get(DASHBOARD_TIMEZONE_COOKIE)?.value;
   const runsData = await getJson("/api/runs?view=summary&all=1&limit=1000&include_active=1");
+  const runsFailed = runsReadFailed(runsData);
 
   const runs = extractRuns(runsData);
 
@@ -119,7 +128,7 @@ export default async function DashboardPage() {
             </StatCards>
           }
         >
-          <DashboardSummary />
+          <DashboardSummary timezone={timezone} />
         </Suspense>
 
         <section className="flex flex-col gap-3">
@@ -127,13 +136,19 @@ export default async function DashboardPage() {
           <FleetLimits />
         </section>
 
-        <RecentRunsTable runs={recent} />
+        {runsFailed ? (
+          <BackendUnreachable />
+        ) : (
+          <>
+            <RecentRunsTable runs={recent} />
 
-        {/* Tallest section last so the day-to-day cards stay above the fold. */}
-        <section className="flex flex-col gap-3">
-          <h2 className="text-headline-medium text-text-primary">Fleet by project</h2>
-          <Fleet lanes={lanes} stats={fleetStats} />
-        </section>
+            {/* Tallest section last so the day-to-day cards stay above the fold. */}
+            <section className="flex flex-col gap-3">
+              <h2 className="text-headline-medium text-text-primary">Fleet by project</h2>
+              <Fleet lanes={lanes} stats={fleetStats} />
+            </section>
+          </>
+        )}
       </div>
     </>
   );

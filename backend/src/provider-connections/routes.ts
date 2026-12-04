@@ -31,6 +31,23 @@ import {
   readModelProviderMetadata,
   type ProviderConnectionAuthMethod,
 } from "./types";
+import {
+  acceptedAuthMethods,
+  acceptedProviderConnectionProviders,
+} from "./accepted-values";
+
+async function unknownProviderBody(c: Context<AppEnv>) {
+  const account = await catalogAccount(c.get("userId"));
+  const providers = acceptedProviderConnectionProviders({
+    operator: await requestFromOperator(c),
+    offered: (provider) => providerOfferedTo(provider, account),
+  });
+  return {
+    error: "unknown provider",
+    message: `Unknown provider. Use one of: ${providers.join(", ")}.`,
+    providers,
+  };
+}
 
 export interface CodexChatGptOAuthLifecycle {
   start(input: {
@@ -158,7 +175,7 @@ export function createProviderConnectionsRoutes(input: {
   providerConnectionsRoutes.get("/:provider", async (c) => {
     const provider = c.req.param("provider");
     if (!isProviderConnectionProvider(provider)) {
-      return c.json({ error: "unknown provider" }, 400);
+      return c.json(await unknownProviderBody(c), 400);
     }
     if (!(await providerOfferedToUser(provider, c.get("userId")))) {
       return c.json({ error: "provider connection not found" }, 404);
@@ -167,7 +184,12 @@ export function createProviderConnectionsRoutes(input: {
     let parsedAuthMethod: ProviderConnectionAuthMethod | undefined;
     if (authMethod !== undefined) {
       if (!isProviderConnectionAuthMethod(authMethod)) {
-        return c.json({ error: "unknown auth method" }, 400);
+        const methods = acceptedAuthMethods(provider);
+        return c.json({
+          error: "unknown auth method",
+          message: `Unknown auth method. Use one of: ${methods.join(", ")}.`,
+          authMethods: methods,
+        }, 400);
       }
       parsedAuthMethod = authMethod;
     }
@@ -185,7 +207,7 @@ export function createProviderConnectionsRoutes(input: {
   providerConnectionsRoutes.put("/:provider/api-key", async (c) => {
     const provider = c.req.param("provider");
     if (!isProviderConnectionProvider(provider)) {
-      return c.json({ error: "unknown provider" }, 400);
+      return c.json(await unknownProviderBody(c), 400);
     }
     if (!(await providerOfferedToUser(provider, c.get("userId")))) {
       return c.json({ error: "provider connection not found" }, 404);
@@ -238,7 +260,7 @@ export function createProviderConnectionsRoutes(input: {
   providerConnectionsRoutes.post("/:provider/revoke", async (c) => {
     const provider = c.req.param("provider");
     if (!isProviderConnectionProvider(provider)) {
-      return c.json({ error: "unknown provider" }, 400);
+      return c.json(await unknownProviderBody(c), 400);
     }
     if (!(await providerOfferedToUser(provider, c.get("userId")))) {
       return c.json({ error: "provider connection not found" }, 404);
@@ -247,7 +269,12 @@ export function createProviderConnectionsRoutes(input: {
     let parsedAuthMethod: ProviderConnectionAuthMethod | undefined;
     if (authMethod !== undefined) {
       if (!isProviderConnectionAuthMethod(authMethod)) {
-        return c.json({ error: "unknown auth method" }, 400);
+        const methods = acceptedAuthMethods(provider);
+        return c.json({
+          error: "unknown auth method",
+          message: `Unknown auth method. Use one of: ${methods.join(", ")}.`,
+          authMethods: methods,
+        }, 400);
       }
       parsedAuthMethod = authMethod;
     }

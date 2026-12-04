@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { isInvalidTextRepresentation } from "../db/pg-errors";
 import type { AppEnv } from "../http";
 import { orgScope } from "../middleware/org";
+import { isUuid } from "../util/uuid";
+import { uuidParam } from "../util/uuid-param";
 import { multipartFileName } from "../uploads/validate";
 import { embeddingsEnabled, embeddingsUnavailableReason, embedOne } from "./embed";
 import {
@@ -305,10 +306,13 @@ knowledgeRoutes.post("/documents", async (c) => {
   }
 });
 
+const documentId = uuidParam("id", { error: "document not found" });
+const recordId = uuidParam("id", { error: "record not found" });
+
 // GET /api/knowledge/documents/:id — one document with its content, and the
 // first page of its revisions, newest first; `revisions_next_cursor` continues
 // them on GET /documents/:id/revisions.
-knowledgeRoutes.get("/documents/:id", async (c) => {
+knowledgeRoutes.get("/documents/:id", documentId, async (c) => {
   try {
     const document = await getDocument(c.get("orgId"), c.req.param("id"));
     if (!document) return c.json({ error: "document not found" }, 404);
@@ -320,8 +324,6 @@ knowledgeRoutes.get("/documents/:id", async (c) => {
       revisions_next_cursor: page.nextCursor ? encodeRevisionPageCursor(page.nextCursor) : null,
     });
   } catch (e) {
-    // An id that is not a uuid names no document.
-    if (isInvalidTextRepresentation(e)) return c.json({ error: "document not found" }, 404);
     console.error("[knowledge] document get error:", (e as Error).message);
     return c.json({ error: "get failed" }, 500);
   }
@@ -330,7 +332,7 @@ knowledgeRoutes.get("/documents/:id", async (c) => {
 // GET /api/knowledge/documents/:id/revisions — a document's revisions, newest
 // first. Pages: `limit` (1-100, default 20), and `next_cursor` sent back as
 // `?cursor=` with the same `limit` for the next page.
-knowledgeRoutes.get("/documents/:id/revisions", async (c) => {
+knowledgeRoutes.get("/documents/:id/revisions", documentId, async (c) => {
   const rawCursor = c.req.query("cursor");
   const cursor = rawCursor === undefined ? null : parseRevisionPageCursor(rawCursor);
   if (rawCursor !== undefined && !cursor) return c.json({ error: "cursor is invalid" }, 400);
@@ -349,14 +351,13 @@ knowledgeRoutes.get("/documents/:id/revisions", async (c) => {
       next_cursor: page.nextCursor ? encodeRevisionPageCursor(page.nextCursor) : null,
     });
   } catch (e) {
-    if (isInvalidTextRepresentation(e)) return c.json({ error: "document not found" }, 404);
     console.error("[knowledge] revisions list error:", (e as Error).message);
     return c.json({ error: "list failed" }, 500);
   }
 });
 
 // POST /api/knowledge/documents/:id/revisions — append an immutable revision.
-knowledgeRoutes.post("/documents/:id/revisions", async (c) => {
+knowledgeRoutes.post("/documents/:id/revisions", documentId, async (c) => {
   let body: { content?: unknown; source?: unknown };
   try {
     body = (await c.req.json()) as typeof body;
@@ -379,12 +380,15 @@ knowledgeRoutes.post("/documents/:id/revisions", async (c) => {
 });
 
 // POST /api/knowledge/documents/:id/publish — publish {revisionId?} → searchable.
-knowledgeRoutes.post("/documents/:id/publish", async (c) => {
+knowledgeRoutes.post("/documents/:id/publish", documentId, async (c) => {
   let body: { revisionId?: unknown } = {};
   try {
     body = (await c.req.json().catch(() => ({}))) as typeof body;
   } catch {
     body = {};
+  }
+  if (typeof body.revisionId === "string" && !isUuid(body.revisionId)) {
+    return c.json({ error: "document or revision not found" }, 404);
   }
   try {
     const document = await publishDocument(
@@ -401,7 +405,7 @@ knowledgeRoutes.post("/documents/:id/publish", async (c) => {
 });
 
 // POST /api/knowledge/documents/:id/archive — unpublish + drop from retrieval.
-knowledgeRoutes.post("/documents/:id/archive", async (c) => {
+knowledgeRoutes.post("/documents/:id/archive", documentId, async (c) => {
   try {
     const document = await archiveDocument(c.get("orgId"), c.req.param("id"));
     if (!document) return c.json({ error: "document not found" }, 404);
@@ -413,7 +417,7 @@ knowledgeRoutes.post("/documents/:id/archive", async (c) => {
 });
 
 // PATCH /api/knowledge/:id — pin / unpin.
-knowledgeRoutes.patch("/:id", async (c) => {
+knowledgeRoutes.patch("/:id", recordId, async (c) => {
   let body: { pinned?: unknown };
   try {
     body = (await c.req.json()) as { pinned?: unknown };
@@ -432,7 +436,7 @@ knowledgeRoutes.patch("/:id", async (c) => {
 });
 
 // DELETE /api/knowledge/:id
-knowledgeRoutes.delete("/:id", async (c) => {
+knowledgeRoutes.delete("/:id", recordId, async (c) => {
   try {
     const ok = await deleteRecord(c.get("orgId"), c.req.param("id"));
     if (!ok) return c.json({ error: "record not found" }, 404);

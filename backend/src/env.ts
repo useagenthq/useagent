@@ -540,11 +540,11 @@ export function primaryOrgId(): string | null {
  *
  * `SLACK_DEFAULT_ENGINE` (default "opencode") picks the engine a Slack-started
  * run uses; `SLACK_DEFAULT_MODEL` (default "claude-opus-5") its model.
- * `SLACK_API_URL` (default Slack) is overridable for tests. Only the HTTP
- * Events path is ported — no Socket Mode / app token in v1.
- * `SLACK_CHANNEL_ALLOWLIST` (comma-separated channel ids) restricts where
- * server-initiated messages (automation notifications/delivery) may post;
- * unset/empty = no restriction.
+ * `SLACK_API_URL` (default Slack) is overridable for tests. The HTTP Events
+ * path and Socket Mode through `SLACK_APP_TOKEN` share the durable inbox.
+ * `SLACK_CHANNEL_ALLOWLIST` (comma-separated channel ids) restricts inbound
+ * events, including DMs, and server-initiated messages (automation
+ * notifications/delivery); unset/empty = no restriction.
  */
 export interface SlackConfig {
   signingSecret: string;

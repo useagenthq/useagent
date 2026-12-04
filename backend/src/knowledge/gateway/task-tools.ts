@@ -7,8 +7,11 @@ import {
   updateTask,
   type TaskRecord,
 } from "../../tasks/repo";
+import { isPgInteger } from "../../util/pg-integer";
 import type { ToolTokenClaims } from "./token";
 import type { ToolCallResult } from "./tools";
+
+const TASK_NOT_FOUND = "That task is not available to this organization.";
 
 // ---------------------------------------------------------------------------
 // Durable task gateway (Tier-2). An agent mid-run creates and updates ORG-SCOPED
@@ -36,7 +39,12 @@ export const TASK_TOOLS = [
           enum: [...TASK_STATUSES],
           description: "Initial column. Defaults to 'todo'.",
         },
-        priority: { type: "integer", description: "Optional priority (higher = more urgent)." },
+        priority: {
+          type: "integer",
+          minimum: -2147483648,
+          maximum: 2147483647,
+          description: "Optional priority (higher = more urgent).",
+        },
         project: {
           type: "string",
           description:
@@ -98,7 +106,12 @@ export const TASK_TOOLS = [
         },
         title: { type: "string", description: "New title." },
         body: { type: "string", description: "New description / notes." },
-        priority: { type: "integer", description: "New priority." },
+        priority: {
+          type: "integer",
+          minimum: -2147483648,
+          maximum: 2147483647,
+          description: "New priority.",
+        },
       },
       required: ["taskId"],
       additionalProperties: false,
@@ -164,6 +177,11 @@ async function createTaskTool(
   if (status === null) {
     return error(`task_create: status must be one of: ${TASK_STATUSES.join(", ")}.`);
   }
+  if (args.priority !== undefined && args.priority !== null && !isPgInteger(args.priority)) {
+    return error(
+      "task_create: priority must be a whole number from -2147483648 to 2147483647.",
+    );
+  }
 
   const runProject = await runPrimaryProject(claims);
   const { value: project, explicit } = resolveProject(args.project, runProject.key);
@@ -174,7 +192,7 @@ async function createTaskTool(
     title,
     body: typeof args.body === "string" ? args.body : null,
     status: status ?? undefined,
-    priority: typeof args.priority === "number" ? args.priority : undefined,
+    priority: isPgInteger(args.priority) ? args.priority : undefined,
     createdByUserId: claims.userId || null,
     // Provenance: the run that created this durable task.
     sourceRunId: claims.runId,
@@ -239,10 +257,18 @@ async function updateTaskTool(
 ): Promise<ToolCallResult> {
   const taskId = typeof args.taskId === "string" ? args.taskId.trim() : "";
   if (!taskId) return error("task_update requires an exact `taskId` from task_list.");
+  if (typeof args.title === "string" && !args.title.trim()) {
+    return error("task_update: title cannot be empty.");
+  }
 
   const status = coerceStatus(args.status);
   if (status === null) {
     return error(`task_update: status must be one of: ${TASK_STATUSES.join(", ")}.`);
+  }
+  if (args.priority !== undefined && args.priority !== null && !isPgInteger(args.priority)) {
+    return error(
+      "task_update: priority must be a whole number from -2147483648 to 2147483647.",
+    );
   }
 
   const patch: {
@@ -254,13 +280,13 @@ async function updateTaskTool(
   if (typeof args.title === "string" && args.title.trim()) patch.title = args.title.trim();
   if (typeof args.body === "string") patch.body = args.body;
   if (status !== undefined) patch.status = status;
-  if (typeof args.priority === "number") patch.priority = args.priority;
+  if (isPgInteger(args.priority)) patch.priority = args.priority;
 
   if (Object.keys(patch).length === 0) {
     // Nothing to change: confirm the task exists (org-scoped) so the agent gets
     // a not-found signal rather than a silent no-op on a stale id.
     const current = await getTaskForOrg(claims.orgId, taskId);
-    if (!current) return error("That task is not available to this organization.");
+    if (!current) return error(TASK_NOT_FOUND);
     return {
       content: [{ type: "text", text: `No changes provided for task ${taskId}.` }],
       structuredContent: { task: summarizeTask(current) },
@@ -268,7 +294,7 @@ async function updateTaskTool(
   }
 
   const updated = await updateTask(claims.orgId, taskId, patch);
-  if (!updated) return error("That task is not available to this organization.");
+  if (!updated) return error(TASK_NOT_FOUND);
   return {
     content: [
       { type: "text", text: `Updated task "${updated.title}" - now ${updated.status}.` },

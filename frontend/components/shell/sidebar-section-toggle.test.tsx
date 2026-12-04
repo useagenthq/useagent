@@ -23,4 +23,23 @@ describe("sidebar section toggle", () => {
     expect(folded).toContain('aria-expanded="false"');
     expect(folded).toContain("-rotate-90");
   });
+
+  test("uses the sidebar's inset keyboard focus ring without removing the outline", () => {
+    const html = renderToStaticMarkup(
+      <SidebarSectionToggle open onToggle={() => {}}>
+        Threads
+      </SidebarSectionToggle>,
+    );
+    for (const token of [
+      "rounded-lg",
+      "focus-visible:text-text-primary",
+      "focus-visible:outline-hidden",
+      "focus-visible:ring-2",
+      "focus-visible:ring-inset",
+      "focus-visible:ring-border-focus-ring",
+    ]) {
+      expect(html).toContain(token);
+    }
+    expect(html).not.toContain("outline-none");
+  });
 });

@@ -216,8 +216,9 @@ export async function prepareOpencodeSandboxConfig(
     return { config: cfg, state, required: true };
   } catch (e) {
     console.warn(
-      `[opencode] sandbox config preparation failed:`,
+      "[opencode] sandbox config preparation failed:",
       (e as Error).message,
+      `run=${ctx.runId}`,
     );
     return null;
   }

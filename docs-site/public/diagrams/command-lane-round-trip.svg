@@ -1,4 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 540" role="img" aria-label="The command-lane round trip: entry points become a durable command, a run worker spawns a one-shot engine in a sandbox, native frames are canonicalized into the Postgres event log, and a thread-scoped SSE stream renders the session timeline. Reconnect replays a fresh durable snapshot.">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 980 540" role="img" aria-labelledby="command-lane-title" aria-describedby="command-lane-desc">
+  <title id="command-lane-title">Command-lane round trip through a retained thread sandbox</title>
+  <desc id="command-lane-desc">Entry points become a durable command. A run worker uses one retained sandbox and resident engine session per thread. Native frames enter the Postgres event log, and a thread-scoped SSE stream renders the timeline. Reconnect replays a fresh durable snapshot.</desc>
   <defs>
     <marker id="arrow-accent" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto" markerUnits="userSpaceOnUse">
       <path d="M0,0 L8,4.5 L0,9 Z" fill="#3392ff"/>
@@ -32,9 +34,9 @@
     <text x="609" y="138" text-anchor="middle" font-size="11" fill="#737373">one turn per thread</text>
 
     <rect x="730" y="56" width="218" height="96" rx="10" fill="#ffffff" stroke="#ebebeb"/>
-    <text x="839" y="84" text-anchor="middle" font-size="13" font-weight="600" fill="#0a0a0a">Sandbox + one-shot engine</text>
+    <text x="839" y="84" text-anchor="middle" font-size="13" font-weight="600" fill="#0a0a0a">Retained sandbox + engine</text>
     <text x="839" y="106" text-anchor="middle" font-size="11" fill="#737373">src/sandboxes + src/engines</text>
-    <text x="839" y="122" text-anchor="middle" font-size="11" fill="#737373">spawned per run, then discarded</text>
+    <text x="839" y="122" text-anchor="middle" font-size="11" fill="#737373">one resident session per thread</text>
 
     <!-- Side lane: native frames -> canonicalizer -->
     <rect x="700" y="204" width="248" height="84" rx="10" fill="#ffffff" stroke="#ebebeb"/>
@@ -50,7 +52,7 @@
 
     <rect x="404" y="340" width="252" height="96" rx="10" fill="#ffffff" stroke="#ebebeb"/>
     <text x="530" y="372" text-anchor="middle" font-size="13" font-weight="600" fill="#0a0a0a">Thread-scoped SSE</text>
-    <text x="530" y="394" text-anchor="middle" font-size="11" fill="#737373">GET /api/runs/:id/thread-events</text>
+    <text x="530" y="394" text-anchor="middle" font-size="11" fill="#737373">GET /api/runs/:rootRunId/thread-events</text>
     <text x="530" y="410" text-anchor="middle" font-size="11" fill="#737373">snapshot + live frames, one stream</text>
 
     <rect x="32" y="340" width="248" height="96" rx="10" fill="#ffffff" stroke="#ebebeb"/>

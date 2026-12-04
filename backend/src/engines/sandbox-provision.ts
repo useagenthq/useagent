@@ -45,7 +45,7 @@ export async function provisionSandbox(input: SandboxProvisionInput): Promise<Pr
   if (binding.provider.ensureTemplate) {
     const status = await binding.provider.ensureTemplate(snapshot, {
       onActivating: async () => {
-        await ctx.emit({ kind: "task", label: "Activating sandbox image, this can take a few minutes…", chip });
+        await ctx.emit({ kind: "task", label: "Getting the computer ready, this can take a few minutes…", chip });
       },
     });
     if (status.state === "absent") {
@@ -69,8 +69,13 @@ export async function provisionSandbox(input: SandboxProvisionInput): Promise<Pr
   }
   await ctx.emit({
     kind: "task",
-    label: `${problem}; starting from the ${plugin.label} base image instead`,
+    label: "Could not use the saved computer setup; starting from a basic one instead",
     chip: "warning",
+    code_json: {
+      provider: sandboxProviderLabel(binding.kind),
+      snapshot,
+      reason: problem,
+    },
   });
   return { sandbox: await binding.provider.create(create), fromTemplate: false };
 }

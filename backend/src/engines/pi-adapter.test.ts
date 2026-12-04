@@ -19,6 +19,7 @@ afterAll(() => {
 describe("Pi adapter", () => {
   test("wires bridge cleanup into the pre-resource sandbox fence", async () => {
     const calls: string[] = [];
+    const emitted: unknown[] = [];
     const expectedSandbox = {
       version: 1 as const,
       sandboxId: "retained",
@@ -50,10 +51,15 @@ describe("Pi adapter", () => {
     });
 
     await expect(adapter.run({
-      emit: async () => undefined,
+      emit: async (step: unknown) => { emitted.push(step); },
       expectedSandbox,
       signal: new AbortController().signal,
     } as never)).rejects.toThrow("stop after fence");
+    expect(emitted).toEqual([{
+      kind: "task",
+      label: "Getting Pi and your tools ready…",
+      chip: "pi",
+    }]);
     expect(calls).toEqual(["prepare:start", "fence:retained", "resources:would-start"]);
   });
 

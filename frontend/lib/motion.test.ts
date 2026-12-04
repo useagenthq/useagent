@@ -1,8 +1,24 @@
 import { describe, expect, test } from "bun:test";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
+import { relative } from "node:path";
+import { fileURLToPath } from "node:url";
+import { THEME_FILES } from "../components/foundations/theme-tokens.test";
 import { EASE_OUT } from "./motion";
 
 const read = (path: string) => readFile(new URL(`../${path}`, import.meta.url), "utf8");
+const frontendRoot = fileURLToPath(new URL("../", import.meta.url));
+
+async function componentSourcePaths(directory: string): Promise<string[]> {
+  const entries = await readdir(directory, { withFileTypes: true });
+  const paths = await Promise.all(
+    entries.map(async (entry) => {
+      const path = `${directory}/${entry.name}`;
+      if (entry.isDirectory()) return componentSourcePaths(path);
+      return /\.tsx?$/.test(entry.name) ? [path] : [];
+    }),
+  );
+  return paths.flat();
+}
 
 /** One easing curve for UI motion, in CSS and in motion/react, and the motion
  *  rules the design skills hold us to (reduced motion honoured, keyboard-free
@@ -14,6 +30,22 @@ describe("motion alignment", () => {
   });
 
   test("no component redeclares the curve locally", async () => {
+    const componentsRoot = fileURLToPath(new URL("../components/", import.meta.url));
+    expect((await stat(componentsRoot)).isDirectory()).toBe(true);
+    const paths = await componentSourcePaths(componentsRoot);
+    expect(paths.length).toBeGreaterThan(50);
+
+    const offenders: string[] = [];
+    for (const path of paths) {
+      const source = await readFile(path, "utf8");
+      const importsShared = /import\s*\{[^}]*\bEASE_OUT\b[^}]*\}\s*from\s*["']@\/lib\/motion["']/.test(source);
+      const declaresLocal = /\bconst\s+EASE_OUT\w*\s*(?::[^=]*)?=/.test(source);
+      if (declaresLocal || (importsShared && source.includes("[0.22, 1, 0.36, 1]"))) {
+        offenders.push(relative(frontendRoot, path));
+      }
+    }
+    expect(offenders).toEqual([]);
+
     for (const path of [
       "components/pro/agent-limits-card.tsx",
       "components/shared/number-ticker.tsx",
@@ -42,8 +74,12 @@ describe("motion alignment", () => {
     const sidebar = await read("components/sidebar-kit/sidebar.tsx");
     expect(sidebar).not.toContain("transition-[width] duration-200 ease-linear");
     expect(sidebar).not.toContain("transition-[left,right,width] duration-200 ease-linear");
-    const css = await read("app/globals.css");
-    expect(css).not.toContain("font-size 200ms ease");
+    const cssPaths = ["app/globals.css", ...THEME_FILES.map((theme) => `styles/themes/${theme}.css`)];
+    for (const path of cssPaths) {
+      const css = await read(path);
+      expect(css.length, `${path} must exist and not be empty`).toBeGreaterThan(0);
+      expect(css).not.toContain("font-size 200ms ease");
+    }
   });
 
   test("tooltips wait before the first show, scale from their side and stay in the subtle range", async () => {

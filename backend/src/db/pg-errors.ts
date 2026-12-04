@@ -54,6 +54,22 @@ export function isUniqueViolation(err: unknown): boolean {
   return sqlStateOf(err) === UNIQUE_VIOLATION;
 }
 
+/** True when `err` violates the named UNIQUE constraint. */
+export function isUniqueViolationOf(err: unknown, constraint: string): boolean {
+  let cur: unknown = err;
+  for (let depth = 0; typeof cur === "object" && cur !== null && depth < 5; depth++) {
+    const { code, constraint_name: constraintName } = cur as {
+      code?: unknown;
+      constraint_name?: unknown;
+    };
+    if (typeof code === "string") {
+      return code === UNIQUE_VIOLATION && constraintName === constraint;
+    }
+    cur = (cur as { cause?: unknown }).cause;
+  }
+  return false;
+}
+
 /** A parameter could not be read as its column's type, such as a URL id that
  *  is not a uuid: the row it names cannot exist. */
 export function isInvalidTextRepresentation(err: unknown): boolean {

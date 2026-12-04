@@ -5,9 +5,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 
-if (typeof window === "undefined") GlobalRegistrator.register();
+if (typeof window === "undefined") GlobalRegistrator.register({ url: "http://localhost:3000/" });
 
-const { holdRunTurn, jumpToRunTurn } = await import("./message-scroller-rail");
+const { holdRunTurn, jumpToRunTurn, jumpToRunTurnAndFocus } = await import("./message-scroller-rail");
 
 function conversation(runIds: readonly string[]) {
   const container = document.createElement("div");
@@ -33,6 +33,40 @@ describe("jumpToRunTurn", () => {
     const container = conversation(["run-a"]);
     expect(jumpToRunTurn(container, "run-z")).toBe(false);
     expect(container.scrollTop).toBe(100);
+  });
+});
+
+describe("jumpToRunTurnAndFocus", () => {
+  test("jumps to the turn and moves focus onto it without adding a tab stop", () => {
+    const container = conversation(["run-a", "run-b", "run-c"]);
+    document.body.appendChild(container);
+    expect(jumpToRunTurnAndFocus(container, "run-c")).toBe(true);
+    const turn = container.querySelector<HTMLElement>('[data-run-id="run-c"]');
+    expect(container.scrollTop).toBe(100 + 2240 - 20 - 8);
+    expect(turn?.tabIndex).toBe(-1);
+    expect(document.activeElement).toBe(turn);
+    container.remove();
+  });
+
+  test("keeps a turn's own tabindex", () => {
+    const container = conversation(["run-a"]);
+    document.body.appendChild(container);
+    const turn = container.querySelector<HTMLElement>('[data-run-id="run-a"]');
+    turn?.setAttribute("tabindex", "0");
+    jumpToRunTurnAndFocus(container, "run-a");
+    expect(turn?.tabIndex).toBe(0);
+    expect(document.activeElement).toBe(turn);
+    container.remove();
+  });
+
+  test("leaves scroll and focus alone when no turn of that run is rendered", () => {
+    const container = conversation(["run-a"]);
+    document.body.appendChild(container);
+    const before = document.activeElement;
+    expect(jumpToRunTurnAndFocus(container, "run-z")).toBe(false);
+    expect(container.scrollTop).toBe(100);
+    expect(document.activeElement).toBe(before);
+    container.remove();
   });
 });
 

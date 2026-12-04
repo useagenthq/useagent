@@ -83,7 +83,7 @@ describe("wire chunk shapes (documented contract)", () => {
 
 describe("toolTaskChunk (the card's verb per tool call, chatter never)", () => {
   test("runtime chatter and the done marker are not cards", () => {
-    expect(toolTaskChunk(step({ kind: "task", label: "Preparing context and runtime…", chip: "boot", code: { phase: "preparing" } }))).toBeNull();
+    expect(toolTaskChunk(step({ kind: "task", label: "Getting ready…", chip: "boot", code: { phase: "preparing" } }))).toBeNull();
     expect(toolTaskChunk(step({ kind: "task", label: "Waiting for provider activity…", chip: "runtime:claude", code: null }))).toBeNull();
     expect(
       toolTaskChunk(step({ kind: "task", label: "Context window updated", chip: "thread.context.updated", code: { source: "t3", activityKind: "thread.context.updated" } })),

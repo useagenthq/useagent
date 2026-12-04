@@ -9,11 +9,178 @@ Slack is a first-class channel, not a notifier. A run can begin, continue, and
 finish entirely from Slack, and it enters the same durable command lane as the
 web UI.
 
+## Connect Slack
+
+This setup connects a test Slack workspace to a local backend. Use HTTP Events
+when the backend has a public HTTPS address. Use Socket Mode when it is local or
+on a private network.
+
+<Steps>
+  <Step title="Create a Slack app">
+    Create an app from scratch in the test workspace. Open **Agents & AI Apps**
+    in the app settings and turn on the feature. Without it,
+    `assistant.threads.setStatus` fails: UseAgent falls back to the eyes reaction
+    and completion post, but the working status shimmer does not appear.
+
+    In **OAuth & Permissions**, add these exact Bot Token Scopes:
+
+    `app_mentions:read`, `assistant:write`, `channels:history`, `channels:read`,
+    `chat:write`, `chat:write.public`, `files:read`, `files:write`,
+    `groups:history`, `groups:read`, `im:history`, `im:read`, `im:write`,
+    `mpim:history`, `mpim:read`, `reactions:read`, `reactions:write`,
+    `users:read`, and `users:read.email`.
+
+    These are the built-in scopes from
+    `backend/src/integrations/slack-native-backend.ts`. If you replace them with
+    `SLACK_OAUTH_BOT_SCOPES`, use a comma-separated list and configure the same
+    scopes in Slack. `SLACK_OAUTH_USER_SCOPES` is an optional comma-separated
+    list of User Token Scopes and is empty by default.
+  </Step>
+  <Step title="Choose workspace OAuth or one legacy workspace">
+    For workspace OAuth, set all of `SLACK_APP_ID`, `SLACK_CLIENT_ID`, and
+    `SLACK_CLIENT_SECRET`. Add this HTTPS redirect URL to the Slack app:
+    `https://{public-origin}/api/integrations/slack/callback`. Set that exact URL
+    in `SLACK_OAUTH_REDIRECT_URI`, or omit the variable and let the backend build
+    it from `BETTER_AUTH_URL`, then `FRONTEND_ORIGIN`. The derived URL uses the
+    same callback path and must also be HTTPS. A purely local HTTP backend cannot
+    use workspace OAuth. Use the legacy token path instead, or set an HTTPS
+    `SLACK_OAUTH_REDIRECT_URI` or `BETTER_AUTH_URL`. Otherwise the backend logs
+    `[integrations] Slack customer OAuth redirect URI must use HTTPS` and leaves
+    Slack OAuth disabled.
+
+    For a single test workspace without OAuth, set both `SLACK_BOT_TOKEN` and
+    `SLACK_LEGACY_TEAM_ID`. Setting only one disables the legacy fallback and
+    prints a warning. In **OAuth & Permissions**, choose **Install to
+    Workspace**, then copy the **Bot User OAuth Token** that starts with
+    `xoxb-` into `SLACK_BOT_TOKEN`.
+
+    Open Slack in a browser. The URL after `/client/` contains the workspace id
+    that starts with `T`; use it for `SLACK_LEGACY_TEAM_ID` and the team ids in
+    the bindings below. The next id in that URL is the open channel id. A direct
+    message has an id that starts with `D`; copy it from the DM URL when the DM
+    must be in `SLACK_CHANNEL_ALLOWLIST`. Also provide the manual bindings
+    described in the next step.
+  </Step>
+  <Step title="Bind the workspace and users">
+    OAuth creates the workspace and authorizing-user bindings. For a manual or
+    legacy setup, set `SLACK_WORKSPACE_BINDINGS` to one or more comma-separated
+    `teamId:orgId:userId` triples. Each triple binds a Slack workspace to a
+    UseAgent organization and operator user. Set `SLACK_USER_BINDINGS` to one or
+    more comma-separated `teamId:slackUserId:orgId:userId` entries for people who
+    may start runs. The bound UseAgent user must still be a current member of the
+    bound organization, and the user binding's organization must match the
+    workspace binding's organization. An inbound sender that fails any of these
+    checks is ignored.
+
+    In Slack, open the person's profile, choose the three-dot menu, and choose
+    **Copy member ID**. The member id starts with `U`. On a self-hosted UseAgent
+    instance, sign in as the operator and open
+    `{backend-origin}/api/auth/get-session` in that browser. Copy `user.id` for
+    the UseAgent user id and `session.activeOrganizationId` for the organization
+    id. The endpoint and fields are defined in
+    `backend/src/auth/routes.ts` and `backend/src/auth/session.ts`; the web app
+    reads the same endpoint in `frontend/lib/auth.ts`.
+
+    For example:
+
+    ```text
+    SLACK_WORKSPACE_BINDINGS={team-id}:{org-id}:{useagent-user-id}
+    SLACK_USER_BINDINGS={team-id}:{slack-user-id}:{org-id}:{useagent-user-id}
+    ```
+  </Step>
+  <Step title="Scope the test and choose its model">
+    Set `SLACK_CHANNEL_ALLOWLIST` to comma-separated Slack channel ids such as
+    `{channel-id},{second-channel-id}`. It restricts inbound events and the
+    channels used by server-initiated automation notifications and deliveries.
+    DMs are included. With an allowlist, a DM works only if its DM channel id is
+    also listed. Leave it empty only if every channel should be allowed.
+
+    `SLACK_DEFAULT_ENGINE` defaults to `opencode`. An invalid engine id also
+    falls back to `opencode`. `SLACK_DEFAULT_MODEL` defaults to
+    `claude-opus-5`.
+  </Step>
+  <Step title="Start the backend before Slack verifies events">
+    For HTTP Events, expose the backend through HTTPS and set
+    `SLACK_SIGNING_SECRET` before starting the backend. For a local or private
+    host, enable Socket Mode in Slack, create an app-level token with the
+    `connections:write` scope, and set it as `SLACK_APP_TOKEN`. The token begins
+    with `xapp-`. Socket Mode does not need a public event request URL, but
+    `SLACK_SIGNING_SECRET` must still be set because it enables the Slack adapter.
+
+    Set the connection, binding, allowlist, engine, and model variables described
+    above, then restart the backend. The HTTP route is mounted only when Slack is
+    enabled at boot. Look for a log line that starts with
+    `[slack] adapter enabled` and names `POST /api/slack/events`. Socket Mode also
+    logs `[slack:socket] connected (socket mode)` after its outbound
+    WebSocket opens. There is no separate Slack process or Slack port.
+  </Step>
+  <Step title="Subscribe to bot events">
+    Only after the backend has restarted, open **Event Subscriptions**. For HTTP
+    Events, enter
+    `https://{public-backend-origin}/api/slack/events` as the Request URL. Slack
+    immediately sends a signed `url_verification` request and blocks saving the
+    subscriptions until the URL verifies. Socket Mode can save subscriptions
+    without a public Request URL because Socket Mode is already on.
+
+    Subscribe to `app_mention`, `message.im`, `message.channels`, and
+    `message.groups`. The two channel message events let the bot follow replies
+    in threads it already owns. The `assistant_thread_started` event is not
+    needed.
+  </Step>
+  <Step title="Connect the OAuth workspace">
+    If you chose workspace OAuth, open **Settings > Integrations**, find Slack,
+    choose **Connect**, and authorize the test workspace. The callback stores the
+    bot token and binds the workspace and authorizing Slack user to the current
+    organization. Skip this step for the legacy token path.
+  </Step>
+  <Step title="Verify the connection">
+    Mention the bot in an allowed channel. A reaction followed by a run card and
+    threaded answer confirms the token, bindings, ingress, and delivery path
+    together. If there is no channel allowlist, a direct message can verify the
+    same path. With an allowlist, a direct message is dropped unless its DM
+    channel id is in the list.
+  </Step>
+</Steps>
+
+:::tip
+Use a test workspace, test channel, and test credentials first. Keep the signing
+secret, client secret, bot token, and app token out of source files and logs.
+:::
+
+## Advanced settings
+
+These are the remaining Slack settings read by the backend. Durations are in
+milliseconds.
+
+| Variable | Default | What it changes |
+| --- | --- | --- |
+| `SLACK_API_URL` | `https://slack.com/api/` | Overrides bot Web API calls, mainly for tests. It does not change Socket Mode `apps.connections.open` or OAuth authorize, token, and revoke calls, which use their own Slack bases. |
+| `SLACK_CARD_PACE_MS` | `3000` | Sets the minimum delay between updates to one run card. |
+| `SLACK_DEFAULT_ORG_ID` | none | Provides the older fallback for the deployment's primary organization. It does not bind Slack ingress. |
+| `SLACK_IDENTITY_LOOKUP_MS` | `5000` | Limits the combined Slack profile and permalink lookup time. |
+| `SLACK_OUTBOX_BASE_MS` | `1000` | Sets the base retry delay for Slack outbox delivery. |
+| `SLACK_OUTBOX_CAP_MS` | `60000` | Caps Slack outbox exponential backoff. |
+| `SLACK_OUTBOX_TICK_MS` | `2000` | Sets how often the Slack outbox checks for due work. |
+| `SLACK_SHIMMER_KEEPALIVE_MS` | `90000` | Sets how often an active thread status is refreshed. |
+| `SLACK_UPLOAD_STAGING_ROOT` | the `.slack-uploads` directory under `backend` | Moves durable outbound file staging to another writable directory. |
+| `FEEDBACK_SLACK_CHANNEL` | none | Posts an in-app run feedback notice to this channel when Slack is enabled. |
+| `FEEDBACK_SLACK_TEAM_ID` | none; falls back to `SLACK_LEGACY_TEAM_ID` only with the full `SLACK_BOT_TOKEN` and `SLACK_LEGACY_TEAM_ID` pair | Chooses the feedback workspace. Set it explicitly when the full legacy pair is not configured. |
+
+The setup above also covers every connection setting: `SLACK_SIGNING_SECRET`,
+`SLACK_APP_TOKEN`, `SLACK_BOT_TOKEN`, `SLACK_LEGACY_TEAM_ID`,
+`SLACK_CHANNEL_ALLOWLIST`, `SLACK_DEFAULT_ENGINE`, `SLACK_DEFAULT_MODEL`,
+`SLACK_APP_ID`, `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`,
+`SLACK_OAUTH_REDIRECT_URI`, `SLACK_OAUTH_BOT_SCOPES`,
+`SLACK_OAUTH_USER_SCOPES`, `SLACK_WORKSPACE_BINDINGS`, and
+`SLACK_USER_BINDINGS`.
+
 ## Starting and continuing a run
 
 <Steps>
   <Step title="Mention or DM to start">
-    An `@mention` or a direct message starts a run.
+    An `@mention` or a direct message starts a run. When
+    `SLACK_CHANNEL_ALLOWLIST` is set, the mention must be in an allowed channel,
+    and a DM works only when its DM channel id is also allowed.
   </Step>
   <Step title="Reply to continue">
     Replies thread under the run, with multi-turn continuity, reusing the thread's

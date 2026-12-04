@@ -8,6 +8,7 @@ import { ConnectionStatusChip } from "./connection-status-chip";
 import { revokeProviderConnection } from "./provider-connections-api";
 import {
   accountLabel,
+  codexAuthStatusLabel,
   connectionBadgeStatus,
   isActiveConnection,
   PROVIDER_LABELS,
@@ -30,10 +31,9 @@ function StatusPill({
   connection: ProviderConnectionMeta | null;
   deploymentProvided?: boolean;
 }) {
-  // No org connection of its own, but the server's key serves this provider:
-  // the product works, so say who is providing it rather than "Not connected".
+  // No saved key or sign-in, but an included key makes this model available.
   if (deploymentProvided && !isActiveConnection(connection)) {
-    return <ConnectionStatusChip status="completed">Provided by this deployment</ConnectionStatusChip>;
+    return <ConnectionStatusChip status="completed">Included, no key needed</ConnectionStatusChip>;
   }
   const revoked = connection?.status === "revoked";
   return (
@@ -41,7 +41,9 @@ function StatusPill({
       status={connectionBadgeStatus(connection)}
       dotClassName={revoked ? "bg-red-500" : undefined}
     >
-      {statusLabel(connection)}
+      {connection?.authMethod === "chatgpt_oauth"
+        ? codexAuthStatusLabel(null, connection)
+        : statusLabel(connection)}
     </ConnectionStatusChip>
   );
 }
@@ -63,7 +65,7 @@ export function ProviderConnectionPanel({
   connection: ProviderConnectionMeta | null;
   oauthConnection: ProviderConnectionMeta | null;
   codexSandboxExecutionEnabled: boolean | null;
-  /** The server's own key serves this provider, so runs work without an org key. */
+  /** An included key makes this provider available without a saved key. */
   deploymentProvided?: boolean;
   onSaved: () => Promise<void>;
 }) {
@@ -79,7 +81,7 @@ export function ProviderConnectionPanel({
         await revokeProviderConnection({ provider, authMethod });
         await onSaved();
       } catch {
-        setRevokeError(`Couldn't revoke the ${labels.name} connection.`);
+        setRevokeError(`Couldn't remove the ${labels.name} key.`);
       } finally {
         setRevoking(null);
       }
@@ -89,6 +91,7 @@ export function ProviderConnectionPanel({
 
   const keyActive = isActiveConnection(connection);
   const rejectedNotice = rejectedKeyNotice(connection, labels.name);
+  const savedAccountLabel = accountLabel(connection);
 
   return (
     <section className="rounded-xl border border-border-button-default bg-background-secondary-default px-4">
@@ -108,7 +111,7 @@ export function ProviderConnectionPanel({
       </div>
       {deploymentProvided && !isActiveConnection(providerStatusConnection(connection, oauthConnection)) && (
         <p className="border-b border-separator-border py-2 text-caption-1-regular text-text-tertiary">
-          Runs use this deployment&rsquo;s {labels.name} key. Connect your own to bill your account instead.
+          The {labels.name} key is included, so add your own key only to bill your account.
         </p>
       )}
 
@@ -128,20 +131,18 @@ export function ProviderConnectionPanel({
             <StatusPill connection={connection} />
           </div>
           <p className="mt-1 text-caption-1-regular text-text-tertiary">
-            {labels.keyHint}. Write-only - never shown again.
+            Your {labels.keyHint} is write-only and never shown again.
           </p>
           {rejectedNotice ? (
             <p className="mt-1 text-caption-1-regular text-text-error-primary">{rejectedNotice}</p>
           ) : null}
-          <div className="mt-1 flex flex-wrap items-center gap-2 text-caption-1-regular text-text-secondary">
-            <span className="truncate">{accountLabel(connection)}</span>
-            {connection ? (
-              <>
-                <span className="text-text-tertiary">·</span>
-                <span>Updated {relativeTime(connection.updatedAt)}</span>
-              </>
-            ) : null}
-          </div>
+          {connection ? (
+            <div className="mt-1 flex flex-wrap items-center gap-2 text-caption-1-regular text-text-secondary">
+              {savedAccountLabel ? <span className="truncate">{savedAccountLabel}</span> : null}
+              <span className="text-text-tertiary">·</span>
+              <span>Updated {relativeTime(connection.updatedAt)}</span>
+            </div>
+          ) : null}
         </div>
         <div className="flex shrink-0 items-center gap-2">
           {keyActive ? (
@@ -157,7 +158,7 @@ export function ProviderConnectionPanel({
             disabled={!keyActive || revoking === "api_key"}
             onClick={() => void revoke("api_key")}
           >
-            Revoke
+            Remove key
           </Button>
         </div>
       </div>
@@ -170,4 +171,3 @@ export function ProviderConnectionPanel({
     </section>
   );
 }
-
