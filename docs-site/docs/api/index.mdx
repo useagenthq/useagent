@@ -8,8 +8,9 @@ sidebar:
 
 Every product API lives under `/api`. The browser reaches it through the Next
 rewrite (`/api/*` proxies to the backend); integrations call the backend
-directly. This reference is generated from the mounted route files and documents
-only behavior that exists in the code today.
+directly. These tables are written by hand, and `backend/src/app.test.ts` checks
+them against the mounted routes so they document only behavior that exists in
+the code today.
 
 Paths below use `:param` for path parameters.
 
@@ -79,6 +80,10 @@ product reference.
 - **Server-owned fields.** Tenant identity and provenance (`org_id`, `user_id`,
   `origin`) are set server-side. `POST /api/runs` rejects a client-supplied
   `origin` with `400`.
+- **JSON errors.** Errors are JSON with an `error` field. A path no route
+  serves is `404 {"error": "not_found"}`, and an error no route handled is
+  `500 {"error": "internal_error"}`, logged on the server with its method and
+  path. The sandbox gateway answers the same way.
 
 ## Streaming
 
@@ -90,17 +95,59 @@ streaming](/concepts/events-and-streaming).
 | GET | `/api/runs/changes` | Org-change invalidations (IDs only, no payloads). |
 | GET | `/api/runs/:rootRunId/thread-events` | Thread-scoped aggregate of every run in a conversation. |
 | GET | `/api/runs/:id/events` | Per-run trace (legacy rollback path). |
-| POST | `/api/chat` | Chat completion tokens. |
+| POST | `/api/chat` | Chat completion tokens. A rollback fallback: the app sends Chat turns through `POST /api/runs`. |
 | WS | `/api/runs/:id/terminal` | Sandbox PTY (xterm bridge). |
-| WS | `/api/desktop-proxy/:threadId/websockify` | noVNC desktop RFB stream. |
+| WS | `/api/desktop-proxy/:threadId/view/:capability/websockify` | noVNC desktop RFB stream. |
 
 ## Health and config
 
 | Method | Path | Description | Notes |
 | --- | --- | --- | --- |
 | GET | `/api/health` | Liveness. | `{ status: "ok" }`. Public. |
-| GET | `/api/config` | Client capability contract. | `auth` (`google`, `emailPassword`), `allowDevOrg`, `release`, readiness-filtered `engines` and `models`, `sandbox.provider`, `capabilities` (`github`, `slack`, `memory`, `toolGateway`), `artifacts.fidelity`. Public. |
+| GET | `/api/config` | Secret-free client capability contract. | Public. Returns the deployment and account-filtered shape below. It does not reveal the sandbox vendor. |
+| POST | `/api/config/models/refresh` | Refresh the deployment's free-model catalog and return its current model lists. | Session/org scoped. `503 qualifier_off`; `429 rate_limited` with `retry_after_ms`; `202 pending`; `502` on discovery or admission failure. |
+| GET | `/api/auth/provider-config` | Sign-in and sign-up options. | Public. The sign-in page reads this route. Returns `google: boolean`, `oidc: {label: string} \| null`, `emailPassword: true` (always), `allowDevOrg: boolean`, `invitationEmail: boolean`, and `signup: {inviteCode: boolean, domains: string[]} \| null` (the open sign-up card: set only when `SIGNUP_OPEN` is on and mail is configured; an empty `domains` list admits any domain). |
 | GET | `/api/capabilities` | Actor-scoped pre-run catalog. | Session/org scoped. Reports engine/runtime readiness, policy and native model information, bots, and declared gateway tools. Exact current-run availability remains `null` until a run exists. |
+
+`GET /api/config` returns these top-level fields:
+
+- `auth: "better-auth"`: the session system identifier. Sign-in methods are not
+  included here.
+- `allowDevOrg: boolean`: whether unauthenticated dev-organization access is open.
+- `release: {apiCompat: string, commit: string, fingerprint: string}`: the server
+  release and API compatibility identity.
+- `engines: string[]`: user-facing engines ready to accept work.
+- `configuredEngines: string[]`: user-facing engines configured on this server,
+  including ones whose readiness needs attention.
+- `engineReadiness: Record<string, {engine: string, ready: boolean, reason: string,
+  provider?: string, providerHealth?: string, message?: string}>`: readiness for
+  each configured engine.
+- `models: Record<string, string[]>`: offered, provider-ready models for ready
+  engines.
+- `configuredModels: Record<string, string[]>`: offered, provider-ready models
+  grouped under configured engines.
+- `sandbox: {userComputers: boolean}`: whether connected personal computers can
+  run work. The sandbox provider is intentionally absent.
+- `runner: {enabled: boolean, minProtocol: number, image: {ref: string, digest:
+  string} | null}`: the local runner switch, minimum protocol version, and the
+  image it must boot (`null` unless both `SANDBOX_IMAGE_REF` and
+  `SANDBOX_IMAGE_DIGEST` are set).
+- `providers: Record<string, boolean>`: providers offered to this reader and
+  whether this deployment can serve each one from its own key. Values never
+  contain keys.
+- `offeredProviders: string[]`: provider identifiers this reader may use.
+- `product: {childThreads: boolean, bots: boolean}`: deployment-wide product
+  switches.
+- `capabilities: {github: boolean, slack: boolean, memory: boolean,
+  toolGateway: boolean}`: configured integration families.
+- `artifacts: {fidelity: Array<{kind: string, summary: string, preserved: string[],
+  notPreserved: string[], uploadImport: string, importNote: string}>}`: editing and
+  import fidelity by artifact kind.
+
+When provider access is restricted by account, a signed-in member sees only the
+providers and models offered to that account. An anonymous reader, or a caller
+using an org API key, sees only the unrestricted set. All other fields are
+deployment-wide.
 
 ## The rest of the surface
 

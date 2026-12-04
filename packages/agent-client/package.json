@@ -20,7 +20,7 @@
     "./selectors": "./src/selectors.ts"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit",
+    "typecheck": "bunx -p typescript@5.9.3 tsc --noEmit",
     "test": "bun test"
   },
   "dependencies": {

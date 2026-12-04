@@ -18,6 +18,7 @@ import type { SidebarRun } from "./working-project-status";
 
 const SidebarThreadsContext = createContext<readonly SidebarRun[] | null>(null);
 const SidebarThreadRelationshipsContext = createContext<readonly ThreadRelationship[] | null>(null);
+const SidebarThreadsLoadingContext = createContext<boolean | null>(null);
 
 export function refreshesSidebarThreads(change: OrgChange): boolean {
   return (
@@ -32,6 +33,7 @@ export function refreshesSidebarThreads(change: OrgChange): boolean {
 export function SidebarThreadsProvider({ children }: { children: ReactNode }) {
   const [runs, setRuns] = useState<SidebarRun[]>([]);
   const [relationships, setRelationships] = useState<readonly ThreadRelationship[]>([]);
+  const [loading, setLoading] = useState(true);
 
   const load = useCallback(async (revalidate = false) => {
     try {
@@ -45,6 +47,8 @@ export function SidebarThreadsProvider({ children }: { children: ReactNode }) {
       }
     } catch {
       // Keep the last good shell snapshot on transient auth/network failures.
+    } finally {
+      setLoading(false);
     }
   }, []);
 
@@ -77,12 +81,22 @@ export function SidebarThreadsProvider({ children }: { children: ReactNode }) {
   }, [load]);
 
   return (
-    <SidebarThreadsContext value={runs}>
-      <SidebarThreadRelationshipsContext value={relationships}>
-        {children}
-      </SidebarThreadRelationshipsContext>
-    </SidebarThreadsContext>
+    <SidebarThreadsLoadingContext value={loading}>
+      <SidebarThreadsContext value={runs}>
+        <SidebarThreadRelationshipsContext value={relationships}>
+          {children}
+        </SidebarThreadRelationshipsContext>
+      </SidebarThreadsContext>
+    </SidebarThreadsLoadingContext>
   );
+}
+
+export function useSidebarThreadsLoading(): boolean {
+  const loading = useContext(SidebarThreadsLoadingContext);
+  if (loading === null) {
+    throw new Error("useSidebarThreadsLoading must be used inside SidebarThreadsProvider");
+  }
+  return loading;
 }
 
 export function useSidebarThreadRelationships(): readonly ThreadRelationship[] {

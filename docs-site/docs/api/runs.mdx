@@ -16,8 +16,15 @@ scoped unless noted.
 | Method | Path | Description | Notes |
 | --- | --- | --- | --- |
 | POST | `/api/runs` | Create a run (root or reply). | Body: `prompt` (required), `model`, `engine` (one of the engine ids), `parent_run_id`, `repo`, `repos[]`, `branches` (`{"owner/name": branch}`), `memory_scope`, `skill` (`{id, version}`), `command` (`{name, args, provider, sessionId, catalogRevision}`), `attachments[]` (at most 10 upload ids), `resources[]`. Header `Idempotency-Key`. `origin` is server-owned and rejected. `201 {id, status, queue}` on create, `200 {id}` on idempotent replay. |
-| GET | `/api/runs` | List runs, newest first, roots-only by default. | Query `all=1` (every run), `limit` (1-100; 1-1000 in summary), `view=summary`, `include_active=1`. Returns `{runs}`. |
+| GET | `/api/runs` | List runs, newest first, roots-only by default. | Query `all=1` (every run), `limit` (1-100; 1-1000 in summary), `view=summary`, `include_active=1`, `cursor`. Returns `{runs}`; the summary view also returns `has_more` and `next_cursor` (see below). `400 cursor is invalid`. |
+| GET | `/api/runs/search` | Search what was said in the workspace's threads (the Cmd K palette). | Query `q` (required, at most 200 characters), `limit` (1-25, default 10). Returns `{matches: [{thread_id, run_id, thread_prompt, role, snippet, created_at}]}` (see below). `400 q is required`, `503` when the search runs past its 5 second bound. |
 | GET | `/api/runs/:id` | Fetch a run with its steps, or the whole thread. | Query `thread=1` returns `{thread}` (oldest to newest); otherwise `{...run, steps}`. `404 run not found`. |
+| GET | `/api/runs/:id/thread-outline` | Fetch the per-turn skeleton for a thread, oldest first. | No query parameters. Returns `{turns: [{id, status, step_count, has_summary, created_at}]}` without step bodies or JSON payloads. `404 run not found`. |
+| GET | `/api/runs/:id/turns` | Fetch selected turns from a thread with their full steps, oldest first. | Query `ids` is a required comma-separated list with at most 30 unique, non-empty run ids. Returns `{turns: [{...run, steps}]}`; ids outside the thread or org are silently omitted. `400 ids is required`, `400 ids must contain at most 30 run ids`, `404 run not found`. |
+| GET | `/api/runs/:id/executions` | Fetch the run's execution graph. | Query `limit` (1-100, default 50), `cursor` (opaque base64url, at most 1,024 characters; omit to start at the beginning). Returns `{version, run_id, graph_cursor, incomplete, executions, delegation_edges, has_more, next_cursor}`. When set, `next_cursor` is a resume position and may stay set on the last page (it is `null` for an empty graph), so page until `has_more` is false. `400 limit must be an integer between 1 and 100`, `400 cursor is invalid`, `404 run not found` (also returned when `EXECUTION_GRAPH_ROLLOUT=off`). |
+| GET | `/api/runs/:id/executions/:executionId/events` | Fetch one execution's canonical events after a delivery cursor. | Query `cursor` (non-negative integer, default 0), `limit` (positive integer, default 50, capped at 200). Returns `{version, run_id, execution_id, cursor, next_cursor, has_more, events}`; `next_cursor` is the last event's delivery cursor (or the one you sent) and is never null, so page until `has_more` is false or keep it to poll for new events. `400 cursor must be a non-negative integer`, `400 limit must be a positive integer`, `404 run not found`, `404 execution not found`; a disabled execution graph also returns `404 run not found`. |
+| POST | `/api/runs/:id/resend` | Resend run `:id` as a new follow-up when it is the thread's newest turn and has failed. A retry with the same `Idempotency-Key` replays the first result even after the new turn exists. | No body. Header `Idempotency-Key` is required. Commands cannot be resent. Copies the prompt, engine, model, reasoning level, memory scope, permission mode, skill and every attachment on the run (copied as new uploads owned by the signed-in user; without a user, a run with attachments gets `401`), then creates the reply the way `POST /api/runs` does, with the same responses and errors. `400 idempotency_key_required`, `400 reserved_idempotency_key`, `401 authenticated user required for attachments`, `404 run not found`, `409 run_not_failed` (with the run's `status`), `409 not_resendable`, `409 run_not_latest` (both with a `reason`). |
+| POST | `/api/runs/:id/feedback` | Save good or bad feedback and an optional note for a run. | Requires a signed-in user. The note can contain up to 2,000 characters. Returns the stored verdict and revision. |
 | POST | `/api/runs/:id/cancel` | Durable Stop: record `run.cancel`, fail queued work, signal the live actor. | No body. `202 {status:"cancelling"}` accepted, `200` when already settled or replayed. `404 run not found`. |
 | POST | `/api/runs/:id/questions/:questionId/reply` | Answer a native provider question inside the running turn. | Body: `answers`. Rejects `resources`/`attachments` (`400`). `409 question_session_not_active`, `409 questions_not_supported`, `502 question_reply_failed`. |
 | POST | `/api/runs/:id/approvals/:requestId/reply` | Resolve a native provider approval in the active turn. | Body: `decision`. `409 approval_session_not_active`, `502 approval_reply_failed`. |
@@ -25,13 +32,182 @@ scoped unless noted.
 | GET | `/api/runs/:id/timings` | Per-run turn timing table (diagnostics). | `404 run not found`. |
 | DELETE | `/api/runs/:id/sandbox` | Release the thread's sandbox (explicit eval/test cleanup). | `404 run not found`, `409 thread is active`, `502 sandbox release failed`. |
 
+The summary view pages through every thread (or every run with `all=1`). The
+roots-only list is ordered by each thread's latest turn, so a thread with a new
+turn moves to the front. Send `next_cursor` back as `cursor`, with the same
+`all`, `limit` and `include_active`, for the next page; `next_cursor` is `null`
+and `has_more` is `false` on the last page. With `include_active=1` the first
+page also carries up to `limit` queued or running threads that sort after it,
+and later pages leave those out, so no thread is listed twice. A cursor from
+the roots-only list is refused with `all=1`, and the other way round.
+
+Message search looks in the prompts people typed (`role: "user"`) and the
+agent's replies (`role: "agent"`) of the threads the thread list shows. A
+message matches when it holds every word of `q`, in any order, each word
+matched from its start (`deplo stag` finds "Deploy to staging"); case and
+punctuation are ignored and no language's stemming applies. Each thread is
+listed once, with its newest matching message, newest thread first;
+`thread_prompt` is the thread's first prompt, its title, and `snippet` a short
+part of the message around the match. Open `/session/:thread_id?message=:run_id`
+to land on that turn.
+
 `POST /api/runs` failure codes worth knowing: `400` for invalid body, missing
 `prompt`, a client-supplied `origin`, a bad `engine`/`memory_scope`,
 `reply_engine_mismatch`, `model_not_allowed`, or `invalid_command`; `404 parent
 run not found`; `401 authenticated user required for attachments`; `403
-model_provider_not_ready` / `resource_unauthorized`; `409 idempotency_key_reused`
-/ `upload_unavailable`; `429` on the durable per-org queue ceiling; `503
-RunAdmissionClosedError` (`retryable: true`).
+engine_not_enabled` / `engine_not_ready` / `model_provider_not_ready` /
+`resource_unauthorized`; `402 spend_allowance_exceeded` (with `message`, `spent`,
+and `allowance`) or `402 sandbox_minutes_exceeded` (with `message`, `used`, and
+`cap`); `409 idempotency_key_reused` / `upload_unavailable`; `429` on the durable
+per-org queue ceiling; `503 run_admission_closed` (with `retryable: true` and
+`message`).
+
+### Create and read a run
+
+The examples below came from a local development stack with development mode
+on. No engine was sent, so the backend selected the scripted `mock` engine. No
+model or sandbox credentials were needed. The commands use the backend's default
+local port, 3201 (`PORT` in `backend/src/env.ts`). Create an organization API key in
+Settings > API keys before using the bearer examples. Although the routes on
+this page are org-session scoped unless noted, an organization API key may call
+`POST /api/runs`, `GET /api/runs`, `GET /api/runs/changes`, `GET /api/runs/:id`,
+and `GET /api/runs/:id/uploads`, `/timings`, `/events` and `/thread-events`
+(the allowlist in `backend/src/middleware/bearer.ts`). Other routes on this page
+answer a key with `401 bearer_forbidden`.
+
+Create a run with an idempotency key:
+
+```bash
+curl -i -X POST http://localhost:3201/api/runs \
+  -H "Authorization: Bearer uak_..." \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: docs-example-1" \
+  -d '{"prompt":"Summarize the README in three bullet points"}'
+```
+
+The first request returned `201 Created`:
+
+```json
+{
+  "id": "a3568f46-1727-455e-b700-88b37018534c",
+  "status": "running",
+  "queue": { "state": "leased", "reason": null, "position": 0 }
+}
+```
+
+Sending the same request again with the same `Idempotency-Key` returned `200
+OK` and the existing run id:
+
+```json
+{
+  "id": "a3568f46-1727-455e-b700-88b37018534c"
+}
+```
+
+Fetch the whole thread after the run settles:
+
+```bash
+curl "http://localhost:3201/api/runs/a3568f46-1727-455e-b700-88b37018534c?thread=1" \
+  -H "Authorization: Bearer uak_..."
+```
+
+This trimmed `200 OK` response keeps some of the run's fields and two of the
+eight captured steps. `"...": "..."` and `"..."` mark content removed from the
+sample; `packages/agent-client/src/wire.ts` (`ApiRun`) has every field.
+
+```json
+{
+  "thread": [
+    {
+      "id": "a3568f46-1727-455e-b700-88b37018534c",
+      "prompt": "Summarize the README in three bullet points",
+      "model": "claude-opus-5",
+      "engine": "mock",
+      "status": "completed",
+      "summary": "7 tools, edited 3 files, ran 3 commands",
+      "duration_ms": 5648,
+      "thread_id": "a3568f46-1727-455e-b700-88b37018534c",
+      "created_at": "2026-12-04T01:37:26.093Z",
+      "updated_at": "2026-12-04T01:37:31.795Z",
+      "...": "...",
+      "steps": [
+        {
+          "id": "6bf1ab7d-0e5b-4cd1-b12d-94304e77dfd9",
+          "run_id": "a3568f46-1727-455e-b700-88b37018534c",
+          "idx": 0,
+          "kind": "command",
+          "label": "Cloning repository",
+          "chip": "git",
+          "code_json": null,
+          "created_at": "2026-12-04T01:37:26.832Z"
+        },
+        {
+          "id": "30012986-103c-4363-9dee-7b0e0ee21bef",
+          "run_id": "a3568f46-1727-455e-b700-88b37018534c",
+          "idx": 1,
+          "kind": "command",
+          "label": "Running Command",
+          "chip": "script",
+          "code_json": null,
+          "created_at": "2026-12-04T01:37:27.536Z"
+        },
+        "..."
+      ]
+    }
+  ]
+}
+```
+
+## Threads
+
+A thread id here is the root run id. `THREAD_RELATIONSHIPS_WRITE=off` makes the
+three relationship GET routes return `404 not_found`, and
+`PRODUCT_CHILD_THREADS=off` does the same for the messages and native-child
+continuation routes. A boot check refuses `THREAD_RELATIONSHIPS_WRITE=off` while
+`PRODUCT_CHILD_THREADS` is on. An org API key cannot call any of these five
+routes (a valid key gets `401 bearer_forbidden`); use an org session.
+
+| Method | Path | Description | Notes |
+| --- | --- | --- | --- |
+| GET | `/api/threads/relationships` | List the org's thread relationships, newest first. | Query `limit` (1-200, default 100) and `cursor` (opaque and bound to the org). Returns `{relationships: [relationship object], has_more, next_cursor}`. Only threads whose family root is a user-visible thread are listed. Each page also carries the family root of every child on it, so a page can hold more than `limit` items and a root can appear on more than one page; dedupe by `thread_id`. `400 invalid_pagination`. |
+| GET | `/api/threads/:threadId/relationship` | Fetch one thread's relationship. | No query parameters. Returns `{relationship: relationship object}`. `404 not_found` when the thread has no relationship record or its family root is not a user-visible thread. |
+| GET | `/api/threads/:familyThreadId/children` | List every child in a thread family, oldest first. | Query `limit` (1-100, default 100) and `cursor` (opaque and bound to the org). `:familyThreadId` must identify the family root. Returns `{children: [relationship object], has_more, next_cursor}`. `400 invalid_pagination`, `404 not_found`. |
+| POST | `/api/threads/:threadId/messages` | Add a follow-up turn to a thread that has a relationship record. | Header `Idempotency-Key` is required (1-240 characters); reserved keys are refused. Body: `text` (required), `attachments` (up to 10 upload ids), `permission_mode` (optional). Unknown fields are refused. The request body limit is 128 KB. `201 {id, status, queue}` on create, `200 {id}` on replay. Errors are listed below. |
+| POST | `/api/threads/:parentThreadId/continue-native-child` | Create a new product child thread seeded with captured context from a provider-native child execution. | Body: `executionId` (the UUID of a native-child execution in the parent thread), `title` (1-160 characters), and `idempotencyKey` (1-240 characters), or send the key in `Idempotency-Key`; a string `idempotencyKey` in the body wins over the header, and a missing, empty or too long key is `400 invalid_body`. Reserved keys are refused. The request body limit is 128 KB. `201` on create or `200` on replay, with `{id, thread_id, replayed, context_truncated, transcript_truncated, source_event_ref, last_included_cursor}`. Errors are listed below. |
+
+A relationship object has `thread_id`, `parent_thread_id`, `family_thread_id`,
+`kind`, `title`, `source_run_id`, `source_execution_id`, `status`, `engine`,
+`model`, `latest_run_id`, `latest_summary`, `latest_duration_ms`,
+`latest_activity_at`, `created_at`, `updated_at`, `bot`, `handoff_outcomes`, and
+`follow_up_run_ids`. `bot` is `null` unless the thread was handed to a bot, when
+it has `id`, `name`, `avatarTone`, and `avatarIcon`; each handoff outcome has `source_run_id`, `status`, and `summary`.
+
+For both paginated GET routes, send `next_cursor` back unchanged as `cursor`.
+Invalid limits and cursors return `400 invalid_pagination`. `next_cursor` is
+`null` and `has_more` is `false` when there is no next page.
+
+The messages route accepts only a JSON object containing `text`, `attachments`,
+and `permission_mode`. Attachment ids must be UUIDs. `permission_mode` may be
+`read-only`, `approval-required`, `auto-accept-edits`, `auto`, or `full-access`;
+omitting it keeps the thread's current mode. Errors are `400 invalid_json`,
+`400 invalid_body`, `400 invalid_idempotency_key`, `400
+reserved_idempotency_key`, `400 permission_mode_unsupported` (with `engine`),
+`402 spend_allowance_exceeded` (with `message`, `spent`, and `allowance`), `402
+sandbox_minutes_exceeded` (with `message`, `used`, and `cap`), `403
+attachments_require_actor`, `404 not_found`, `409 stale_parent_run`, `409
+idempotency_key_reused` (with a `reason`), `409 upload_unavailable`, `413 request_too_large`,
+`413 prompt_too_large`, `429 fleet_queue_full` (with `retryable: true` and
+`limit`), and `503 run_admission_closed` (with `retryable: true` and `message`).
+
+The native-child continuation route uses canonical events from the selected
+execution when available and otherwise captures bounded durable result,
+artifact, and code-reference context. Errors are `400 invalid_json`, `400
+invalid_body`, `400 reserved_idempotency_key`, `402 spend_allowance_exceeded`
+(with `message`, `spent`, and `allowance`), `402 sandbox_minutes_exceeded` (with
+`message`, `used`, and `cap`), `404 not_found`, `409
+idempotency_key_reused`, and `413 request_too_large`.
+`429 fleet_queue_full` includes `retryable: true` and `limit`. `503
+run_admission_closed` includes `retryable: true` and `message`.
 
 ## Realtime streams
 
@@ -42,19 +218,83 @@ no-cache, no-transform` and `X-Accel-Buffering: no`, with a 25s heartbeat.
 | Method | Path | Description | Notes |
 | --- | --- | --- | --- |
 | GET | `/api/runs/changes` | Tenant-scoped invalidation stream for ambient surfaces. | Carries ids only ("refresh this snapshot"), no payloads. |
-| GET | `/api/runs/:rootRunId/thread-events` | One stream aggregating every run in a conversation. | Frames: `snapshot`, `run`, `step`, `delta`, `native`, `canonical`, `canonical-complete`, `done` (settles one run, does not close). Overflow past the live-frame bound closes the socket so the client reconnects to a fresh snapshot. |
+| GET | `/api/runs/:rootRunId/thread-events` | One stream aggregating every run in a conversation. | After the `: open` comment, the first event on every connection is `resume`: `{threadId, resume: {canonicalAfter, reset, epoch}}`. Other frames: `snapshot`, `run`, `step`, `delta`, `native`, `canonical`, `canonical-complete`, `done` (settles one run, does not close). Resume query parameters: `canonicalAfter` is the newest canonical delivery sequence held by the client; `canonicalId` is that row's event id; `epoch` is the backend process epoch from the earlier `resume` frame; all three are needed to resume the canonical lane. Repeat `nativeAfter=<runId>:<seq>:<digest>` (at most 200, `NATIVE_CURSOR_LIMIT`) for each sealed run whose native frames the client holds, where `digest` is `nativeHoldDigest` of the held `(eventId, seq)` pairs (both in `packages/agent-client/src/thread-events.ts`). A `nativeAfter` entry is honoured only with the current `epoch`, when the canonical cursor was not reset, and when `seq` has reached the run's sealed watermark; otherwise that run's native frames are replayed in full. Malformed or incomplete cursors are treated as absent. Overflow past the live-frame bound closes the socket so the client reconnects to a fresh snapshot. See `backend/src/runs/thread-resume.ts` and `backend/src/runs/routes.ts`. |
 | GET | `/api/runs/:id/events` | Per-run trace: replay existing steps, then live-push. | Query `cursor` (native seq; replays frames strictly greater). Frames: `step`, `delta`, `native`, `done` (closes). The rollback path, kept beside thread-events. `404 run not found`. |
+
+### Stream a thread
+
+Use `-N` so curl prints frames as they arrive:
+
+```bash
+curl -N \
+  "http://localhost:3201/api/runs/a3568f46-1727-455e-b700-88b37018534c/thread-events" \
+  -H "Authorization: Bearer uak_..."
+```
+
+The server sends the `: open` comment first and heartbeat comments while the
+connection stays open. This sample keeps the first two step frames from the
+capture and uses `...` where content was removed:
+
+```text
+: open
+
+event: resume
+data: {"threadId":"a3568f46-1727-455e-b700-88b37018534c","resume":{"canonicalAfter":0,"reset":false,"epoch":"ea2b8f83-aa11-465a-9885-9e75ab50480e"}}
+
+event: snapshot
+data: {"threadId":"a3568f46-1727-455e-b700-88b37018534c","runs":[{"id":"a3568f46-1727-455e-b700-88b37018534c","prompt":"Summarize the README in three bullet points","model":"claude-opus-5","engine":"mock","status":"running","summary":null,"duration_ms":null,...,"thread_id":"a3568f46-1727-455e-b700-88b37018534c","created_at":"2026-12-04T01:37:26.093Z",...,"steps":[]}]}
+
+event: step
+data: {"threadId":"a3568f46-1727-455e-b700-88b37018534c","runId":"a3568f46-1727-455e-b700-88b37018534c","step":{"id":"6bf1ab7d-0e5b-4cd1-b12d-94304e77dfd9","run_id":"a3568f46-1727-455e-b700-88b37018534c","idx":0,"kind":"command","label":"Cloning repository","chip":"git","code_json":null,"created_at":"2026-12-04T01:37:26.832Z"}}
+
+event: step
+data: {"threadId":"a3568f46-1727-455e-b700-88b37018534c","runId":"a3568f46-1727-455e-b700-88b37018534c","step":{"id":"30012986-103c-4363-9dee-7b0e0ee21bef","run_id":"a3568f46-1727-455e-b700-88b37018534c","idx":1,"kind":"command","label":"Running Command","chip":"script","code_json":null,"created_at":"2026-12-04T01:37:27.536Z"}}
+
+...
+
+event: done
+data: {"threadId":"a3568f46-1727-455e-b700-88b37018534c","runId":"a3568f46-1727-455e-b700-88b37018534c","status":"completed"}
+```
+
+A `done` frame settles one run and does not close the thread stream.
+
+The server accepts a canonical cursor only when its epoch belongs to the current
+backend process and its sequence still names the same event id. If the cursor
+came from another backend epoch or does not match, `reset` is `true`. The client
+must drop what it held and apply the snapshot that follows. For example, the
+captured reconnect used
+`?canonicalAfter=5&canonicalId=00000000-0000-4000-8000-000000000000&epoch=old-epoch`
+and began with:
+
+```text
+: open
+
+event: resume
+data: {"threadId":"a3568f46-1727-455e-b700-88b37018534c","resume":{"canonicalAfter":0,"reset":true,"epoch":"ea2b8f83-aa11-465a-9885-9e75ab50480e"}}
+
+event: snapshot
+...
+```
 
 ## Chat
 
-A lightweight, no-sandbox conversational surface (#122) with read-only retrieval.
-Org-session scoped; personal-scope retrieval only applies when a real user
-resolves. Inert without an OpenRouter credential (`503`).
+Chat is an engine choice for a durable run, not a separate app surface. The app
+sends Chat turns through `POST /api/runs` with engine `chat`; the worker uses
+read-only retrieval and streams the answer without a sandbox. The app no longer
+calls `POST /api/chat`. That route remains mounted as a rollback fallback.
+Both routes are org-scoped; personal-scope retrieval only applies when
+a real user resolves. On the rollback route, disabled Chat returns `503`, and `403`
+with an error that says to connect a key in Settings when no OpenRouter
+credential resolves. For `POST /api/runs`, disabled Chat returns
+`403 engine_not_ready` with an explanatory message. A missing credential does not
+change the create response: the route accepts the durable run, then the worker
+marks it failed with the same connect-a-key remedy.
 
 | Method | Path | Description | Notes |
 | --- | --- | --- | --- |
 | GET | `/api/chat/models` | The served model catalog and current default. | `{models: [{value, ...}], ...}`. |
-| POST | `/api/chat` | SSE chat completion with cited retrieval, no sandbox. | Body: `messages` (non-empty `[{role, content}]`, must contain a user turn), `model` (optional, must be in catalog), `memoryScope` (default `"org"`). Emits `event: context` (`{citations}`) once, then `event: delta` tokens, then `event: done`. `400 model_not_allowed`, `503` when no OpenRouter credential resolves (customer key beats house key). |
+| POST | `/api/runs` | The app's Chat path: a run with engine `chat`. Creates a durable run with cited retrieval and no sandbox. | Uses the run body, responses and failure codes documented above. |
+| POST | `/api/chat` | Rollback fallback for an SSE chat completion with cited retrieval and no sandbox. The app no longer calls it. | Body: `messages` (non-empty `[{role, content}]`, must contain a user turn), `model` (optional, must be in catalog), `memoryScope` (default `"org"`). Emits `event: context` (`{citations}`) once, then `event: delta` tokens, then `event: done`. `400` for invalid JSON, a malformed `messages` list or `model_not_allowed`; `401 unauthorized` without a session (unless dev-org access is open); `402` when the member is at their spend allowance; `403` with a connect-a-key error when no OpenRouter credential resolves (a member's connected key takes precedence over the organization's secret); `503` with `chat is turned off` when Chat is disabled. |
 
 ## Commands
 
@@ -79,13 +319,17 @@ the member. See [Gateway tools and approvals](/concepts/gateway-tools-and-approv
 
 Same-origin, browser-session bridges into the live sandbox. These are transports, not enumerable
 REST APIs: the WebSocket bridges carry their own message protocol, and the
-desktop HTTP proxy forwards noVNC paths (injecting the
-provider preview credential the browser cannot set). Org API keys cannot open
+desktop and port HTTP proxies forward to the sandbox (injecting the
+provider preview credential the browser cannot set). A capability view is opened
+from its session route and then authenticates with its signed capability. Org API keys cannot open
 these interactive transports.
 
 | Method | Path | Description | Notes |
 | --- | --- | --- | --- |
 | WS | `/api/runs/:id/terminal` | Browser xterm to the sandbox PTY. | Open query `cols`/`rows`. Messages `{type:"input", data}` and `{type:"resize", cols, rows}`. One PTY per connection, killed on disconnect. Does not touch the event log. |
-| WS | `/api/desktop-proxy/:threadId/websockify` | Browser noVNC canvas to sandbox `websockify` (`:6080`). | Binary RFB frames both ways; provisions the desktop and injects the preview token. |
+| WS | `/api/desktop-proxy/:threadId/view/:capability/websockify` | Browser noVNC canvas to sandbox `websockify` (`:6080`). | Binary RFB frames both ways; provisions the desktop and authenticates with the signed capability. |
 | GET | `/api/desktop-proxy/:threadId/ready` | Desktop readiness probe. | `204` ready, `409` no live sandbox, `502` on failure. |
-| ANY | `/api/desktop-proxy/:threadId/*` | HTTP proxy for the noVNC static app. | `/vnc.html` triggers a one-shot desktop provision; other assets pass through. |
+| ANY | `/api/desktop-proxy/:threadId/view/:capability/*` | Open the noVNC app through a signed desktop capability. | Proxies HTTP assets to the sandbox and rejects an invalid or expired capability. |
+| ANY | `/api/desktop-proxy/:threadId/*` | Redirect into a freshly minted desktop capability URL. | Answers `307` to `/api/desktop-proxy/:threadId/view/:capability/...`; `/vnc.html` provisions the desktop before redirecting. |
+| ANY | `/api/port-proxy/:threadId/:port/*` | Open an HTTP service the agent serves inside the thread's sandbox. | Session entry for ports 1-65535. `307` to a short-lived capability view of the same path and query. `400` invalid port, `404` thread not found. |
+| ANY | `/api/port-proxy/:threadId/view/:capability/*` | Capability view of the served app. | Authenticated by the signed capability, not the session. Wakes a stopped, paused, or archived sandbox when needed, then forwards the method, path, query, and body to the port. No WebSocket upgrade. `409` no sandbox recorded for the thread yet, `502` nothing listening (after one retry) or proxy failure, including a sandbox binding mismatch or a disconnected machine. Other upstream answers pass through. An expired capability on a page navigation goes back through the session entry for a fresh view; other requests get `401`. |

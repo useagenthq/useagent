@@ -40,7 +40,7 @@
     "drizzle-orm": "^0.45.2",
     "e2b": "2.38.3",
     "hono": "^4.13.1",
-    "postgres": "^3.4.9",
+    "postgres": "3.4.9",
     "sharp": "0.34.5",
     "unpdf": "1.8.1"
   },
@@ -54,5 +54,8 @@
     "fast-uri": "3.1.5",
     "hono": "4.13.1",
     "uuid": "11.1.1"
+  },
+  "patchedDependencies": {
+    "postgres@3.4.9": "patches/postgres@3.4.9.patch"
   }
 }

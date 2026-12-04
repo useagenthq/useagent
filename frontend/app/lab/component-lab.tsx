@@ -28,6 +28,7 @@ import { Thinking } from "@/components/ai/thinking";
 import { ToolChip } from "@/components/ai/tool-chips";
 import { Badge as CounterBadge } from "@/components/base/badges/badge";
 import { Chip } from "@/components/base/badges/chip";
+import { Skeleton } from "@/components/base/skeleton/skeleton";
 import { StatusDot } from "@/components/base/badges/status-dot";
 import { Button } from "@/components/base/buttons/button";
 import { IconButton } from "@/components/base/buttons/icon-button";
@@ -465,6 +466,28 @@ export function ComponentLab() {
 
         <Section label="AI kit · Loading state">
           <LoadingState label="Loading runs" />
+        </Section>
+
+        <Section label="Base · Skeleton (page, card and side panel)">
+          <div className="grid gap-4 sm:grid-cols-3">
+            {(
+              [
+                ["Page", "bg-background-full"],
+                ["Card", "bg-background-primary-default"],
+                ["Side panel", "bg-background-secondary-default"],
+              ] as const
+            ).map(([name, surface]) => (
+              <div
+                key={name}
+                className={`flex flex-col gap-2 rounded-xl border border-border-button-default p-4 ${surface}`}
+              >
+                <p className="text-caption-1-regular text-text-tertiary">{name}</p>
+                <Skeleton className="h-4 w-2/5 rounded-lg" />
+                <Skeleton className="h-4 w-4/5 rounded-lg" />
+                <Skeleton className="h-14 rounded-xl" />
+              </div>
+            ))}
+          </div>
         </Section>
 
         <Section label="Chat · Approval cards (one card, two lanes)">

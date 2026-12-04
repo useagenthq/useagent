@@ -18,6 +18,7 @@ import {
   type StatusChipColor,
 } from '@/components/application/data-table/cells';
 import { Chip } from '@/components/base/badges/chip';
+import { ButtonLink } from '@/components/base/buttons/button';
 import { runTitle } from '@/components/chat/types';
 import { Pagination } from '@/components/base/pagination/pagination';
 import {
@@ -167,8 +168,13 @@ export function RecentRunsTable({ runs }: { runs: DashRun[] }) {
       </div>
 
       {runs.length === 0 ? (
-        <div className='flex h-40 items-center justify-center px-4 pb-4'>
-          <p className='text-body-2-regular text-text-tertiary'>No runs yet.</p>
+        <div className='flex h-40 flex-col items-center justify-center px-4 pb-4 text-center'>
+          <p className='text-body-2-regular text-text-tertiary'>
+            Start your first thread to see its runs here.
+          </p>
+          <ButtonLink href='/agent/new' variant='secondary' size='small' className='mt-3 rounded-full'>
+            New thread
+          </ButtonLink>
         </div>
       ) : (
         <>

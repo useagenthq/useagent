@@ -46,7 +46,7 @@ import {
 import { useAgentsRailDeepLink } from "@/components/chat/use-agents-rail-deep-link";
 import { terminalRunIdForThread } from "@/components/chat/terminal-run-state";
 import type { TimelineArtifact } from "@/components/chat/timeline";
-import { ComposerPrefillProvider } from "@/components/chat/composer-prefill-context";
+import { type ComposerPrefill, ComposerPrefillProvider, type PrefillComposer } from "@/components/chat/composer-prefill-context";
 import { ConversationAnnouncer } from "@/components/chat/conversation-announcer";
 import { SessionLatestRunProvider } from "@/components/chat/session-run-context";
 import { SessionThreadBreadcrumb } from "@/components/chat/session-thread-breadcrumb";
@@ -94,7 +94,7 @@ import { deriveRunningStartedAt } from "@/components/pro/running-phase";
  * A reply starts a child run in the same thread and arrives on the open stream -
  * never navigating away, never reconnecting.
  */
-export function SessionView({ initialThread, initialOutline = null, initialRelationshipHint = "legacy_or_off", assistantIdentity, readOnlyMessage, onNewestTurnChange, railDefaultOpen = true }: {
+export function SessionView({ initialThread, initialOutline = null, initialRelationshipHint = "legacy_or_off", assistantIdentity, readOnlyMessage, onNewestTurnChange, railDefaultOpen = true, focusRunId = null }: {
   initialThread: ApiRun[];
   /** Windowed initial loading (long threads): the WHOLE thread's per-turn
    *  skeleton, while `initialThread` carries only the root + the fully-loaded
@@ -107,8 +107,8 @@ export function SessionView({ initialThread, initialOutline = null, initialRelat
   /** The thread's newest run as the live stream sees it, for a header that
    *  renders outside this view (a bot header's per-turn model label). */
   onNewestTurnChange?: (run: ApiRun) => void;
-  /** Whether the runtime rail starts open on md+; a bot thread starts on its conversation. */
-  railDefaultOpen?: boolean;
+  /** Whether the runtime rail starts open on md+ (a bot thread starts on its conversation); `focusRunId` opens at that turn (`?message=`, from ⌘K). */
+  railDefaultOpen?: boolean; focusRunId?: string | null;
 }) {
   const root = initialThread[0];
   if (!root) throw new Error("SessionView requires a non-empty thread");
@@ -530,9 +530,9 @@ export function SessionView({ initialThread, initialOutline = null, initialRelat
   // Lets a rail surface (e.g. a conflicted workpiece proposal) seed the reply
   // composer. The nonce re-applies a repeat of the same text; SessionView owns it
   // and hands the setter to the rail via context.
-  const [composerPrefill, setComposerPrefill] = useState<{ text: string; nonce: number } | null>(null);
-  const prefillComposer = useCallback((text: string) => {
-    setComposerPrefill((prev) => ({ text, nonce: (prev?.nonce ?? 0) + 1 }));
+  const [composerPrefill, setComposerPrefill] = useState<ComposerPrefill | null>(null);
+  const prefillComposer = useCallback<PrefillComposer>((text, options) => {
+    setComposerPrefill((prev) => ({ text, append: options?.append, nonce: (prev?.nonce ?? 0) + 1 }));
     // Uncover the composer behind an OPEN sheet; closing a closed one collapses the wide layout.
     if (sheetDialogOpen) closeSheet();
   }, [sheetDialogOpen, closeSheet]);
@@ -734,7 +734,7 @@ export function SessionView({ initialThread, initialOutline = null, initialRelat
             onOpenProductChild={openProductChild}
             handoffReceipts={handoffs.byRun}
             handoffNotice={handoffs.notice}
-            onDismissHandoffNotice={dismissHandoffNotice}
+            onDismissHandoffNotice={dismissHandoffNotice} focusRunId={focusRunId}
           />
           {/* Boot phase: engine spinning up, no steps yet — orb pill; clears the
               moment the first step streams in (Thinking block takes over).

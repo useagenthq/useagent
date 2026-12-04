@@ -24,7 +24,7 @@ import {
 } from "./tasks-data";
 
 const STATUS_LABEL: Record<TaskStatus, string> = {
-  todo: "Todo",
+  todo: "To do",
   in_progress: "In progress",
   done: "Done",
   archived: "Archived",
@@ -58,7 +58,7 @@ export function TasksBoard({
   const [tasks, setTasks] = useState<Task[]>(initial);
   const [repos] = useState<string[]>(initialRepos);
   const [project, setProject] = useState<string>(() => initialProjectFilter(initialProject));
-  const [error, setError] = useState(initialError);
+  const [error, setError] = useState<"load" | "save" | null>(initialError ? "load" : null);
   const [loading, setLoading] = useState(false);
   const [newTitle, setNewTitle] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -98,9 +98,9 @@ export function TasksBoard({
     try {
       const fresh = await fetchTasks(forProject);
       setTasks(fresh);
-      setError(false);
+      setError(null);
     } catch {
-      setError(true);
+      setError("load");
     } finally {
       setLoading(false);
     }
@@ -140,9 +140,9 @@ export function TasksBoard({
       if (!scoped || created.project_key === scoped) {
         setTasks((prev) => [created, ...prev]);
       }
-      setError(false);
+      setError(null);
     } catch {
-      setError(true);
+      setError("save");
     } finally {
       setBusyId(null);
     }
@@ -154,9 +154,9 @@ export function TasksBoard({
     try {
       const updated = await updateTask(task.id, { status });
       setTasks((prev) => prev.map((t) => (t.id === task.id ? updated : t)));
-      setError(false);
+      setError(null);
     } catch {
-      setError(true);
+      setError("save");
     } finally {
       setBusyId(null);
     }
@@ -167,9 +167,9 @@ export function TasksBoard({
     try {
       await deleteTask(id);
       setTasks((prev) => prev.filter((t) => t.id !== id));
-      setError(false);
+      setError(null);
     } catch {
-      setError(true);
+      setError("save");
     } finally {
       setBusyId(null);
     }
@@ -226,9 +226,21 @@ export function TasksBoard({
       </div>
 
       {error ? (
-        <p className="text-body-regular text-text-error-primary">
-          Could not reach the task service. Retry in a moment.
-        </p>
+        <div className="flex items-center gap-2">
+          <p role="alert" className="text-body-regular text-text-error-primary">
+            {error === "load"
+              ? "Could not load the task board."
+              : "Could not save the change."}
+          </p>
+          <Button
+            size="small"
+            variant="secondary"
+            disabled={loading}
+            onClick={() => void refetch(scoped)}
+          >
+            Try again
+          </Button>
+        </div>
       ) : null}
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-3">

@@ -18,6 +18,7 @@ import {
 } from "@/components/chat/canonical-timeline";
 import { chatCitationsFromSteps } from "@/components/chat/chat-citations";
 import type { ComposerSubmit } from "@/components/chat/composer";
+import type { ComposerPrefill } from "@/components/chat/composer-prefill-context";
 import { useEnabledEngineConfig } from "@/components/chat/engine-picker";
 import { GatewayApprovalCard } from "@/components/chat/gateway-approval-card";
 import { groupApprovalsByRun } from "@/components/chat/gateway-approval-state";
@@ -53,6 +54,8 @@ import {
   turnNodesFromSteps,
   withTransientLiveReasoning,
 } from "@/components/chat/turn-trace-model";
+import { parseForkPrompt } from "@/components/chat/fork-prompt";
+import { ForkFromHereButton, ForkOrigin, useForkStash } from "@/components/chat/thread-fork-controls";
 import { TurnSender } from "@/components/chat/turn-sender";
 import { TurnWindow } from "@/components/chat/turn-window";
 import { CaptureDegradedNote, FailedNote } from "@/components/chat/turn-notices";
@@ -77,7 +80,7 @@ import {
 import { Markdown } from "@/components/prompt-kit/markdown";
 import { AnsweredAt } from "@/components/session-ui/answered-at";
 import { MessageCopyButton } from "@/components/session-ui/message-copy-button";
-import { MessageScrollerRail } from "@/components/session-ui/message-scroller-rail";
+import { holdRunTurn, jumpToRunTurn, MessageScrollerRail } from "@/components/session-ui/message-scroller-rail";
 import { unavailableEngineLabel } from "@/components/session-ui/provider-status-banner";
 import { ScrollToEndPill } from "@/components/session-ui/scroll-to-end-pill";
 import {
@@ -195,6 +198,7 @@ const TurnBlock = memo(function TurnBlock({
   windowOwnsRunMarker = false,
   assistantIdentity,
   canonicalTimeline,
+  onFork,
 }: {
   turn: Turn;
   /** Gateway approvals this run raised: pending is actionable, resolved is its record. */
@@ -218,8 +222,11 @@ const TurnBlock = memo(function TurnBlock({
   /** Resolved once by Conversation; injectable so canonical composition tests
    *  never depend on module-import order or shared process.env mutation. */
   canonicalTimeline: boolean;
+  /** Stashes the conversation through this turn for "Fork from here". */
+  onFork: (runId: string) => boolean;
 }) {
   const { run, steps, status, summary, live, liveText, liveReasoning } = turn;
+  const forkSource = parseForkPrompt(run.prompt)?.source;
   // The steps a subagent ran render under its row in the fold below, never as
   // the parent's own work: the same attribution the fold reads.
   const childSteps = useChildSteps(turn);
@@ -294,6 +301,7 @@ const TurnBlock = memo(function TurnBlock({
     >
       <div className="space-y-2">
         <TurnSender connector={run.connector} />
+        {forkSource && <ForkOrigin source={forkSource} />}
         <UserBubble>{cleanPrompt(run.prompt)}</UserBubble>
         <InboundAttachments uploads={run.uploads} />
         <PermissionModeTag mode={run.permission_mode} />
@@ -401,10 +409,11 @@ const TurnBlock = memo(function TurnBlock({
           onOpenProductChild={onOpenProductChild}
         />
 
-        {/* Hover copy and answer time on the settled answer; the durable summary IS the answer markdown on both render paths. */}
-        {!live && summary && (
+        {/* Hover copy, fork and answer time on the settled answer; the durable summary IS the answer markdown on both render paths. */}
+        {!live && (
           <div className="flex items-center gap-1.5 opacity-0 transition-opacity pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/turn:opacity-100">
-            <MessageCopyButton text={summary} />
+            {summary && <MessageCopyButton text={summary} />}
+            <ForkFromHereButton runId={run.id} onFork={onFork} />
             <AnsweredAt iso={run.updated_at} />
           </div>
         )}
@@ -461,6 +470,7 @@ export const Conversation = memo(function Conversation({
   handoffReceipts,
   handoffNotice,
   onDismissHandoffNotice,
+  focusRunId = null,
   assistantIdentity,
   canonicalTimeline = process.env.NEXT_PUBLIC_CANONICAL_TIMELINE === "1",
 }: {
@@ -515,7 +525,7 @@ export const Conversation = memo(function Conversation({
   runStartedAt?: string | null;
   /** Externally seed the reply composer (e.g. "Ask agent to redo" on a conflicted
    *  proposal); each request carries a fresh nonce so repeats re-apply. */
-  prefill?: { readonly text: string; readonly nonce: number } | null;
+  prefill?: ComposerPrefill | null;
   repoRevisions?: Readonly<Record<string, string | null>>;
   resourceMentions?: boolean;
   composerLocked?: boolean;
@@ -532,7 +542,10 @@ export const Conversation = memo(function Conversation({
   /** Composer notice for a reply whose bots did not all get the message. */
   handoffNotice?: string | null;
   onDismissHandoffNotice?: () => void;
+  /** Open at this turn instead of the newest (a message picked in ⌘K search). */
+  focusRunId?: string | null;
 }) {
+  const stashFork = useForkStash(turns);
   // Stick-to-bottom autoscroll: follow new turns/steps/narration as they
   // stream, but ONLY while the user is already near the bottom — scrolling up
   // to read history must never be yanked back down. `stick` flips on scroll.
@@ -554,6 +567,17 @@ export const Conversation = memo(function Conversation({
     productChildSignature,
     turns.length,
   ]);
+
+  // Opened at one message: bring its turn to the top, hold it there while the
+  // thread settles around it (until the reader takes over), and stop following
+  // the bottom so streamed output does not scroll it away. Declared after the
+  // follow effect above, so it runs after that first jump to the end.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || !focusRunId || !jumpToRunTurn(el, focusRunId)) return;
+    stickRef.current = false;
+    return holdRunTurn(el, focusRunId);
+  }, [focusRunId]);
 
   const composerCanAnswerQuestion =
     pendingQuestion?.questions.length === 1 && pendingQuestion.questions[0]?.custom === true;
@@ -697,6 +721,7 @@ export const Conversation = memo(function Conversation({
                 windowOwnsRunMarker={windowOwnsRunMarker}
                 assistantIdentity={assistantIdentity}
                 canonicalTimeline={canonicalTimeline}
+                onFork={stashFork}
               />
             )}
           />

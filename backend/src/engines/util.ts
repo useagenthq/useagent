@@ -3,6 +3,7 @@
 // line-delimited JSON event stream over a child process's stdout — this is that
 // plumbing, kept in one place.
 // ---------------------------------------------------------------------------
+import { truncate as truncateText } from "../util/truncate";
 
 /** Yield complete lines from a byte stream (e.g. a subprocess stdout), flushing
  *  a trailing unterminated line at EOF. */
@@ -39,7 +40,7 @@ export function parseJsonLine(line: string): Record<string, unknown> | null {
 /** Collapse whitespace and cap a label to a single readable line. */
 export function truncate(text: string, max = 80): string {
   const s = text.replace(/\s+/g, " ").trim();
-  return s.length > max ? `${s.slice(0, max - 1)}…` : s;
+  return truncateText(s, max, { trimEnd: false });
 }
 
 /** Last path segment of a file path (for compact file-step labels). */

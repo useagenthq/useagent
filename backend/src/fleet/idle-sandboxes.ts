@@ -67,7 +67,7 @@ export async function pauseIdleSandboxes(deps = pauseDependencies): Promise<numb
         return 1;
       });
     } catch (error) {
-      console.warn(`[fleet] pausing idle sandbox ${candidate.sandboxId} failed:`, error instanceof Error ? error.message : error);
+      console.warn(`[fleet] pausing idle sandbox ${candidate.sandboxId} failed:`, error instanceof Error ? error.message : error, `run=${candidate.runId} thread=${candidate.threadId}`);
     }
   }
   return count;
@@ -85,14 +85,14 @@ export async function deleteExpiredSandboxes(
     if ((deleteRetryAt.get(candidate.sandboxId) ?? 0) > now) continue;
     attempts += 1;
     const result = await deps.release(candidate.orgId, candidate.runId).catch((error: unknown) => {
-      console.warn(`[fleet] deleting expired sandbox ${candidate.sandboxId} failed:`, error instanceof Error ? error.message : error);
+      console.warn(`[fleet] deleting expired sandbox ${candidate.sandboxId} failed:`, error instanceof Error ? error.message : error, `run=${candidate.runId} thread=${candidate.threadId}`);
       return null;
     });
     if (result?.ok) {
       deleteRetryAt.delete(candidate.sandboxId);
       if (result.released) count += 1;
     } else {
-      if (result) console.warn(`[fleet] expired sandbox ${candidate.sandboxId} not deleted: ${result.reason}`);
+      if (result) console.warn(`[fleet] expired sandbox ${candidate.sandboxId} not deleted: ${result.reason} run=${candidate.runId} thread=${candidate.threadId}`);
       deleteRetryAt.set(candidate.sandboxId, now + DELETE_RETRY_MS);
     }
   }

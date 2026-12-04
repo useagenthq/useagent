@@ -102,7 +102,7 @@ async function runColdClaudeBootstrap(
 }
 
 async function runColdOpenCodeBootstrap(
-  packageVersion = "2.0.26",
+  packageVersion = "2.2.5",
   installedBinary: Uint8Array = nativeElfHeaderFixture,
 ): Promise<{
   home: string;
@@ -576,9 +576,9 @@ describe("T3 provider bridge", () => {
       },
       {
         id: "opencode" as const,
-        package: "@opencode/cli@2.0.26",
+        package: "@opencode/cli@2.2.5",
         binary: "opencode",
-        version: "2.0.26",
+        version: "2.2.5",
       },
     ];
     for (const engine of engines) {
@@ -598,7 +598,7 @@ describe("T3 provider bridge", () => {
           await Bun.write(packageBin, nativeElfHeaderFixture);
           await Bun.write(join(packageDir, "package.json"), JSON.stringify({
             name: "@opencode/cli",
-            version: "2.0.26",
+            version: "2.2.5",
             bin: { opencode: "./bin/opencode.exe" },
           }));
           await Bun.$`chmod 700 ${packageBin}`;
@@ -654,7 +654,7 @@ describe("T3 provider bridge", () => {
         for (const otherPackage of [
           "@openai/codex@0.162.1",
           "@anthropic-ai/claude-code@2.1.296",
-          "@opencode/cli@2.0.26",
+          "@opencode/cli@2.2.5",
         ]) {
           if (otherPackage !== engine.package) expect(command).not.toContain(otherPackage);
         }
@@ -765,7 +765,7 @@ exit 17
       expect(run.result.exitCode).toBe(1);
       const output = `${run.result.stdout?.toString() ?? ""}${run.result.stderr?.toString() ?? ""}`;
       expect(output).toContain(
-        "useagent-native-version-probe: install_identity_mismatch expected=2.0.26",
+        "useagent-native-version-probe: install_identity_mismatch expected=2.2.5",
       );
       expect(output.length).toBeLessThan(160);
     } finally {
@@ -774,11 +774,11 @@ exit 17
   });
 
   test("rejects the executable placeholder shipped before OpenCode postinstall", async () => {
-    const run = await runColdOpenCodeBootstrap("2.0.26", Buffer.from(openCodePostinstallPlaceholder));
+    const run = await runColdOpenCodeBootstrap("2.2.5", Buffer.from(openCodePostinstallPlaceholder));
     try {
       expect(Buffer.byteLength(openCodePostinstallPlaceholder)).toBe(229);
       expect(run.result.exitCode).toBe(1);
-      expect(run.result.stderr?.toString() ?? "").toContain("install_identity_mismatch expected=2.0.26");
+      expect(run.result.stderr?.toString() ?? "").toContain("install_identity_mismatch expected=2.2.5");
       expect(await Bun.file(run.launchMarker).exists()).toBe(false);
     } finally {
       await rm(run.home, { recursive: true, force: true });
@@ -989,7 +989,7 @@ exit 17
     expect(bootstraps).toHaveLength(3);
     expect(bootstraps[0]).toContain("@openai/codex@0.162.1");
     expect(bootstraps[1]).toContain("@anthropic-ai/claude-code@2.1.296");
-    expect(bootstraps[2]).toContain("@opencode/cli@2.0.26");
+    expect(bootstraps[2]).toContain("@opencode/cli@2.2.5");
     // Only OpenCode trusts its package scripts: its postinstall places the native binary.
     expect(bootstraps[2]).toContain("add --global --exact --trust --no-progress");
     expect(bootstraps[0]).not.toContain("--trust");
@@ -1142,6 +1142,190 @@ exit 17
     );
     expect(lease.pendingProviderConfigurationRevision).toBe(revision);
   });
+
+  test("stops a machine-login bootstrap before installing the login", async () => {
+    const controller = new AbortController();
+    const reason = new Error("turn cancelled during login setup");
+    const bootstrapStarted = Promise.withResolvers<void>();
+    const commands: string[] = [];
+    const events: unknown[] = [];
+    const sandbox = {
+      id: "local-login-cancelled-bootstrap",
+      providerKind: "local",
+      process: {
+        executeCommand: async (command: string) => {
+          commands.push(command);
+          if (command.includes("USEAGENT_LOGIN_CODEX")) {
+            return { exitCode: 0, result: "/run/useagent/logins/codex/auth.json" };
+          }
+          if (command.includes('NATIVE_PACKAGE="@openai/codex@0.162.1"')) {
+            bootstrapStarted.resolve();
+            return await new Promise<never>(() => {});
+          }
+          return { exitCode: 0, result: "" };
+        },
+      },
+    } as unknown as SandboxHandle;
+    const context = {
+      runId: "run-login-cancelled-bootstrap",
+      threadId: "thread-login-cancelled-bootstrap",
+      prompt: "work",
+      bootstrapContext: "",
+      turnContext: "",
+      workdir: "/home/user/work",
+      orgId: "org-a",
+      userId: "user-a",
+      model: "gpt-5.6-luna",
+      signal: controller.signal,
+      emit: async (event: unknown) => {
+        events.push(event);
+        return undefined;
+      },
+      setSummary: () => undefined,
+    } as const;
+
+    const preparation = prepareRuntimeProviderBridge(
+      sandbox,
+      context,
+      "codex",
+      "/home/user/work",
+      true,
+      { kind: "local", logins: ["codex"] },
+    );
+    await bootstrapStarted.promise;
+    controller.abort(reason);
+
+    await expect(Promise.race([
+      preparation,
+      Bun.sleep(200).then(() => { throw new Error("login setup did not stop promptly"); }),
+    ])).rejects.toBe(reason);
+    expect(commands.some((command) => command.includes("$HOME/.codex/config.toml"))).toBe(false);
+    expect(commands.some((command) => command.includes("cp -- '/run/useagent/logins/codex/auth.json'"))).toBe(false);
+    expect(events).toEqual([]);
+  }, 1_000);
+
+  test("aborting a cached bootstrap waiter leaves the shared operation cached", async () => {
+    const bootstrapStarted = Promise.withResolvers<void>();
+    const releaseBootstrap = Promise.withResolvers<{ exitCode: number; result: string }>();
+    const waiterController = new AbortController();
+    const reason = new Error("cached bootstrap waiter cancelled");
+    let bootstraps = 0;
+    const sandbox = {
+      id: "cached-bootstrap-aborted-waiter",
+      providerKind: "cube",
+      process: {
+        executeCommand: async (command: string) => {
+          if (command.includes('NATIVE_PACKAGE="@openai/codex@0.162.1"')) {
+            bootstraps += 1;
+            bootstrapStarted.resolve();
+            return await releaseBootstrap.promise;
+          }
+          if (command.includes("useagent-native-install-validated")) {
+            return { exitCode: 0, result: "useagent-native-install-validated\nabsent\n" };
+          }
+          if (isCodexConfigProbe(command)) return { exitCode: 0, result: "absent\n" };
+          return { exitCode: 0, result: "" };
+        },
+      },
+    } as unknown as SandboxHandle;
+    const context = {
+      runId: "run-cached-bootstrap-owner",
+      threadId: "thread-cached-bootstrap",
+      prompt: "work",
+      bootstrapContext: "",
+      turnContext: "",
+      workdir: "/root/work",
+      orgId: "org-a",
+      userId: "user-a",
+      model: "gpt-5.6-luna",
+      signal: new AbortController().signal,
+      emit: async () => undefined,
+      setSummary: () => undefined,
+    } as const;
+
+    const owner = prepareStableRuntimeProvider(sandbox, context, "codex");
+    await bootstrapStarted.promise;
+    const waiter = prepareStableRuntimeProvider(
+      sandbox,
+      { ...context, runId: "run-cached-bootstrap-waiter", signal: waiterController.signal },
+      "codex",
+    );
+    waiterController.abort(reason);
+
+    await expect(Promise.race([
+      waiter,
+      Bun.sleep(200).then(() => { throw new Error("cached bootstrap waiter did not stop promptly"); }),
+    ])).rejects.toBe(reason);
+    releaseBootstrap.resolve({ exitCode: 0, result: "" });
+    await expect(owner).resolves.toBeNull();
+    await expect(prepareStableRuntimeProvider(sandbox, context, "codex")).resolves.toBeNull();
+    expect(bootstraps).toBe(1);
+  }, 1_000);
+
+  test("aborting the bootstrap owner leaves shared setup running for live waiters", async () => {
+    const bootstrapStarted = Promise.withResolvers<void>();
+    const releaseBootstrap = Promise.withResolvers<{ exitCode: number; result: string }>();
+    const ownerController = new AbortController();
+    const ownerReason = new Error("bootstrap owner cancelled");
+    let bootstraps = 0;
+    const sandbox = {
+      id: "bootstrap-owner-aborted",
+      providerKind: "cube",
+      process: {
+        executeCommand: async (command: string) => {
+          if (command.includes('NATIVE_PACKAGE="@openai/codex@0.162.1"')) {
+            bootstraps += 1;
+            bootstrapStarted.resolve();
+            return await releaseBootstrap.promise;
+          }
+          if (command.includes("useagent-native-install-validated")) {
+            return { exitCode: 0, result: "useagent-native-install-validated\nabsent\n" };
+          }
+          if (isCodexConfigProbe(command)) return { exitCode: 0, result: "absent\n" };
+          return { exitCode: 0, result: "" };
+        },
+      },
+    } as unknown as SandboxHandle;
+    const context = {
+      runId: "run-bootstrap-owner",
+      threadId: "thread-bootstrap-owner",
+      prompt: "work",
+      bootstrapContext: "",
+      turnContext: "",
+      workdir: "/root/work",
+      orgId: "org-a",
+      userId: "user-a",
+      model: "gpt-5.6-luna",
+      signal: ownerController.signal,
+      emit: async () => undefined,
+      setSummary: () => undefined,
+    } as const;
+
+    const owner = prepareStableRuntimeProvider(sandbox, context, "codex");
+    await bootstrapStarted.promise;
+    const waiter = prepareStableRuntimeProvider(
+      sandbox,
+      { ...context, runId: "run-bootstrap-waiter", signal: new AbortController().signal },
+      "codex",
+    );
+    ownerController.abort(ownerReason);
+
+    await expect(Promise.race([
+      owner,
+      Bun.sleep(200).then(() => { throw new Error("bootstrap owner did not stop promptly"); }),
+    ])).rejects.toBe(ownerReason);
+    const laterWaiter = prepareStableRuntimeProvider(
+      sandbox,
+      { ...context, runId: "run-bootstrap-later-waiter", signal: new AbortController().signal },
+      "codex",
+    );
+    expect(bootstraps).toBe(1);
+
+    releaseBootstrap.resolve({ exitCode: 0, result: "" });
+    await expect(waiter).resolves.toBeNull();
+    await expect(laterWaiter).resolves.toBeNull();
+    expect(bootstraps).toBe(1);
+  }, 1_000);
 
   test("checks a retained Codex install and its pending revision in one command and repairs tampering", async () => {
     const commands: string[] = [];
@@ -1336,7 +1520,7 @@ exit 17
       true,
     );
 
-    expect(commands.filter((command) => command.includes('NATIVE_PACKAGE="@opencode/cli@2.0.26"')))
+    expect(commands.filter((command) => command.includes('NATIVE_PACKAGE="@opencode/cli@2.2.5"')))
       .toHaveLength(1);
     expect(commands.filter((command) =>
       command.includes(buildOpenCodeInstallIdentityProbeCommand({
@@ -1368,7 +1552,7 @@ exit 17
         executeCommand: async (command: string) => {
           const nativePackage = engine === "claude"
             ? '@anthropic-ai/claude-code@2.1.296'
-            : '@opencode/cli@2.0.26';
+            : '@opencode/cli@2.2.5';
           if (command.includes(`NATIVE_PACKAGE="${nativePackage}"`)) {
             fullBootstraps += 1;
             if (!bootstrapSucceeds) return { exitCode: 1, result: "" };

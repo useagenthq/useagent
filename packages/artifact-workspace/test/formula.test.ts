@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { evaluateWorkbook, type SheetCell, type Workbook } from "../src";
+import { csvToWorkbook, evaluateWorkbook, type SheetCell, type Workbook } from "../src";
 
 /** Build a one- or two-sheet workbook from A1-keyed cell maps for the tests. */
 function workbook(
@@ -73,6 +73,92 @@ describe("IF + comparisons", () => {
   test("comparison operators yield booleans", () => {
     expect(display({ A1: { v: "", f: "=2<>3" } }, "A1")).toBe("TRUE");
     expect(display({ A1: { v: "", f: "=2>=3" } }, "A1")).toBe("FALSE");
+  });
+
+  test("CSV numbers compare numerically end to end", () => {
+    const parsed = csvToWorkbook("2.50,10");
+    const sheet = parsed.sheets[0]!;
+    const evaluation = evaluateWorkbook({
+      ...parsed,
+      sheets: [{
+        ...sheet,
+        colCount: 4,
+        cells: {
+          ...sheet.cells,
+          C1: { v: "", f: "=A1>B1" },
+          D1: { v: "", f: "=A1<B1" },
+        },
+      }],
+    });
+
+    expect(evaluation.cell("sheet-1", "C1").value).toBe(false);
+    expect(evaluation.cell("sheet-1", "C1").display).toBe("FALSE");
+    expect(evaluation.cell("sheet-1", "D1").value).toBe(true);
+    expect(evaluation.cell("sheet-1", "D1").display).toBe("TRUE");
+  });
+
+  test("CSV integers compare numerically end to end", () => {
+    const parsed = csvToWorkbook("10,9");
+    const sheet = parsed.sheets[0]!;
+    const evaluation = evaluateWorkbook({
+      ...parsed,
+      sheets: [{
+        ...sheet,
+        colCount: 3,
+        cells: { ...sheet.cells, C1: { v: "", f: "=A1>B1" } },
+      }],
+    });
+
+    expect(evaluation.cell("sheet-1", "C1").value).toBe(true);
+    expect(evaluation.cell("sheet-1", "C1").display).toBe("TRUE");
+  });
+
+  test("a blank cell equals numeric zero", () => {
+    const evaluation = evaluateWorkbook(workbook({ A1: { v: "", f: "=A2=0" } }));
+    expect(evaluation.cell("s1", "A1").value).toBe(true);
+  });
+
+  test("a blank cell is less than numeric one", () => {
+    const evaluation = evaluateWorkbook(workbook({ A1: { v: "", f: "=A2<1" } }));
+    expect(evaluation.cell("s1", "A1").value).toBe(true);
+  });
+
+  test("a literal empty cell is blank in numeric comparisons", () => {
+    const evaluation = evaluateWorkbook(workbook({
+      A1: { v: "", f: "=A2=0" },
+      A2: { v: "" },
+      B1: { v: "", f: "=A2<1" },
+    }));
+
+    expect(evaluation.cell("s1", "A1").value).toBe(true);
+    expect(evaluation.cell("s1", "A1").display).toBe("TRUE");
+    expect(evaluation.cell("s1", "B1").value).toBe(true);
+    expect(evaluation.cell("s1", "B1").display).toBe("TRUE");
+  });
+
+  test("numeric zero equals a blank cell in the other direction", () => {
+    const evaluation = evaluateWorkbook(workbook({ A1: { v: "", f: "=0=A2" } }));
+    expect(evaluation.cell("s1", "A1").value).toBe(true);
+  });
+
+  test("empty text does not equal numeric zero", () => {
+    const evaluation = evaluateWorkbook(workbook({
+      A1: { v: "", f: '=""=0' },
+      B1: { v: "", f: '=IF(FALSE,1,"")' },
+      C1: { v: "", f: "=B1=0" },
+    }));
+    expect(evaluation.cell("s1", "A1").value).toBe(false);
+    expect(evaluation.cell("s1", "B1").value).toBe("");
+    expect(evaluation.cell("s1", "C1").value).toBe(false);
+  });
+
+  test("a blank cell keeps string comparison behavior against text", () => {
+    const evaluation = evaluateWorkbook(workbook({
+      A1: { v: "", f: '=A2=""' },
+      B1: { v: "", f: '=A2<"text"' },
+    }));
+    expect(evaluation.cell("s1", "A1").value).toBe(true);
+    expect(evaluation.cell("s1", "B1").value).toBe(true);
   });
 });
 

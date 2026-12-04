@@ -12,6 +12,16 @@ import { envelope, primaryRepo, toRunStatus, type RunStatus } from '@/lib/runs';
 
 export type { RunStatus };
 
+/** Only the two list shapes accepted by extractRuns are successful reads. */
+export function runsReadFailed(data: unknown): boolean {
+  if (Array.isArray(data)) return false;
+  return !(
+    data != null &&
+    typeof data === "object" &&
+    Array.isArray((data as Record<string, unknown>).runs)
+  );
+}
+
 /** The slim run shape the dashboard needs (steps/trace are irrelevant here). */
 export interface DashRun {
   id: string;
@@ -178,7 +188,7 @@ export interface DashboardSummary {
   daily: DayBucket[];
   weekly: WeekComboPoint[];
   settlementHistoryFrom: string | null;
-  timezone: "UTC";
+  timezone: string;
 }
 
 /** Decode the authoritative dashboard aggregate response. Invalid data stays
@@ -199,9 +209,11 @@ export function extractDashboardSummary(data: unknown): DashboardSummary | null 
   const completedToday = number(stats.completed_today);
   const skills = number(counts.skills);
   const knowledge = number(counts.knowledge);
+  const timezone = typeof value.timezone === "string" ? value.timezone : null;
   if (
     total === null || running === null || queued === null || completed === null ||
-    failed === null || completedToday === null || skills === null || knowledge === null
+    failed === null || completedToday === null || skills === null || knowledge === null ||
+    timezone === null
   ) return null;
   return {
     stats: { total, running, queued, completed, failed, completedToday },
@@ -210,7 +222,7 @@ export function extractDashboardSummary(data: unknown): DashboardSummary | null 
     weekly: value.weekly as WeekComboPoint[],
     settlementHistoryFrom:
       typeof value.settlement_history_from === "string" ? value.settlement_history_from : null,
-    timezone: "UTC",
+    timezone,
   };
 }
 

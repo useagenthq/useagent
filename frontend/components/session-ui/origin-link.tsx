@@ -71,7 +71,7 @@ export function OriginLink({
       aria-label={title}
       data-session-ui="origin-link"
       className={cx(
-        "text-text-tertiary hover:text-text-primary flex h-6 shrink-0 items-center justify-center gap-1 rounded-lg transition-colors",
+        "text-text-tertiary flex h-6 shrink-0 items-center justify-center gap-1 rounded-lg outline-hidden transition-colors hover:bg-background-secondary-hover hover:text-text-primary focus-visible:bg-background-secondary-hover focus-visible:text-text-primary focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-border-focus-ring",
         showText ? "px-1.5" : "w-6",
         className,
       )}

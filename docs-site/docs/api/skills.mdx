@@ -23,7 +23,7 @@ appends an immutable revision; runs pinned to an older version are never mutated
 | POST | `/api/skills` | Create a skill and its version-1 revision. | Body: `name` (required), `kind` (default `skill`), `description`, `tags[]`, `sections` (`{overview[], procedure[], verify[]}`). `201`. `409` on a name collision. |
 | PATCH | `/api/skills/:id` | Partial update; a content change bumps the version. | Body (any subset): `name`, `description`, `tags[]`, `sections`. A tags-only edit does not mint a version. `404 skill not found`. |
 | DELETE | `/api/skills/:id` | Delete a skill (revisions cascade). | `{deleted: true, id}`. Historical runs keep their recorded version for provenance. |
-| POST | `/api/skills/:id/run` | Run a skill: create a real run pinned to its current version. | Header `Idempotency-Key`. Body: `prompt` (required), `engine`, `model`. `201 {id}` new / `200 {id}` replay. `400 model_not_allowed`, `403 model_provider_not_ready`, `404 skill not found`, `409 idempotency_key_reused`, `503` when admission is closed. |
+| POST | `/api/skills/:id/run` | Run a skill: create a real run pinned to its current version. | Header `Idempotency-Key`. Body: `prompt` (required), `engine`, `model`. `201 {id}` new / `200 {id}` replay. `400 model_not_allowed`, `402 spend_allowance_exceeded` (with `message`, `spent`, and `allowance`), `402 sandbox_minutes_exceeded` (with `message`, `used`, and `cap`), `403 model_provider_not_ready` with a `message` saying what to fix, `404 skill not found`, `409 idempotency_key_reused`, `413 prompt_too_large`, `429 fleet_queue_full` (with `retryable: true` and `limit`), and `503 run_admission_closed` (with `retryable: true` and `message`). |
 
 ## Skill import
 
@@ -50,12 +50,12 @@ are org-admin.
 ## Tasks
 
 Durable, org-scoped tasks grouped per project and rendered as a Kanban board.
-Status is one of `todo`, `in_progress`, `done`, `archived`. See [Task
-composer](/product/task-composer).
+Status is one of `todo`, `in_progress`, `done`, `archived`. See the [Tasks
+board](/product/tasks).
 
 | Method | Path | Description | Notes |
 | --- | --- | --- | --- |
-| GET | `/api/tasks` | List org tasks, scoped by project or all. | Query `project` (key), `project_id` (uuid), `scope=all` (cross-project), `limit` (default 100). Returns `{tasks}`. |
+| GET | `/api/tasks` | List org tasks in board order (column position, then newest first), scoped by project or all. | Query `project` (key), `project_id` (uuid), `scope=all` (cross-project), `limit` (1-500, default 100), `exclude_archived=1`, `cursor`. Returns `{tasks, has_more, next_cursor}`: send `next_cursor` back as `cursor`, with the same other query, for the next page; it is `null` on the last page. `400 cursor is invalid`. |
 | POST | `/api/tasks` | Create a task. | Body: `title` (required), `status` (default `todo`), `project_id`, `project_key`, `body`, `priority`. `201`. `404 project not found`. |
 | PATCH | `/api/tasks/:id` | Partial update. | Body (any subset): `title`, `body`, `status`, `priority`, `order`. `404 task not found`. |
 | DELETE | `/api/tasks/:id` | Delete a task. | `{deleted: true, id}`. `404 task not found`. |

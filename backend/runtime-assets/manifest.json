@@ -1,8 +1,8 @@
 {
-  "archiveName": "native-runtime-42ef3397fa38.tar.gz",
-  "archiveSha256": "311a81889490e525df5ec3f5dbb660a40b04059467d7907a81d90f38017efc8f",
-  "manifestSha256": "d33c54581f880d3aa2d37f87580ee6fc4f232c19948b3938cc54e527880b9c88",
-  "sourceCommit": "42ef3397fa38befec011b840c953adbff7c8770a",
-  "dependencyVersion": "0.1.1-nightly.20261018.3315",
+  "archiveName": "native-runtime-96bebfd91ec8.tar.gz",
+  "archiveSha256": "c9e713d2020a7b827043d662e2043749d297666480e493b8fd27c8fe22877b95",
+  "manifestSha256": "ea5d3799fb800b485bb7a94710ca4b49de42635796712dd578d80f613624e5ab",
+  "sourceCommit": "96bebfd91ec89871b23248155fcaa56fe22b4300",
+  "dependencyVersion": "0.1.13",
   "dependencyLockSha256": "280ff1023e238377733a87b07bf86c83ff18ae9953fb8d06281d767c8340779d"
 }

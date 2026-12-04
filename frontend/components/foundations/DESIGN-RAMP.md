@@ -5,8 +5,9 @@ adding any heading, card, row, or chrome. The house style is focused + soft (Vit
 playbook): one compact display face against a neutral UI, generously rounded surfaces, and
 borders that are barely-there hairlines.
 
-These are the defaults of the standard themes. The theme tokens in `styles/theme.css`
-and each theme's overlay in `app/globals.css` (tokens plus its own rules) are authoritative:
+These are the defaults of the standard themes. The shared tokens in `styles/theme.css`,
+each theme's token ramp and overlay in `styles/themes/<theme>.css`, and any component
+overlay rules in `app/globals.css` are authoritative:
 a theme may change radius, stroke, shadow and heading weight (Neobrutal draws 2px strokes and
 offset shadows on small radii, and sets heavier headings). Never hard-code a default to
 defeat a theme.

@@ -79,7 +79,7 @@ export function NativeAgentRows({
             tabIndex={tabIndex}
             data-session-ui="native-agent-row"
             title={row.label}
-            className="flex h-8 w-full items-center gap-2 rounded-2lg pr-2 pl-10 transition-colors duration-150 ease hover:bg-background-secondary-hover"
+            className="flex h-8 w-full items-center gap-2 rounded-2lg pr-2 pl-10 outline-hidden transition-colors duration-150 ease hover:bg-background-secondary-hover hover:text-text-primary focus-visible:bg-background-secondary-hover focus-visible:text-text-primary focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-border-focus-ring"
           >
             <span className="flex w-4 shrink-0 items-center justify-center">
               <span

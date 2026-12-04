@@ -1,5 +1,11 @@
 import type { SandboxHandle } from "../sandboxes/provider";
+import {
+  SANDBOX_STOPPED_RESPONDING_MESSAGE,
+  SandboxUnresponsiveError,
+} from "@useagent/sandbox-contract";
 import { runtimeEnvironmentHealthy } from "./runtime-environment";
+
+export { SandboxUnresponsiveError } from "@useagent/sandbox-contract";
 
 // A turn may run as long as its work needs; nothing here is a time limit. The
 // turn fails only when its sandbox is gone: the runtime stream has gone silent
@@ -15,14 +21,7 @@ const PROBE_TIMEOUT_MS = 20_000;
 /** Pings keep the runtime stream answering through quiet stretches, so silence means a dead link. */
 export const RUNTIME_STREAM_PING_MS = 20_000;
 
-export const SANDBOX_STOPPED_RESPONDING = "The sandbox stopped responding";
-
-export class SandboxUnresponsiveError extends Error {
-  constructor() {
-    super(SANDBOX_STOPPED_RESPONDING);
-    this.name = "SandboxUnresponsiveError";
-  }
-}
+export const SANDBOX_STOPPED_RESPONDING = SANDBOX_STOPPED_RESPONDING_MESSAGE;
 
 export interface TurnLiveness {
   /** Aborted with SandboxUnresponsiveError once the sandbox is judged gone. */
@@ -82,7 +81,7 @@ export function watchTurnLiveness(
     if (failures >= failureLimit && Date.now() - lastHeard >= silenceMs && !controller.signal.aborted) {
       // Stop extending a dead box before the turn unwinds.
       dispose();
-      controller.abort(new SandboxUnresponsiveError());
+      controller.abort(new SandboxUnresponsiveError("liveness"));
     }
   }, options.intervalMs ?? PROBE_INTERVAL_MS);
   keepAliveTimer.unref?.();

@@ -11,7 +11,7 @@
     "./targets": "./src/targets.ts"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit",
+    "typecheck": "bunx -p typescript@5.9.3 tsc --noEmit",
     "test": "bun test",
     "benchmark:children": "bun run test/child-execution-benchmark.ts",
     "benchmark:execution-summary": "bun run test/execution-summary-projector-benchmark.ts"

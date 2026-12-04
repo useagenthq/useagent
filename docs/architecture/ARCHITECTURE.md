@@ -1,6 +1,6 @@
 # useAgent architecture map
 
-Repository map verified against the `origin/main` base commit **`35ab7cd3`**. All paths are
+Repository map verified against the `origin/main` base commit **`f79222ca`**. All paths are
 repository-root-relative. This document describes the checked-in code, not a deployment claim.
 
 Companions:
@@ -21,16 +21,17 @@ The product has two user-facing execution lanes over one durable run/thread mode
 | Direct Chat (`chat`) | The worker retrieves read-only knowledge/memory context and streams an OpenRouter completion directly. It does **not** create or use a sandbox. | It uses the same run, command, step, transient-delta, finalization, and thread-SSE paths as agent turns. |
 
 The Chat split is explicit in the worker: `chat` branches before agent context and adapter setup
-(`backend/src/worker.ts:L357-L366`), and its direct provider call lives in
-`backend/src/worker.ts:L623-L745` and `backend/src/chat/stream.ts:L44-L109`. The session UI hides
-terminal/desktop runtime surfaces for Chat (`frontend/components/chat/session-view.tsx:L569-L581`).
+(`backend/src/worker.ts:L252-L255`), and its direct provider call lives in
+`backend/src/worker.ts:L355-L442` and `backend/src/chat/stream.ts:L112-L176`. The session UI hides
+terminal/desktop runtime surfaces for Chat (`frontend/components/chat/session-view.tsx:L481-L494`).
 Chat remains in the server's user-facing engine/readiness catalog
-(`backend/src/runs/engine-readiness.ts:L12-L13`, `backend/src/runs/engine-readiness.ts:L121-L125`),
-but the current new-thread engine picker excludes it from explicit choices
-(`frontend/app/agent/new/new-task-composer.tsx:L298-L313`).
+(`backend/src/runs/engine-readiness.ts:L15-L16`, `backend/src/runs/engine-readiness.ts:L290-L307`),
+and the current new-thread engine picker includes it as a first-class choice
+(`frontend/app/(workspace)/agent/new/new-task-composer.tsx:L192-L213`,
+`frontend/components/chat/engine-picker.tsx:L93-L100`).
 
 The frontend is Next.js/React, the backend is Bun/Hono/Postgres/Drizzle, and shared code is in
-seven private `@useagent/*` packages linked with `file:` dependencies rather than a workspace.
+thirteen private `@useagent/*` packages linked with `file:` dependencies rather than a workspace.
 
 ### 1.1 Native engine boundary
 
@@ -54,51 +55,62 @@ the system must not fall back to another engine or a reduced lifecycle.
 
 ### 2.1 Durable run acceptance
 
-New work converges on `acceptRunCommand`. It validates a new engine/model decision, commits the
+Most new work converges on `acceptRunCommand`. It validates a new engine/model decision, commits the
 run and `run.create` command atomically, deduplicates keyed retries by organization and payload
 fingerprint, and publishes a post-commit lifecycle signal
-(`backend/src/commands/service.ts:L81-L190`). Current product callers are:
+(`backend/src/commands/service.ts:L313-L457`, `backend/src/commands/service.ts:L473-L479`). Current product ingress paths are:
 
-- web/API: `backend/src/runs/routes.ts:L524`
-- Slack: `backend/src/slack/events.ts:L509`
-- schedules: `backend/src/schedules/fire.ts:L116`
-- skills: `backend/src/skills/routes.ts:L348`
-- child sessions: `backend/src/runs/child-sessions.ts:L194`
+- web/API: `backend/src/runs/routes.ts:L428-L441`
+- Slack: `backend/src/slack/events.ts:L717-L750`
+- schedules: `backend/src/schedules/fire.ts:L202-L249`
+- skills: `backend/src/skills/routes.ts:L378-L400`
+- child sessions: `backend/src/runs/child-sessions.ts:L230-L253`
+- fleet batches enter through `insertCommandWithRun` after model, provider, resource, replay, and
+  capacity preflight (`backend/src/fleet/batch-service.ts:L140-L195`,
+  `backend/src/fleet/batch-service.ts:L260-L304`)
+- child-thread batches enter through `insertCommandWithRun` after parent, replay, model, resource,
+  and capacity preflight (`backend/src/runs/child-thread-batch-service.ts:L77-L156`,
+  `backend/src/runs/child-thread-batch-service.ts:L208-L226`)
 
 This is a **run-creation** convergence point, not the only control path. Cancellation is a separate
-durable `run.cancel` command (`backend/src/commands/cancel.ts:L11-L27`), and question/approval
+durable `run.cancel` command (`backend/src/commands/cancel.ts:L14-L29`), and question/approval
 responses are control traffic for an already-running native session
-(`backend/src/runs/routes.ts:L614-L625`).
+(`backend/src/runs/provider-session-routes.ts:L12-L31`,
+`backend/src/runs/provider-session-routes.ts:L61-L76`).
 
 ### 2.2 CLI and local MCP
 
 `packages/cli` adds no backend execution protocol. Human commands `run`, `fan`, and `status` call
-the fleet client (`packages/cli/src/bin.ts:L20-L29`); that client uses the existing HTTP run and
-thread APIs (`packages/agent-client/src/fleet.ts:L1-L7`, `packages/agent-client/src/fleet.ts:L210-L218`).
+the fleet client (`packages/cli/src/bin.ts:L23-L29`); that client uses the HTTP run and thread APIs
+and the server-owned `/api/fleet/batches` API through `dispatch_batch`
+(`packages/agent-client/src/fleet.ts:L286-L317`, `packages/agent-client/src/fleet.ts:L382-L400`,
+`backend/src/fleet/batch-service.ts:L260-L304`).
 `--watch` and batch settlement poll durable thread state; they do not consume the browser SSE
-(`packages/cli/src/commands.ts:L24-L46`, `packages/agent-client/src/fleet.ts:L62-L73`).
+(`packages/cli/src/commands.ts:L24-L46`, `packages/agent-client/src/fleet.ts:L402-L436`).
 
-`useagent mcp` is a **local stdio MCP transport** that exposes four fleet tools to a local agent
-(`packages/cli/src/mcp.ts:L1-L6`, `packages/cli/src/mcp.ts:L211-L215`). Tool handlers then call the
+`useagent mcp` is a **local stdio MCP transport** that exposes five fleet tools to a local agent
+(`packages/cli/src/mcp.ts:L1-L5`, `packages/cli/src/mcp.ts:L34-L110`). Tool handlers then call the
 same authenticated fleet client; the backend does not expose a second MCP-specific run lane.
 
 ## 3. Command, capacity, and worker execution
 
 Each thread is sequential. Under a per-thread advisory lock, `claimNextRun` refuses to claim when
 a `run.create` command is already dispatched, otherwise CAS-updates the oldest queued command
-(`backend/src/commands/dispatch.ts:L45-L74`). The fleet pump then consults durable admission and
+(`backend/src/commands/dispatch.ts:L63-L94`). The fleet pump then consults durable admission and
 only spawns after admission succeeds (`backend/src/fleet/pump.ts:L16-L35`).
 
 Acceptance writes a `run_admissions` row in the same transaction as the run and command
-(`backend/src/commands/repo.ts:L104-L129`). Admission decisions are serialized by a database
+(`backend/src/commands/repo.ts:L83-L125`, `backend/src/commands/repo.ts:L187-L217`). Admission
+decisions are serialized by a database
 advisory lock; an absent admission row is a documented legacy/direct-create compatibility bypass
 that admits without a lease (`backend/src/fleet/admission.ts:L36-L57`).
 
 For agent engines, the worker marks the run running, creates the initial durable step, constructs
 the engine context, and calls `runProviderTurn` once
-(`backend/src/worker.ts:L257-L277`, `backend/src/worker.ts:L927-L944`). Provider registration and
-the production driver/adapter dispatch are in `backend/src/engines/index.ts:L156-L166` and
-`backend/src/engines/index.ts:L192-L216`.
+(`backend/src/worker.ts:L140-L163`, `backend/src/worker.ts:L191-L200`,
+`backend/src/worker.ts:L561-L622`). Provider registration and the production driver/adapter
+dispatch are in `backend/src/engines/index.ts:L66-L82` and
+`backend/src/engines/index.ts:L119-L140`.
 
 ## 4. Event and UI delivery lanes
 
@@ -112,23 +124,25 @@ These paths must not be collapsed into one claim:
 | `canonical_events` | Durable provider-neutral projection. A run is trusted as canonical only after its canonicalization outbox completes: `complete`, or `complete_degraded` when the capture ledger (`run_capture_loss`) counted provider frames that failed to persist after retry. Both are final and trusted; the degraded seal carries the loss count so the UI can say part of the run's activity is missing. | Canonical and canonical-complete frames. |
 | `turnStream` | Process-local live answer/reasoning deltas. Answer text is capped and retained briefly; reasoning is live-only. Neither is reconnect truth. | `delta` frames, then cleared when the run settles. |
 
-The transient contract is defined in `backend/src/runs/turn-stream.ts:L1-L20`; buffering and
-eviction are implemented in `backend/src/runs/turn-stream.ts:L54-L140`. The worker publishes into
-it (`backend/src/worker.ts:L911-L929`), and the thread SSE subscribes per run
-(`backend/src/runs/routes.ts:L1048-L1070`). The frontend batches frames per animation frame
-(`frontend/components/chat/use-thread-stream.ts:L200-L247`) and clears transient answer/reasoning
-on durable settlement (`frontend/components/chat/thread-store.ts:L327-L331`).
+The transient contract is defined in `backend/src/runs/turn-stream.ts:L1-L22`; buffering and
+eviction are implemented in `backend/src/runs/turn-stream.ts:L55-L135`. The worker publishes into
+it (`backend/src/worker.ts:L599-L606`), and the thread SSE subscribes per run
+(`backend/src/runs/routes.ts:L714-L737`). The frontend batches frames per animation frame
+(`frontend/components/chat/use-thread-stream.ts:L321-L375`) and clears transient answer/reasoning
+on durable settlement (`frontend/components/chat/thread-store.ts:L272-L285`).
 
 The thread SSE route is authorized from the root run, derives the thread server-side, and
 multiplexes snapshot, run, step, delta, native, canonical, canonical-complete, and done frames
-(`backend/src/runs/routes.ts:L954-L1000`). Its in-memory queue is bounded; overflow closes the
+(`backend/src/runs/routes.ts:L660-L679`, `backend/src/runs/routes.ts:L824-L898`). Its in-memory queue is bounded; overflow closes the
 connection so the client can reconnect to a fresh durable snapshot
-(`backend/src/runs/routes.ts:L1035-L1046`).
+(`backend/src/runs/routes.ts:L701-L708`).
 
 Raw provider events persist before native publication
-(`backend/src/runs/provider-events.ts:L119-L156`). Canonicalization drains in-flight capture,
+(`backend/src/runs/provider-events.ts:L457-L485`). Canonicalization drains in-flight capture,
 computes a source watermark, replaces the run's canonical rows transactionally, and publishes
-after commit (`backend/src/runs/canonicalization-outbox.ts:L160-L202`).
+after commit (`backend/src/runs/canonicalization-outbox.ts:L132-L158`,
+`backend/src/runs/canonicalization-outbox.ts:L171-L199`,
+`backend/src/runs/canonicalization-outbox.ts:L210-L228`).
 
 ## 5. Terminal-path matrix
 
@@ -144,65 +158,72 @@ pre-execution or legacy paths deliberately update terminal state without it.
 | Legacy/inconsistent non-terminal run with no active command at boot | direct bulk SQL update in `failCommandlessStaleRuns` | Marks the orphan failed. It bypasses `finalizeRun` and its side-effect outboxes. |
 
 Evidence: normal finalization transaction and post-commit signal
-(`backend/src/runs/finalize.ts:L140-L174`, `backend/src/runs/finalize.ts:L176-L276`); worker
-settle/pump (`backend/src/worker.ts:L245-L254`, `backend/src/worker.ts:L548-L562`); queued cancel
-(`backend/src/commands/cancel.ts:L64-L123`); invalid admission
-(`backend/src/fleet/admission.ts:L93-L100`, `backend/src/fleet/pump.ts:L22-L32`); commandless
-recovery (`backend/src/commands/dispatch.ts:L145-L160`, `backend/src/runs/recovery.ts:L114-L119`).
+(`backend/src/runs/finalize.ts:L431-L451`, `backend/src/runs/finalize.ts:L464-L728`); worker
+settle/pump (`backend/src/worker.ts:L129-L138`); queued cancel
+(`backend/src/commands/cancel.ts:L120-L180`); invalid admission
+(`backend/src/fleet/admission.ts:L97-L100`, `backend/src/fleet/pump.ts:L22-L32`); commandless
+recovery (`backend/src/commands/dispatch.ts:L180-L195`, `backend/src/runs/recovery.ts:L175-L189`).
 
 `completeRun` itself is a guarded status update: only `queued` or `running` can transition, so the
-first terminal writer wins (`backend/src/runs/repo.ts:L638-L665`).
+first terminal writer wins (`backend/src/runs/run-state.ts:L80-L94`).
 
 ## 6. Sandboxes, fleet, and recovery
 
 `SandboxProvider` is provider-neutral, with Daytona, Cube and Box implementations shipped as plugin packages (`packages/sandbox-*`) behind the registry in `backend/src/sandboxes/plugins.ts`
-(`packages/sandbox-contract/src/index.ts:L14-L20`, `packages/sandbox-contract/src/index.ts:L174-L185`).
+(`packages/sandbox-contract/src/index.ts:L14-L20`, `packages/sandbox-contract/src/index.ts:L240-L276`).
 The code default is Daytona when `SANDBOX_PROVIDER` is unset
-(`backend/src/sandboxes/provider.ts:L24-L28`); the checked-in Hetzner production configuration
-selects Cube (`infra/self-host/configure-host.sh:L247-L259`).
+(`backend/src/sandboxes/provider.ts:L47-L54`); the checked-in Compose example uses Daytona and
+documents Cube as an external option (`deploy/compose/env.example:L49-L60`,
+`deploy/compose/env.example:L103-L107`).
 
 Capacity is represented by one optional admission row per run and a history of leases, with at
-most one active/reclaiming lease per run (`backend/src/db/schema/fleet.ts:L59-L105`,
-`backend/src/db/schema/fleet.ts:L107-L155`). The reconciler refreshes inventory, synchronizes
+most one active/reclaiming lease per run (`backend/src/db/schema/fleet.ts:L59-L108`,
+`backend/src/db/schema/fleet.ts:L110-L160`). The reconciler refreshes inventory, synchronizes
 admissions, heartbeats live leases, and reclaims expired leases
-(`backend/src/fleet/reconciler.ts:L108-L120`).
+(`backend/src/fleet/reconciler.ts:L240-L287`).
 
 Run recovery and fleet reconciliation are distinct. Boot recovers dispatched commands and may
-adopt, park, or fail their native sessions (`backend/src/runs/recovery.ts:L130-L210`); the fleet
+adopt, park, or fail their native sessions (`backend/src/runs/recovery.ts:L163-L189`,
+`backend/src/runs/recovery.ts:L221-L375`); the fleet
 reconciler owns capacity and expired sandbox leases.
 
 ## 7. Knowledge gateway and production secret boundary
 
 Sandboxed engines call the separate knowledge/provider gateway with a short-lived HMAC capability.
 The token carries org, user, thread, run, scope, and expiry; invalid or expired tokens fail closed
-(`backend/src/knowledge/gateway/token.ts:L23-L48`, `backend/src/knowledge/gateway/token.ts:L99-L145`).
+(`backend/src/knowledge/gateway/token.ts:L23-L48`, `backend/src/knowledge/gateway/token.ts:L100-L148`).
 The gateway re-resolves exactly one currently-running authorized row before a tool call
-(`backend/src/knowledge/gateway/run-authorization.ts:L15-L27`,
-`backend/src/knowledge/gateway/run-authorization.ts:L40-L76`).
+(`backend/src/knowledge/gateway/run-authorization.ts:L15-L30`,
+`backend/src/knowledge/gateway/run-authorization.ts:L33-L77`).
 
 Production sandbox secret delivery is **gateway-only**, not dotenv injection:
 
 - `sandboxSecretMode` forbids compatibility mode outside development and otherwise defaults
-  production to `gateway_only` (`backend/src/secrets/inject.ts:L128-L144`).
+  production to `gateway_only` (`backend/src/secrets/inject.ts:L137-L153`).
 - In gateway-only mode decrypted values remain only as in-memory redaction values; the composed
-  sandbox env, file list, and exposed names are empty (`backend/src/secrets/inject.ts:L238-L263`).
+  sandbox env, file list, and exposed names are empty (`backend/src/secrets/inject.ts:L253-L272`).
 - Gateway-only materialization is a no-op, so it does not touch sandbox env, rc files, or the
-  protected secret directory (`backend/src/secrets/inject.ts:L470-L480`).
+  protected secret directory (`backend/src/secrets/inject.ts:L479-L489`).
 - Provider credentials are always withheld from untrusted sandboxes; trusted gateway tools or the
-  provider gateway resolve them server-side (`backend/src/secrets/inject.ts:L159-L184`).
-- The checked-in host configuration explicitly sets `SANDBOX_SECRET_MODE=gateway_only` and writes
-  a separate root-owned gateway environment (`infra/self-host/configure-host.sh:L222-L243`,
-  `infra/self-host/configure-host.sh:L296-L305`).
+  provider gateway resolve them server-side (`backend/src/secrets/inject.ts:L168-L193`,
+  `backend/src/engines/sandbox-turn-preparation.ts:L80-L90`).
+- The checked-in Compose example documents the separate provider gateway wiring
+  (`deploy/compose/env.example:L28-L48`). Gateway-only is the code default when development mode is
+  off: by default under `NODE_ENV=production`, or explicitly with `USEAGENT_DEV_MODE=false`
+  (`backend/src/security/runtime-secrets.ts:L5-L11`). Production sets this in Compose and the backend
+  image, while the self-host script sets both values (`compose.prod.yaml:L24-L29`,
+  `Dockerfile.backend:L139-L142`, `infra/self-host/deploy-app.sh:L26-L34`,
+  `infra/self-host/deploy-app.sh:L118-L129`).
 
 Development compatibility mode is a separate, dev-only path that can write non-provider org
 secrets as `0600` files under a `0700` directory
-(`backend/src/secrets/inject.ts:L382-L467`). It must not be described as the production boundary.
+(`backend/src/secrets/inject.ts:L399-L476`). It must not be described as the production boundary.
 
 ## 8. Core data model
 
-The Drizzle schema contains 44 tables: 21 domain files re-exported by
-`backend/src/db/schema.ts:L1-L28`, plus Better Auth tables in
-`backend/src/db/auth-schema.ts:L11-L136`. The central relations and nullability are:
+The Drizzle schema contains 74 tables: 37 domain files re-exported by
+`backend/src/db/schema.ts:L1-L44`, plus Better Auth tables in
+`backend/src/db/auth-schema.ts:L11-L139`. The central relations and nullability are:
 
 ```mermaid
 erDiagram
@@ -219,32 +240,32 @@ erDiagram
   runs ||--o{ artifacts : "required runId"
 ```
 
-Required FKs: steps (`backend/src/db/schema/runs.ts:L146-L162`), provider events
+Required FKs: steps (`backend/src/db/schema/runs.ts:L200-L217`), provider events
 (`backend/src/db/schema/provider-events.ts:L11-L37`), canonical events
-(`backend/src/db/schema/canonical.ts:L29-L51`), leases
-(`backend/src/db/schema/fleet.ts:L107-L113`), and artifacts
-(`backend/src/db/schema/artifacts.ts:L25-L54`). Optional relations: canonicalization outbox rows
-exist only after eligible finalization (`backend/src/db/schema/canonical.ts:L67-L83`); command
+(`backend/src/db/schema/canonical.ts:L30-L53`), leases
+(`backend/src/db/schema/fleet.ts:L110-L116`), and artifacts
+(`backend/src/db/schema/artifacts.ts:L25-L55`). Optional relations: canonicalization outbox rows
+exist only after eligible finalization (`backend/src/runs/finalize.ts:L636-L644`); command
 `runId` is nullable (`backend/src/db/schema/commands.ts:L16-L29`); admission rows can be absent for
 legacy/direct creates (`backend/src/fleet/admission.ts:L36-L50`); `parentRunId` and `projectId` are
-nullable (`backend/src/db/schema/runs.ts:L42-L59`); task `projectId` is nullable
+nullable (`backend/src/db/schema/runs.ts:L47-L70`); task `projectId` is nullable
 (`backend/src/db/schema/tasks.ts:L24-L33`).
 
 Projects are first-class. Runs and tasks carry nullable FKs to `projects.id`, while legacy repo and
 project-key strings remain compatibility/grouping metadata
-(`backend/src/db/schema/runs.ts:L42-L46`, `backend/src/db/schema/tasks.ts:L24-L33`).
+(`backend/src/db/schema/runs.ts:L47-L70`, `backend/src/db/schema/tasks.ts:L24-L33`).
 
 ## 9. Engine capabilities
 
 The UI capability map is computed, not a static provider promise. `sessionCapabilities` derives
 features from the canonical engine plus provisioned resources and runtime orchestration
 (`backend/src/engines/capabilities.ts:L25-L66`). Legacy aliases normalize `daytona` to `opencode`
-and `claude-sdk` to `claude` (`backend/src/engines/engine-alias.ts:L1-L12`). Tests enumerate the
-current capability values (`backend/src/engines/capabilities.test.ts:L1-L76`).
+and `claude-sdk` to `claude` (`backend/src/engines/engine-alias.ts:L1-L17`). Tests enumerate the
+current capability values (`backend/src/engines/capabilities.test.ts:L1-L118`).
 
 Do not infer live provider readiness from this map. New work also passes the engine/model readiness
-gate at acceptance and again at worker dispatch (`backend/src/commands/service.ts:L134-L147`,
-`backend/src/worker.ts:L809-L823`).
+gate at acceptance and again at worker dispatch (`backend/src/commands/service.ts:L366-L402`,
+`backend/src/worker.ts:L502-L510`).
 
 ### Native-harness release evidence
 
@@ -278,16 +299,16 @@ No package has a license of its own: there is no AGPL-core/Apache-packages split
 
 - The backend is deployed as one process per database. The process-local delta/native/canonical
   fan-out and provider-event drain barrier are why multi-replica realtime is not currently claimed;
-  production can require the boot advisory lock (`backend/src/db/single-backend.ts:L31-L43`,
+  production can require the boot advisory lock (`backend/src/db/single-backend.ts:L32-L50`,
   `backend/src/db/single-backend.ts:L52-L88`).
 - Persist-before-publish holds for raw provider events and canonical delivery
-  (`backend/src/runs/provider-events.ts:L147-L156`,
-  `backend/src/runs/canonicalization-outbox.ts:L186-L202`). It does **not** make `turnStream`
+  (`backend/src/runs/provider-events.ts:L457-L485`,
+  `backend/src/runs/canonicalization-outbox.ts:L219-L228`). It does **not** make `turnStream`
   durable; that lane is intentionally ephemeral.
 - Migration ordering is journal-driven. The boot path applies Drizzle migrations before recovery
-  (`backend/src/index.ts:L99-L109`); new migrations must follow the repository's journal ordering.
+  (`backend/src/index.ts:L160-L188`); new migrations must follow the repository's journal ordering.
 
 ---
 
-Verified against `origin/main` base commit **`35ab7cd3`**. No external or generated architecture
+Verified against `origin/main` base commit **`f79222ca`**. No external or generated architecture
 artifact is required for the links in this document to resolve.

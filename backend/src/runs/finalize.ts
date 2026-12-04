@@ -31,7 +31,8 @@ import {
   slackArtifactDeliveryIdempotencyKey,
 } from "../slack/outbox";
 import { chunkSlackText } from "../slack/chunk";
-import { codePointCut, composeStreamClosing, STREAM_NARRATION_CAP } from "../slack/streaming";
+import { composeStreamClosing, STREAM_NARRATION_CAP } from "../slack/streaming";
+import { codePointCut } from "../util/truncate";
 import { turnStream } from "./turn-stream";
 import { findScheduleForRun, settleFiring } from "../schedules/repo";
 import { publishRunLifecycleChange } from "./org-signals";

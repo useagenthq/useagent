@@ -318,6 +318,43 @@ describe("Codex app-server JSON-RPC transport", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  test("an error answer fails only its own request, not the status read sharing the client", async () => {
+    const root = await mkdtemp(join(tmpdir(), "useagent-codex-pool-"));
+    const child = new FakeAppServerProcess();
+    const pool = new ManagedCodexAppServerClientPool(
+      (input) => new CodexAppServerRpcClient({ ...input, spawnAppServer: () => child.asChild() }),
+      () => join(root, "scoped-home"),
+    );
+    const broker = createManagedCodexChatGptBroker(pool);
+    const scope = { orgId: "org-settings", userId: "user-signed-out" };
+
+    try {
+      const client = await pool.get(scope);
+      await initialize(child);
+
+      // Settings asks for the status and the usage limits at once, on this one client.
+      const status = broker.readStatus({ scope });
+      const limits = broker.readLimits({ scope });
+      await Bun.sleep(0);
+      const idOf = (method: string) => child.messages().find((message) => message.method === method)?.id;
+      const statusId = idOf("account/read");
+      const limitsId = idOf("account/rateLimits/read");
+      expect([typeof statusId, typeof limitsId]).toEqual(["number", "number"]);
+
+      // A signed-out app server refuses the limits read first, then answers the status read.
+      child.send(`{"id":${limitsId},"error":{"code":-32600,"message":"codex account authentication required to read rate limits"}}\n`);
+      await expect(limits).resolves.toBeNull();
+      child.send(`{"id":${statusId},"result":{"account":null,"requiresOpenaiAuth":true}}\n`);
+
+      await expect(status).resolves.toEqual({ account: null, requiresOpenaiAuth: true });
+      expect(child.kill).not.toHaveBeenCalled();
+      expect(await pool.get(scope)).toBe(client);
+      client.close();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   test("rejects pending requests when the child exits", async () => {
     const child = new FakeAppServerProcess();
     const onClose = mock(() => undefined);

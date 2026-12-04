@@ -1,6 +1,7 @@
 import { and, asc, eq } from "drizzle-orm";
 import { db, type Executor } from "../db/client";
 import { projects } from "../db/schema";
+import { isUuid } from "../util/uuid";
 
 export type ProjectRecord = typeof projects.$inferSelect;
 
@@ -77,6 +78,7 @@ export async function getProjectForOrg(
   id: string,
   exec: Executor = db,
 ): Promise<ProjectRecord | null> {
+  if (!isUuid(id)) return null;
   const [row] = await exec
     .select()
     .from(projects)

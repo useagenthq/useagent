@@ -3,8 +3,9 @@
  *
  * Extends the repo's test-as-enforcement idiom (see
  * packages/agent-*\/test/import-boundary.test.ts) with a file-size ratchet for
- * backend/src and a dependency-law test. Each ratchet snapshots current debt and
- * fails only on NEW debt, so it is green on the tree it ships with. This runs in
+ * backend/src and a dependency-law test (which also holds every package's
+ * typecheck to the root's pinned TypeScript). Each ratchet snapshots current debt
+ * and fails only on NEW debt, so it is green on the tree it ships with. This runs in
  * the existing `backend -> bun run test` CI job (no filter, so it is picked up
  * automatically); it is pure fs work and needs no database.
  */
@@ -66,8 +67,6 @@ function lineCount(text: string): number {
 // only SHRINK; new files get no baseline and are capped at 800. Test files are
 // out of scope (they grow with fixtures and cases).
 const BACKEND_SIZE_BASELINE: Record<string, number> = {
-  // Read-only and windowed thread routes live in runs/read-routes.ts.
-  "runs/routes.ts": 1009,
   "memory/team-memory.ts": 1005,
   // Scripted mock execution and worker events live in focused worker modules.
 };
@@ -175,6 +174,46 @@ describe("dependency law", () => {
       }`,
     );
     if (violations.length) console.log("[dep-law] package importing backend/frontend:\n" + violations.join("\n"));
+    expect(violations).toEqual([]);
+  });
+
+  test("every package typecheck runs the root's pinned TypeScript", () => {
+    const rootTypecheckPath = join(REPO_ROOT, "scripts", "typecheck.ts");
+    if (!existsSync(rootTypecheckPath)) throw new Error(`root typecheck script is missing: ${rootTypecheckPath}`);
+    const rootTypecheck = readFileSync(rootTypecheckPath, "utf8");
+    const versions = [...rootTypecheck.matchAll(/\btypescript@([0-9]+\.[0-9]+\.[0-9]+)\b/g)].map(
+      (match) => match[1]!,
+    );
+    expect(versions.length).toBeGreaterThanOrEqual(1);
+    expect(new Set(versions).size).toBe(1);
+
+    const version = versions[0]!;
+    expect(version).toBe("5.9.3");
+    const expected = `bunx -p typescript@${version} tsc --noEmit`;
+
+    const backendPackageJsonPath = join(BACKEND_ROOT, "package.json");
+    if (!existsSync(backendPackageJsonPath)) {
+      throw new Error(`backend package.json is missing: ${backendPackageJsonPath}`);
+    }
+    const backendPackageJson = JSON.parse(readFileSync(backendPackageJsonPath, "utf8"));
+    if (backendPackageJson.scripts?.typecheck !== undefined) {
+      expect(backendPackageJson.scripts.typecheck).toBe(expected);
+    }
+
+    if (!existsSync(PACKAGES_DIR)) throw new Error(`packages directory is missing: ${PACKAGES_DIR}`);
+    const violations: string[] = [];
+    let packagesRead = 0;
+    for (const pkg of readdirSync(PACKAGES_DIR, { withFileTypes: true })) {
+      if (!pkg.isDirectory()) continue;
+      const packageJsonPath = join(PACKAGES_DIR, pkg.name, "package.json");
+      if (!existsSync(packageJsonPath)) continue;
+      const packageJson = JSON.parse(readFileSync(packageJsonPath, "utf8"));
+      packagesRead++;
+      if (packageJson.scripts?.typecheck !== expected) {
+        violations.push(`${packageJson.name ?? pkg.name}: ${packageJson.scripts?.typecheck}`);
+      }
+    }
+    expect(packagesRead).toBeGreaterThanOrEqual(13);
     expect(violations).toEqual([]);
   });
 });

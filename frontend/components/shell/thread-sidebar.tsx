@@ -43,7 +43,7 @@ function CollapsedThreads() {
           return (
             <SidebarMenuItem key={run.id} className="w-8">
               <SidebarMenuButton
-                className="justify-center rounded-2lg text-text-secondary hover:bg-background-secondary-hover hover:text-text-primary"
+                className="justify-center rounded-2lg text-text-secondary outline-hidden hover:bg-background-secondary-hover hover:text-text-primary focus-visible:bg-background-secondary-hover focus-visible:text-text-primary focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-border-focus-ring"
                 isActive={pathname === href}
                 render={
                   <Link

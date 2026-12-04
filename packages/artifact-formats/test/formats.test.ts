@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setSystemTime, test } from "bun:test";
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
 import PptxGenJS from "pptxgenjs";
@@ -27,6 +27,156 @@ import {
   UnsupportedPdfUnicodeError,
   XLSX_CONTENT_TYPE,
 } from "../src";
+
+function pptxTextShape(options: {
+  readonly id: number;
+  readonly name: string;
+  readonly text: string;
+  readonly type?: string;
+  readonly idx?: string;
+  readonly xfrm?: string;
+  readonly field?: boolean;
+}): string {
+  const placeholder = options.type || options.idx
+    ? `<p:nvPr><p:ph${options.type ? ` type="${options.type}"` : ""}${options.idx ? ` idx="${options.idx}"` : ""}/></p:nvPr>`
+    : "<p:nvPr/>";
+  return `<p:sp><p:nvSpPr><p:cNvPr id="${options.id}" name="${options.name}"/><p:cNvSpPr/>${placeholder}</p:nvSpPr>` +
+    `<p:spPr>${options.xfrm ?? ""}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr>` +
+    `<p:txBody><a:bodyPr/><a:lstStyle/><a:p>${options.field ? `<a:fld id="{field-${options.id}}" type="slidenum"><a:rPr lang="en-US"/><a:t>${options.text}</a:t></a:fld>` : `<a:r><a:rPr lang="en-US"/><a:t>${options.text}</a:t></a:r>`}</a:p></p:txBody></p:sp>`;
+}
+
+async function placeholderDeckFixture(): Promise<Uint8Array> {
+  const pptx = new PptxGenJS();
+  pptx.defineLayout({ name: "DECK", width: 10, height: 5.625 });
+  pptx.layout = "DECK";
+  pptx.addSlide().addText("Fixture seed", { x: 1, y: 1, w: 2, h: 1 });
+  const written = await pptx.write({ outputType: "nodebuffer" });
+  const zip = await JSZip.loadAsync(written);
+
+  const inheritedGeometry = '<a:xfrm><a:off x="914400" y="514350"/><a:ext cx="7315200" cy="1028700"/></a:xfrm>';
+  const typeGeometry = '<a:xfrm><a:off x="1828800" y="1543050"/><a:ext cx="5486400" cy="2057400"/></a:xfrm>';
+  const masterGeometry = '<a:xfrm><a:off x="1371600" y="2057400"/><a:ext cx="6400800" cy="1543050"/></a:xfrm>';
+  const unchangedGeometry = '<a:xfrm><a:off x="457200" y="257175"/><a:ext cx="1828800" cy="514350"/></a:xfrm>';
+  const slideOffsetOnly = '<a:xfrm><a:off x="2743200" y="1028700"/></a:xfrm>';
+  const layoutExtentOnly = '<a:xfrm><a:ext cx="3657600" cy="514350"/></a:xfrm>';
+
+  zip.file("ppt/slides/slide1.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+    <p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>
+      ${pptxTextShape({ id: 2, name: "Title", text: "Inherited title", type: "title", idx: "1" })}
+      ${pptxTextShape({ id: 3, name: "Body", text: "Inherited body", type: "body", idx: "2" })}
+      ${pptxTextShape({ id: 4, name: "Subtitle", text: "Master subtitle", type: "subTitle", idx: "3" })}
+      ${pptxTextShape({ id: 5, name: "Default body", text: "Default body text", type: "body", idx: "4" })}
+      ${pptxTextShape({ id: 6, name: "Plain text", text: "Plain shape", xfrm: unchangedGeometry })}
+      ${pptxTextShape({ id: 7, name: "Partial geometry", text: "Partial placeholder", type: "obj", idx: "5", xfrm: slideOffsetOnly })}
+      ${pptxTextShape({ id: 8, name: "Centered title", text: "Centered title text", type: "ctrTitle", idx: "6" })}
+      ${pptxTextShape({ id: 9, name: "Placed placeholder", text: "Placed placeholder text", type: "body", idx: "7", xfrm: unchangedGeometry })}
+    </p:spTree></p:cSld></p:sld>`);
+  zip.file("ppt/slides/_rels/slide1.xml.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+    <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/></Relationships>`);
+  zip.file("ppt/slideLayouts/slideLayout1.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+    <p:sldLayout xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>
+      ${pptxTextShape({ id: 2, name: "Index match", text: "Click to add index prompt", type: "body", idx: "1", xfrm: inheritedGeometry })}
+      ${pptxTextShape({ id: 3, name: "Type match", text: "Click to add title", type: "title", idx: "10", xfrm: typeGeometry })}
+      ${pptxTextShape({ id: 4, name: "Master fallback", text: "Click to add subtitle", type: "subTitle", idx: "3" })}
+      ${pptxTextShape({ id: 5, name: "Default fallback", text: "Click to add text", type: "body", idx: "4" })}
+      ${pptxTextShape({ id: 6, name: "Partial fallback", text: "Click to add object", type: "obj", idx: "5", xfrm: layoutExtentOnly })}
+    </p:spTree></p:cSld></p:sldLayout>`);
+  zip.file("ppt/slideLayouts/_rels/slideLayout1.xml.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+    <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="../slideMasters/slideMaster1.xml"/></Relationships>`);
+  zip.file("ppt/slideMasters/slideMaster1.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+    <p:sldMaster xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>
+      ${pptxTextShape({ id: 2, name: "Master subtitle", text: "Click to add master subtitle", type: "subTitle", idx: "30", xfrm: masterGeometry })}
+      ${pptxTextShape({ id: 3, name: "Master default", text: "Click to add master text", type: "body", idx: "4" })}
+    </p:spTree></p:cSld></p:sldMaster>`);
+
+  expect(zip.file("ppt/slides/slide1.xml")).not.toBeNull();
+  expect(zip.file("ppt/slideLayouts/slideLayout1.xml")).not.toBeNull();
+  expect(zip.file("ppt/slideMasters/slideMaster1.xml")).not.toBeNull();
+  return zip.generateAsync({ type: "uint8array" });
+}
+
+async function placeholderRevisionDeckFixture(): Promise<Uint8Array> {
+  const pptx = new PptxGenJS();
+  pptx.defineLayout({ name: "DECK", width: 10, height: 5.625 });
+  pptx.layout = "DECK";
+  pptx.addSlide().addText("Fixture seed", { x: 1, y: 1, w: 2, h: 1 });
+  const written = await pptx.write({ outputType: "nodebuffer" });
+  const zip = await JSZip.loadAsync(written);
+
+  const masterBodyGeometry = '<a:xfrm><a:off x="1828800" y="1028700"/><a:ext cx="5486400" cy="1543050"/></a:xfrm>';
+  const footerGeometry = '<a:xfrm><a:off x="457200" y="257175"/><a:ext cx="1828800" cy="514350"/></a:xfrm>';
+  const slideNumberGeometry = '<a:xfrm><a:off x="7315200" y="4629150"/><a:ext cx="914400" cy="257175"/></a:xfrm>';
+  const ownSlideNumberGeometry = '<a:xfrm><a:off x="457200" y="257175"/><a:ext cx="1828800" cy="514350"/></a:xfrm>';
+  const slideOffsetOnly = '<a:xfrm><a:off x="2743200" y="1028700"/></a:xfrm>';
+
+  const slideXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+    <p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>
+      ${pptxTextShape({ id: 2, name: "Offset only", text: "Offset only default", type: "body", idx: "99", xfrm: slideOffsetOnly })}
+      ${pptxTextShape({ id: 3, name: "Object master body", text: "Object master body", idx: "7" })}
+      ${pptxTextShape({ id: 4, name: "Subtitle master body", text: "Subtitle master body", type: "subTitle", idx: "8" })}
+      ${pptxTextShape({ id: 5, name: "Subtitle avoids footer", text: "Subtitle avoids footer", type: "subTitle", idx: "3" })}
+      ${pptxTextShape({ id: 6, name: "Inherited slide number", text: "3", type: "sldNum", idx: "4", field: true })}
+      ${pptxTextShape({ id: 7, name: "Own slide number", text: "4", type: "sldNum", idx: "5", xfrm: ownSlideNumberGeometry, field: true })}
+      ${pptxTextShape({ id: 8, name: "Ambiguous object", text: "Ambiguous object default", type: "obj", idx: "404" })}
+    </p:spTree></p:cSld></p:sld>`;
+  const slideRels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+    <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/></Relationships>`;
+  zip.file("ppt/slides/slide1.xml", slideXml);
+  zip.file("ppt/slides/_rels/slide1.xml.rels", slideRels);
+  zip.file("ppt/slideLayouts/slideLayout1.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+    <p:sldLayout xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>
+      ${pptxTextShape({ id: 2, name: "First object", text: "Object prompt", idx: "7" })}
+      ${pptxTextShape({ id: 3, name: "Second object", text: "Second object prompt", type: "obj", idx: "70" })}
+      ${pptxTextShape({ id: 4, name: "Subtitle", text: "Subtitle prompt", type: "subTitle", idx: "8" })}
+      ${pptxTextShape({ id: 5, name: "Same index subtitle", text: "Same index prompt", type: "subTitle", idx: "3" })}
+      ${pptxTextShape({ id: 6, name: "Slide number", text: "Slide number prompt", type: "sldNum", idx: "4", xfrm: slideNumberGeometry })}
+    </p:spTree></p:cSld></p:sldLayout>`);
+  zip.file("ppt/slideLayouts/_rels/slideLayout1.xml.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+    <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="../slideMasters/slideMaster1.xml"/></Relationships>`);
+  zip.file("ppt/slideMasters/slideMaster1.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+    <p:sldMaster xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>
+      ${pptxTextShape({ id: 2, name: "Master body", text: "Master body prompt", type: "body", idx: "200", xfrm: masterBodyGeometry })}
+      ${pptxTextShape({ id: 3, name: "Master footer", text: "Master footer prompt", type: "ftr", idx: "3", xfrm: footerGeometry })}
+    </p:spTree></p:cSld></p:sldMaster>`);
+
+  expect(zip.file("ppt/slides/slide1.xml")).not.toBeNull();
+  expect(zip.file("ppt/slideLayouts/slideLayout1.xml")).not.toBeNull();
+  expect(zip.file("ppt/slideMasters/slideMaster1.xml")).not.toBeNull();
+  return zip.generateAsync({ type: "uint8array" });
+}
+
+async function withZipStringReadSpy<T>(
+  partPath: string,
+  onRead: (readCount: number) => void | never,
+  run: () => Promise<T>,
+): Promise<T> {
+  type ZipFileMethod = (this: JSZip, ...args: unknown[]) => unknown;
+  const prototype = JSZip.prototype as unknown as { file: ZipFileMethod };
+  const originalFile = prototype.file;
+  const wrappedEntries = new WeakSet<object>();
+  let readCount = 0;
+  prototype.file = function (this: JSZip, ...args: unknown[]): unknown {
+    const result = originalFile.apply(this, args);
+    if (args.length !== 1 || args[0] !== partPath || !result) return result;
+    const entry = result as { async: (type: string) => Promise<unknown> };
+    if (wrappedEntries.has(entry)) return entry;
+    wrappedEntries.add(entry);
+    const originalAsync = entry.async.bind(entry);
+    entry.async = async (type: string): Promise<unknown> => {
+      if (type === "string") {
+        readCount += 1;
+        onRead(readCount);
+      }
+      return originalAsync(type);
+    };
+    return entry;
+  };
+  try {
+    return await run();
+  } finally {
+    prototype.file = originalFile;
+  }
+}
 
 describe("artifact native formats", () => {
   test("renders and extracts DOCX text", async () => {
@@ -147,6 +297,101 @@ describe("artifact native formats", () => {
     const summary = reloaded.getWorksheet("Summary")!;
     expect(summary.getCell("A1").formula).toBe("'Q1_Q2'!A1 + 'Budget_ 2026'!A1 + Summary!B1");
     expect(summary.getCell("A2").formula).toBe("IF('PLAN (2)'!A1 > 0, \"Q1/Q2!A1\", 'PLAN (2)'!A1)");
+  });
+
+  test("exports AVG formulas as Excel AVERAGE formulas without changing literals or sheet names", async () => {
+    const workbook: Workbook = {
+      schemaVersion: 2,
+      activeSheetId: "summary",
+      sheets: [
+        {
+          id: "summary",
+          name: "Summary",
+          rowCount: 3,
+          colCount: 2,
+          cells: {
+            A1: { v: 2 },
+            A2: { v: 4 },
+            B1: { v: 3, f: "=aVg \t(A1:A2)" },
+            B2: { v: "AVG(A1:A2)", f: "='AVG'!A1 + AVG!A1 + AVG(A1:A2) + \"AVG(A1:A2)\"" },
+            B3: { v: 6, f: "=SUM \t(A1:A2)" },
+          },
+        },
+        { id: "avg", name: "AVG", rowCount: 1, colCount: 1, cells: { A1: { v: 1 } } },
+      ],
+    };
+
+    const output = await renderArtifactExport({ workbook }, "xlsx");
+    const reloaded = new ExcelJS.Workbook();
+    const buffer = Buffer.from(output.bytes);
+    const bytes = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
+    await reloaded.xlsx.load(bytes as unknown as Parameters<typeof reloaded.xlsx.load>[0]);
+
+    const summary = reloaded.getWorksheet("Summary")!;
+    expect(summary.getCell("B1").formula).toBe("AVERAGE(A1:A2)");
+    expect(summary.getCell("B2").formula).toBe("'AVG'!A1 + AVG!A1 + AVERAGE(A1:A2) + \"AVG(A1:A2)\"");
+    expect(summary.getCell("B3").formula).toBe("SUM \t(A1:A2)");
+  });
+
+  test("exports percent cells with Excel formats that match the app display", async () => {
+    const percent = { numFmt: "percent" as const };
+    const workbook: Workbook = {
+      schemaVersion: 2,
+      activeSheetId: "sheet-1",
+      sheets: [{
+        id: "sheet-1",
+        name: "Percents",
+        rowCount: 14,
+        colCount: 1,
+        cells: {
+          A1: { v: 0.5, fmt: percent },
+          A2: { v: 0.555, fmt: percent },
+          A3: { v: 0.5555, fmt: percent },
+          A4: { v: 0.29, fmt: percent },
+          A5: { v: -0.5, fmt: percent },
+          A6: { v: "-0.555", fmt: percent },
+          A7: { v: 0.5, f: "=0.555", fmt: percent },
+          A8: { v: "", f: "=1/2", fmt: percent },
+          A9: { v: "0.555", f: "=0.5555", fmt: percent },
+          A10: { v: 0.5, f: '=\"not a number\"', fmt: percent },
+          A11: { v: 0.5, f: "=1/0", fmt: percent },
+          A12: { v: "not a number", fmt: percent },
+          A13: { v: "#DIV/0!", fmt: percent },
+          A14: { v: "1e400", fmt: percent },
+        },
+      }],
+    };
+
+    const output = await renderArtifactExport({ workbook }, "xlsx");
+    const reloaded = new ExcelJS.Workbook();
+    const buffer = Buffer.from(output.bytes);
+    const bytes = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
+    await reloaded.xlsx.load(bytes as unknown as Parameters<typeof reloaded.xlsx.load>[0]);
+
+    const sheet = reloaded.getWorksheet("Percents")!;
+    expect(sheet.getCell("A1").numFmt).toBe("0%");
+    expect(sheet.getCell("A2").numFmt).toBe("0.0%");
+    expect(sheet.getCell("A3").numFmt).toBe("0.00%");
+    expect(sheet.getCell("A4").numFmt).toBe("0%");
+    expect(sheet.getCell("A5").numFmt).toBe("0%");
+    expect(sheet.getCell("A6").value).toBe(-0.555);
+    expect(sheet.getCell("A6").numFmt).toBe("0.0%");
+    expect(sheet.getCell("A7").result).toBe(0.5);
+    expect(sheet.getCell("A7").numFmt).toBe("0.0%");
+    expect(sheet.getCell("A8").result).toBeUndefined();
+    expect(sheet.getCell("A8").numFmt).toBe("0%");
+    expect(sheet.getCell("A9").result).toBe(0.555);
+    expect(sheet.getCell("A9").numFmt).toBe("0.00%");
+    expect(sheet.getCell("A10").result).toBe(0.5);
+    expect(sheet.getCell("A10").numFmt).toBe("0.00%");
+    expect(sheet.getCell("A11").result).toBe(0.5);
+    expect(sheet.getCell("A11").numFmt).toBe("0.00%");
+    expect(sheet.getCell("A12").value).toBe("not a number");
+    expect(sheet.getCell("A12").numFmt).toBe("0.00%");
+    expect(sheet.getCell("A13").value).toBe("#DIV/0!");
+    expect(sheet.getCell("A13").numFmt).toBe("0.00%");
+    expect(sheet.getCell("A14").value).toBe("1e400");
+    expect(sheet.getCell("A14").numFmt).toBe("0.00%");
   });
 
   test("keeps exported sheet names within 31 characters, unique and free of edge apostrophes", async () => {
@@ -320,6 +565,22 @@ describe("artifact native formats", () => {
     // Every page's drawn marker text survives the copy, none is lost.
     const streams = await decodedPdfStreams(reordered);
     for (const marker of ["<5031>", "<5032>", "<5033>"]) expect(streams).toContain(marker);
+  });
+
+  test("writes the same PDF bytes whatever the clock says", async () => {
+    const fixture = await threePageFixture();
+    const at = async (time: string) => {
+      setSystemTime(new Date(time));
+      try {
+        return {
+          edited: await applyPdfPageOperation(fixture, { type: "reorder", order: [2, 0, 1] }),
+          exported: (await renderArtifactExport({ pdfText: "page one" }, "pdf")).bytes,
+        };
+      } finally {
+        setSystemTime();
+      }
+    };
+    expect(await at("2026-10-16T00:00:00Z")).toEqual(await at("2027-01-01T12:34:56Z"));
   });
 
   test("deletes PDF pages, keeping count and remaining order", async () => {
@@ -504,6 +765,159 @@ describe("artifact native formats", () => {
     expect(block?.style?.fontSize).toBe(40);
   });
 
+  test("inherits placeholder geometry without importing layout or master prompt text", async () => {
+    const imported = await extractPptxDeck(await placeholderDeckFixture());
+    expect(imported).not.toBeNull();
+    const blocks = imported!.deck.slides[0]!.blocks;
+    const byContent = (content: string) => blocks.find((block) => block.content === content);
+
+    const title = byContent("Inherited title");
+    const body = byContent("Inherited body");
+    const subtitle = byContent("Master subtitle");
+    const fallback = byContent("Default body text");
+    const plain = byContent("Plain shape");
+    const partial = byContent("Partial placeholder");
+    const centeredTitle = byContent("Centered title text");
+    const placedPlaceholder = byContent("Placed placeholder text");
+
+    expect(title?.type).toBe("heading");
+    expect(title).toMatchObject({ x: 10, y: 10, w: 80, h: 20 });
+    expect(body?.type).toBe("text");
+    expect(body).toMatchObject({ x: 10, y: 30, w: 80, h: 55 });
+    expect(subtitle).toMatchObject({ x: 15, y: 40, w: 70, h: 30 });
+    expect(fallback).toMatchObject({ x: 15, y: 40, w: 70, h: 30 });
+    expect(partial).toMatchObject({ x: 30, y: 20, w: 40, h: 10 });
+    expect(plain).toMatchObject({ x: 5, y: 5, w: 20, h: 10 });
+    expect(centeredTitle).toMatchObject({ type: "heading", x: 20, y: 30, w: 60, h: 40 });
+    expect(placedPlaceholder).toMatchObject({ type: "text", x: 5, y: 5, w: 20, h: 10 });
+    expect(blocks.map((block) => block.content)).toEqual([
+      "Inherited title",
+      "Inherited body",
+      "Master subtitle",
+      "Default body text",
+      "Plain shape",
+      "Partial placeholder",
+      "Centered title text",
+      "Placed placeholder text",
+    ]);
+    expect(blocks.some((block) => block.content.includes("Click to add"))).toBe(false);
+  });
+
+  test("matches layout and master placeholders by their rules and still skips date, footer and slide number placeholders", async () => {
+    const imported = await extractPptxDeck(await placeholderRevisionDeckFixture());
+    expect(imported).not.toBeNull();
+    const blocks = imported!.deck.slides[0]!.blocks;
+    const byContent = (content: string) => blocks.find((block) => block.content === content);
+
+    expect(byContent("Offset only default")).toMatchObject({ x: 30, y: 20, w: 80, h: 55 });
+    expect(byContent("Object master body")).toMatchObject({ x: 20, y: 20, w: 60, h: 30 });
+    expect(byContent("Subtitle master body")).toMatchObject({ x: 20, y: 20, w: 60, h: 30 });
+    expect(byContent("Subtitle avoids footer")).toMatchObject({ x: 20, y: 20, w: 60, h: 30 });
+    expect(byContent("3")).toBeUndefined();
+    expect(byContent("4")).toMatchObject({ x: 5, y: 5, w: 20, h: 10 });
+    expect(byContent("Ambiguous object default")).toMatchObject({ x: 10, y: 30, w: 80, h: 55 });
+  });
+
+  test("reads a shared placeholder layout once per deck import", async () => {
+    const zip = await JSZip.loadAsync(await placeholderRevisionDeckFixture());
+    const slideXml = await zip.file("ppt/slides/slide1.xml")?.async("string");
+    const slideRels = await zip.file("ppt/slides/_rels/slide1.xml.rels")?.async("string");
+    expect(slideXml).toBeDefined();
+    expect(slideRels).toBeDefined();
+    zip.file("ppt/slides/slide2.xml", slideXml!);
+    zip.file("ppt/slides/_rels/slide2.xml.rels", slideRels!);
+    const bytes = await zip.generateAsync({ type: "uint8array" });
+    let layoutReads = 0;
+    let masterReads = 0;
+
+    const imported = await withZipStringReadSpy(
+      "ppt/slideLayouts/slideLayout1.xml",
+      (readCount) => {
+        layoutReads = readCount;
+        if (readCount > 1) throw new Error("layout read more than once");
+      },
+      () => withZipStringReadSpy(
+        "ppt/slideMasters/slideMaster1.xml",
+        (readCount) => {
+          masterReads = readCount;
+          if (readCount > 1) throw new Error("master read more than once");
+        },
+        () => extractPptxDeck(bytes),
+      ),
+    );
+
+    expect(imported?.deck.slides).toHaveLength(2);
+    expect(layoutReads).toBe(1);
+    expect(masterReads).toBe(1);
+  });
+
+  test("does not read placeholder parents for a slide without placeholders", async () => {
+    const zip = await JSZip.loadAsync(await placeholderRevisionDeckFixture());
+    const plainGeometry = '<a:xfrm><a:off x="457200" y="257175"/><a:ext cx="1828800" cy="514350"/></a:xfrm>';
+    zip.file("ppt/slides/slide1.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+      <p:sld xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"><p:cSld><p:spTree>
+        ${pptxTextShape({ id: 2, name: "Plain", text: "Plain slide text", xfrm: plainGeometry })}
+      </p:spTree></p:cSld></p:sld>`);
+    const bytes = await zip.generateAsync({ type: "uint8array" });
+    let layoutReads = 0;
+
+    const imported = await withZipStringReadSpy(
+      "ppt/slideLayouts/slideLayout1.xml",
+      (readCount) => {
+        layoutReads = readCount;
+        throw new Error("layout must not be read");
+      },
+      () => extractPptxDeck(bytes),
+    );
+
+    expect(imported?.deck.slides[0]?.blocks[0]?.content).toBe("Plain slide text");
+    expect(layoutReads).toBe(0);
+  });
+
+  test("uses default geometry when a layout or master part cannot be read", async () => {
+    const cases = [
+      { path: "ppt/slideLayouts/slideLayout1.xml", content: "Inherited title", geometry: { x: 5, y: 5, w: 90, h: 20 } },
+      { path: "ppt/slideMasters/slideMaster1.xml", content: "Master subtitle", geometry: { x: 10, y: 25, w: 80, h: 20 } },
+    ] as const;
+
+    for (const item of cases) {
+      const imported = await withZipStringReadSpy(
+        item.path,
+        () => {
+          throw new Error("corrupt parent part");
+        },
+        async () => extractPptxDeck(await placeholderDeckFixture()),
+      );
+      const block = imported?.deck.slides[0]?.blocks.find((candidate) => candidate.content === item.content);
+      expect(block).toMatchObject(item.geometry);
+    }
+  });
+
+  test("uses placeholder defaults when hierarchy relationships or parts are missing", async () => {
+    const cases = [
+      { relation: "ppt/slides/_rels/slide1.xml.rels", remove: true, content: "Inherited title", geometry: { x: 5, y: 5, w: 90, h: 20 } },
+      { relation: "ppt/slides/_rels/slide1.xml.rels", missingTarget: "../slideLayouts/missing.xml", content: "Inherited title", geometry: { x: 5, y: 5, w: 90, h: 20 } },
+      { relation: "ppt/slideLayouts/_rels/slideLayout1.xml.rels", remove: true, content: "Master subtitle", geometry: { x: 10, y: 25, w: 80, h: 20 } },
+      { relation: "ppt/slideLayouts/_rels/slideLayout1.xml.rels", missingTarget: "../slideMasters/missing.xml", content: "Master subtitle", geometry: { x: 10, y: 25, w: 80, h: 20 } },
+    ] as const;
+
+    for (const item of cases) {
+      const zip = await JSZip.loadAsync(await placeholderDeckFixture());
+      const relationFile = zip.file(item.relation);
+      expect(relationFile).not.toBeNull();
+      if ("missingTarget" in item) {
+        const relationshipXml = await relationFile!.async("string");
+        expect(relationshipXml).toContain('Target="../');
+        zip.file(item.relation, relationshipXml.replace(/Target="[^"]+"/, `Target="${item.missingTarget}"`));
+      } else {
+        zip.remove(item.relation);
+      }
+      const imported = await extractPptxDeck(await zip.generateAsync({ type: "uint8array" }));
+      const block = imported?.deck.slides[0]?.blocks.find((candidate) => candidate.content === item.content);
+      expect(block).toMatchObject(item.geometry);
+    }
+  });
+
   test("falls back to canonical font scaling for invalid PPTX slide heights", async () => {
     const pptx = new PptxGenJS();
     pptx.defineLayout({ name: "DECK", width: 10, height: 5.625 });
@@ -678,6 +1092,37 @@ describe("artifact native formats", () => {
     });
   });
 
+  test("treats a trailing dot as the same Windows file name", async () => {
+    expect(await bundledContents(["report", "report."])).toEqual({
+      report: "0",
+      "report (2).": "1",
+    });
+  });
+
+  test("treats Windows-invalid characters as the same file name", async () => {
+    expect(await bundledContents(["a:b.txt", "a?b.txt"])).toEqual({
+      "a:b.txt": "0",
+      "a?b (2).txt": "1",
+    });
+  });
+
+  test("treats every Windows-invalid character like a real underscore", async () => {
+    for (const character of '<>:"|?*') {
+      expect(await bundledContents(["a_b.txt", `a${character}b.txt`])).toEqual({
+        "a_b.txt": "0",
+        [`a${character}b (2).txt`]: "1",
+      });
+    }
+  });
+
+  test("treats a trailing space after shortening as the same Windows file name", async () => {
+    const stem = "a".repeat(254);
+    expect(await bundledContents([stem, `${stem} b`])).toEqual({
+      [stem]: "0",
+      [`${"a".repeat(251)} (2)`]: "1",
+    });
+  });
+
   test("suffixes names with no extension and dotfiles at the end", async () => {
     expect(await bundledContents(["notes", "notes", ".env", ".env"])).toEqual({
       notes: "0",
@@ -698,6 +1143,48 @@ describe("artifact native formats", () => {
     const names = Array.from({ length: 100 }, (_, index) => (index % 2 ? "A.TXT" : "a.txt"));
     const contents = await bundledContents(names);
     expect(Object.values(contents).toSorted()).toEqual(names.map((_, index) => String(index)).toSorted());
+  });
+
+  const utf8Length = (name: string) => new TextEncoder().encode(name).byteLength;
+
+  test("shortens a name past 255 bytes, keeping whole characters and the extension", async () => {
+    // 176 three-byte characters plus `.txt` is 532 bytes, within the 180
+    // character artifact name cap but too long for most file systems.
+    const name = `${"文".repeat(176)}.txt`;
+    const [entry, ...rest] = Object.keys(await bundledContents([name]));
+    expect(rest).toEqual([]);
+    expect(utf8Length(entry!)).toBeLessThanOrEqual(255);
+    expect(entry).toBe(`${"文".repeat(83)}.txt`);
+  });
+
+  test("never cuts a four-byte character in half", async () => {
+    const [entry] = Object.keys(await bundledContents([`${"a".repeat(250)}😀😀.md`]));
+    expect(entry).toBe(`${"a".repeat(250)}.md`);
+  });
+
+  test("keeps names that shorten to the same text apart, with the suffix inside the limit", async () => {
+    const stem = "名".repeat(170);
+    const contents = await bundledContents([`${stem}一.pdf`, `${stem}二.pdf`, `${stem}三.pdf`]);
+    expect(contents).toEqual({
+      [`${"名".repeat(83)}.pdf`]: "0",
+      [`${"名".repeat(82)} (2).pdf`]: "1",
+      [`${"名".repeat(82)} (3).pdf`]: "2",
+    });
+    for (const entry of Object.keys(contents)) expect(utf8Length(entry)).toBeLessThanOrEqual(255);
+  });
+
+  test("shortens a name whose extension is too long to keep as a whole", async () => {
+    const contents = await bundledContents([`a.${"é".repeat(150)}`, `a.${"é".repeat(150)}`]);
+    const entries = Object.keys(contents);
+    expect(Object.values(contents).toSorted()).toEqual(["0", "1"]);
+    expect(entries[0]).toBe(`a.${"é".repeat(126)}`);
+    expect(entries[1]).toBe(`a.${"é".repeat(124)} (2)`);
+    for (const entry of entries) expect(utf8Length(entry)).toBeLessThanOrEqual(255);
+  });
+
+  test("keeps a name of exactly 255 bytes as it is", async () => {
+    const name = `${"b".repeat(251)}.txt`;
+    expect(await bundledContents([name])).toEqual({ [name]: "0" });
   });
 
   test("keeps every entry when names sanitize to the same fallback", async () => {

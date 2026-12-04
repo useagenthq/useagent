@@ -5,6 +5,7 @@ import type {
 } from "@useagent/agent-client/integrations";
 import { Connector, ProjectConnector } from "@oomol-lab/connector";
 import type { DelegatedConnectionBackend, IntegrationActorScope } from "./backend";
+import { IntegrationServiceError } from "./errors";
 
 const PROVIDER_PATTERN = /^[a-z0-9][a-z0-9_/-]{0,127}$/u;
 const ACTION_PATTERN = /^[a-z0-9][a-z0-9_.-]{0,255}$/u;
@@ -198,7 +199,11 @@ export function createOomolProjectConnectorBackend(
       const externalUserId = oomolExternalUserId(input);
       const connectionRequest = await project.getConnectionRequest(input.backendSessionRef);
       if (connectionRequest.status === "initiated") {
-        throw new Error("integration authorization is not complete");
+        throw new IntegrationServiceError(
+          409,
+          "integration_authorization_pending",
+          "integration authorization is not complete",
+        );
       }
       if (connectionRequest.status !== "connected") {
         throw new Error("integration authorization failed or expired");

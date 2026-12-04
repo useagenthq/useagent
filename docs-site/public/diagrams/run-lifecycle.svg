@@ -1,5 +1,6 @@
-<svg viewBox="0 0 900 424" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="rl-title">
-  <title id="rl-title">Run lifecycle: from acceptRunCommand to finalizeRun and the next thread turn</title>
+<svg viewBox="0 0 900 424" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="rl-title" aria-describedby="rl-desc">
+  <title id="rl-title">Run lifecycle through a retained sandbox and resident thread session</title>
+  <desc id="rl-desc">A run moves from durable command acceptance through dispatch, a retained thread sandbox, one engine turn in the resident session, event recording, finalization, and continuation.</desc>
   <defs>
     <marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0 0L10 5L0 10z" fill="#3392ff"/>
@@ -50,14 +51,14 @@
     <text x="780" y="126" text-anchor="middle" font-size="11" fill="#737373">reuse retained or create</text>
 
     <!-- Row 2: engine turn -> event log -> finalize -> continuation -->
-    <!-- 05 engine one-shot -->
+    <!-- 05 engine turn -->
     <rect x="690" y="272" width="180" height="96" rx="10" fill="#ffffff" stroke="#ebebeb"/>
     <text x="780" y="296" text-anchor="middle" font-size="10" font-weight="600" letter-spacing="0.8">
-      <tspan fill="#3392ff">05</tspan><tspan fill="#737373"> ENGINE ONE-SHOT</tspan>
+      <tspan fill="#3392ff">05</tspan><tspan fill="#737373"> ENGINE TURN</tspan>
     </text>
     <text x="780" y="319" text-anchor="middle" font-size="13" font-weight="600" fill="#171717">runProviderTurn</text>
     <text x="780" y="338" text-anchor="middle" font-size="11" fill="#737373">engines/index.ts</text>
-    <text x="780" y="354" text-anchor="middle" font-size="11" fill="#737373">one adapter turn per run</text>
+    <text x="780" y="354" text-anchor="middle" font-size="11" fill="#737373">resident session per thread</text>
 
     <!-- 06 event log (source of truth, accent tint) -->
     <rect x="470" y="272" width="180" height="96" rx="10" fill="#eef6ff" stroke="#a8cfff"/>
