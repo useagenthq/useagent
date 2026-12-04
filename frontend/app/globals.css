@@ -785,6 +785,25 @@ html {
   text-transform: none;
 }
 
+/* A 44x44px touch target for a small control on a coarse pointer (a phone or
+ * a tablet finger), without changing its drawn size or the layout around it:
+ * the control stays positioned and an absolutely placed ::after covers the
+ * 44px square centred on it. Fine pointers (desktop) get nothing. */
+@utility tap-area {
+  @media (pointer: coarse) {
+    position: relative;
+    &::after {
+      content: "";
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 2.75rem;
+      height: 2.75rem;
+      transform: translate(-50%, -50%);
+    }
+  }
+}
+
 /* The thin wavy guide down the left edge of a folded pill's rows (the work log,
  * the todo list): a repeating sine wave, masked over the tertiary text colour
  * (the grey of the rows' check marks) so it reads in every theme; the hairline

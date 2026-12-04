@@ -125,7 +125,7 @@ export function ChatTabStrip({
                 aria-label={`Close ${tab.title}`}
                 onClick={() => onClose(tab.id)}
                 className={cx(
-                  "flex size-5 shrink-0 items-center justify-center rounded-full text-text-tertiary transition-opacity hover:bg-background-tertiary-hover hover:text-text-primary focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring group-hover:opacity-100",
+                  "tap-area flex size-5 shrink-0 items-center justify-center rounded-full text-text-tertiary transition-opacity hover:bg-background-tertiary-hover hover:text-text-primary focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring group-hover:opacity-100",
                   active ? "opacity-100" : "opacity-0",
                 )}
               >

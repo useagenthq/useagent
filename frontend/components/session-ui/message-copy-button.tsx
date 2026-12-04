@@ -67,7 +67,7 @@ export const MessageCopyButton = memo(function MessageCopyButton({
           aria-label={label}
           disabled={copied}
           onClick={() => void copy()}
-          className="flex size-6 items-center justify-center rounded-md text-text-tertiary outline-none transition-colors hover:bg-background-secondary-hover hover:text-text-primary focus-visible:ring-2 focus-visible:ring-border-focus-ring"
+          className="tap-area flex size-6 items-center justify-center rounded-md text-text-tertiary outline-none transition-colors hover:bg-background-secondary-hover hover:text-text-primary focus-visible:ring-2 focus-visible:ring-border-focus-ring"
         >
           {copied ? (
             <RiCheckLine className="size-3.5 text-lime-600" />

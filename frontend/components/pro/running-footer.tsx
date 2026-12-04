@@ -70,7 +70,7 @@ export function RunningFooter({
           title={stopping ? "Stopping..." : "Stop this run"}
           disabled={stopping}
           onClick={onStop}
-          className="flex size-6 shrink-0 items-center justify-center rounded-md border border-border-button-default text-text-secondary transition-colors hover:bg-background-tertiary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring disabled:cursor-not-allowed disabled:opacity-60"
+          className="tap-area flex size-6 shrink-0 items-center justify-center rounded-md border border-border-button-default text-text-secondary transition-colors hover:bg-background-tertiary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring disabled:cursor-not-allowed disabled:opacity-60"
         >
           <RiStopFill className="size-3.5" aria-hidden />
         </button>
