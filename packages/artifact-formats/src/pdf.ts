@@ -1,6 +1,6 @@
 // PDF rendering and page operations.
 
-import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
+import { PDFDocument, type PDFFont, StandardFonts, rgb } from "pdf-lib";
 import { type ArtifactWorkpieceState as WorkpieceState } from "@useagent/artifact-workspace";
 import { textForState } from "./shared";
 
@@ -18,20 +18,78 @@ export class UnsupportedPdfUnicodeError extends Error {
 }
 
 
-function wrapText(text: string, maxChars: number): string[] {
-  const lines: string[] = [];
-  for (const paragraph of text.split(/\n/)) {
-    let line = "";
-    for (const word of paragraph.split(/\s+/).filter(Boolean)) {
-      if (`${line} ${word}`.trim().length > maxChars && line) {
-        lines.push(line);
-        line = word;
-      } else {
-        line = `${line} ${word}`.trim();
-      }
+type WrappedPiece = Readonly<{ text: string; width: number }>;
+const MAX_TITLE_LINES = 3;
+
+function breakWord(
+  word: string,
+  maxWidth: number,
+  characterWidth: (character: string) => number,
+): WrappedPiece[] {
+  const lines: WrappedPiece[] = [];
+  let line = "";
+  let lineWidth = 0;
+  for (const character of word) {
+    const width = characterWidth(character);
+    if (line && lineWidth + width > maxWidth) {
+      lines.push({ text: line, width: lineWidth });
+      line = character;
+      lineWidth = width;
+    } else {
+      line += character;
+      lineWidth += width;
     }
-    lines.push(line);
   }
+  if (line) lines.push({ text: line, width: lineWidth });
+  return lines;
+}
+
+function wrapText(text: string, font: PDFFont, size: number, maxWidth: number): string[] {
+  const words = text.split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [""];
+
+  const characterWidths = new Map<string, number>();
+  const characterWidth = (character: string): number => {
+    const cached = characterWidths.get(character);
+    if (cached !== undefined) return cached;
+    const width = font.widthOfTextAtSize(character, size);
+    characterWidths.set(character, width);
+    return width;
+  };
+  const textWidth = (value: string): number => {
+    let width = 0;
+    for (const character of value) width += characterWidth(character);
+    return width;
+  };
+  const spaceWidth = characterWidth(" ");
+  const lines: string[] = [];
+  let line = "";
+  let lineWidth = 0;
+  for (const word of words) {
+    const wordWidth = textWidth(word);
+    if (wordWidth > maxWidth) {
+      if (line) lines.push(line);
+      const pieces = breakWord(word, maxWidth, characterWidth);
+      for (let index = 0; index < pieces.length - 1; index += 1) {
+        lines.push(pieces[index]!.text);
+      }
+      const lastPiece = pieces.at(-1);
+      line = lastPiece?.text ?? "";
+      lineWidth = lastPiece?.width ?? 0;
+      continue;
+    }
+
+    const candidateWidth = line ? lineWidth + spaceWidth + wordWidth : wordWidth;
+    if (line && candidateWidth > maxWidth) {
+      lines.push(line);
+      line = word;
+      lineWidth = wordWidth;
+    } else {
+      line = line ? `${line} ${word}` : word;
+      lineWidth = candidateWidth;
+    }
+  }
+  lines.push(line);
   return lines;
 }
 
@@ -47,11 +105,13 @@ export async function renderPdf(state: WorkpieceState): Promise<Uint8Array> {
   const boldSupportedCharacters = new Set(bold.getCharacterSet());
   const margin = 54;
   const lineHeight = 16;
-  const lines = wrapText(textForState(state), 86);
+  const paragraphs = textForState(state).split(/\n/).map((paragraph) =>
+    paragraph.split(/\s+/).filter(Boolean).join(" ")
+  );
   const unsupportedCharacters = new Set<string>();
-  for (const [index, line] of lines.entries()) {
+  for (const [index, paragraph] of paragraphs.entries()) {
     const characterSet = index === 0 ? boldSupportedCharacters : supportedCharacters;
-    for (const character of line) {
+    for (const character of paragraph) {
       const codePoint = character.codePointAt(0);
       if (codePoint === undefined || !characterSet.has(codePoint)) {
         unsupportedCharacters.add(character);
@@ -63,21 +123,37 @@ export async function renderPdf(state: WorkpieceState): Promise<Uint8Array> {
   }
 
   let page = pdf.addPage([612, 792]);
+  const maxWidth = page.getWidth() - margin * 2;
+  const lines = paragraphs.flatMap((paragraph, index) => {
+    if (index !== 0) {
+      return wrapText(paragraph, font, 11, maxWidth).map((text) => ({ text, title: false }));
+    }
+    const titleLines = wrapText(paragraph, bold, 16, maxWidth);
+    if (titleLines.length <= MAX_TITLE_LINES) {
+      return titleLines.map((text) => ({ text, title: true }));
+    }
+    const firstLine = titleLines[0]!;
+    // The first wrapped line is a prefix of the whitespace-normalized paragraph.
+    const remainder = paragraph.slice(firstLine.length).trimStart();
+    return [
+      { text: firstLine, title: true },
+      ...wrapText(remainder, font, 11, maxWidth).map((text) => ({ text, title: false })),
+    ];
+  });
   let y = page.getHeight() - margin;
   for (const [index, line] of lines.entries()) {
     if (y < margin) {
       page = pdf.addPage([612, 792]);
       y = page.getHeight() - margin;
     }
-    page.drawText(line || " ", {
+    page.drawText(line.text || " ", {
       x: margin,
       y,
-      size: index === 0 ? 16 : 11,
-      font: index === 0 ? bold : font,
+      size: line.title ? 16 : 11,
+      font: line.title ? bold : font,
       color: rgb(0.1, 0.1, 0.1),
-      maxWidth: page.getWidth() - margin * 2,
     });
-    y -= index === 0 ? lineHeight + 8 : lineHeight;
+    y -= line.title && lines[index + 1]?.title ? lineHeight + 4 : line.title ? lineHeight + 8 : lineHeight;
   }
   return pdf.save();
 }

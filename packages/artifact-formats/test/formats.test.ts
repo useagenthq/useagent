@@ -2,7 +2,14 @@ import { describe, expect, setSystemTime, test } from "bun:test";
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
 import PptxGenJS from "pptxgenjs";
-import { decodePDFRawStream, PDFDocument, PDFRawStream, StandardFonts } from "pdf-lib";
+import {
+  decodePDFRawStream,
+  PDFArray,
+  PDFDocument,
+  type PDFFont,
+  PDFRawStream,
+  StandardFonts,
+} from "pdf-lib";
 import {
   DECK_THEME_PRESETS,
   migrateSlidesToDeck,
@@ -671,6 +678,134 @@ describe("artifact native formats", () => {
 
     const canonical = await renderArtifactExport({ pdfText: "Quarterly report" }, "text");
     expect(decoder.decode(canonical.bytes)).toBe("Quarterly report");
+  });
+
+  test("wraps a 79-character PDF title by its bold width", async () => {
+    const title = "W".repeat(79);
+    const output = await renderArtifactExport({ pdfText: title }, "pdf");
+    const lines = await drawnPdfLines(output.bytes);
+    expect(lines.length).toBeGreaterThan(0);
+    await expectPdfLinesFit(lines);
+    expect(lines).toHaveLength(3);
+    expect(lines.every((line) => line.bold && line.size === 16)).toBe(true);
+    expect(lines.map((line) => line.text).join("")).toBe(title);
+    expectPdfLinesDoNotOverlap(lines);
+  });
+
+  test("wraps an 85-character all-caps PDF body line by its regular width", async () => {
+    const body = "M".repeat(85);
+    const output = await renderArtifactExport({ pdfText: `Title\n${body}` }, "pdf");
+    const lines = await drawnPdfLines(output.bytes);
+    expect(lines.length).toBeGreaterThan(0);
+    await expectPdfLinesFit(lines);
+    const bodyLines = lines.filter((line) => !line.bold);
+    expect(bodyLines.length).toBeGreaterThan(1);
+    expect(bodyLines.map((line) => line.text).join("")).toBe(body);
+    expectPdfLinesDoNotOverlap(lines);
+  });
+
+  test("wraps kerned-looking PDF body text by its unkerned drawn width", async () => {
+    const widthDoc = await PDFDocument.create();
+    const regular = await widthDoc.embedFont(StandardFonts.Helvetica);
+    expect(pdfUnkernedTextWidth(regular, "AV", 11)).toBeCloseTo((667 + 667) / 1000 * 11, 12);
+    expect(regular.widthOfTextAtSize("AV", 11)).toBeLessThan(
+      pdfUnkernedTextWidth(regular, "AV", 11),
+    );
+    const body = "AV".repeat(38);
+    const output = await renderArtifactExport({ pdfText: `Title\n${body}` }, "pdf");
+    const lines = await drawnPdfLines(output.bytes);
+    await expectPdfLinesFit(lines);
+    const bodyLines = lines.filter((line) => !line.bold);
+    expect(bodyLines.length).toBeGreaterThan(1);
+    expect(bodyLines.map((line) => line.text).join("")).toBe(body);
+    expectPdfLinesDoNotOverlap(lines);
+  });
+
+  test("limits a long single-paragraph PDF title to its first line", async () => {
+    const input = Array.from({ length: 120 }, (_, index) => `word${index}`).join(" ");
+    const output = await renderArtifactExport({ pdfText: input }, "pdf");
+    const lines = await drawnPdfLines(output.bytes);
+    await expectPdfLinesFit(lines);
+    expect(lines[0]).toMatchObject({ bold: true, size: 16 });
+    expect(lines.slice(1).every((line) => !line.bold && line.size === 11)).toBe(true);
+    expect(`${lines[0]!.text} ${lines.slice(1).map((line) => line.text).join(" ")}`).toBe(input);
+    expectPdfLinesDoNotOverlap(lines);
+  });
+
+  test("keeps three title lines bold but limits a title that needs four", async () => {
+    const threeLineTitle = "W".repeat(79);
+    const threeLineOutput = await renderArtifactExport({ pdfText: threeLineTitle }, "pdf");
+    const threeLines = await drawnPdfLines(threeLineOutput.bytes);
+    expect(threeLines).toHaveLength(3);
+    expect(threeLines.every((line) => line.bold && line.size === 16)).toBe(true);
+
+    const fourLineTitle = "W".repeat(100);
+    const fourLineOutput = await renderArtifactExport({ pdfText: fourLineTitle }, "pdf");
+    const limitedLines = await drawnPdfLines(fourLineOutput.bytes);
+    await expectPdfLinesFit(limitedLines);
+    expect(limitedLines.filter((line) => line.bold)).toHaveLength(1);
+    expect(limitedLines[0]).toMatchObject({ bold: true, size: 16 });
+    expect(limitedLines.slice(1).every((line) => !line.bold && line.size === 11)).toBe(true);
+    expect(limitedLines.map((line) => line.text).join("")).toBe(fourLineTitle);
+    expectPdfLinesDoNotOverlap(limitedLines);
+  });
+
+  test("wraps a 79-character PDF title and an 85-character all-caps line at word boundaries", async () => {
+    const title = "Quarterly revenue review for the northern region and its coastal sales offices.";
+    const body = "QUARTERLY REVENUE REVIEW FOR THE NORTHERN REGION AND ALL OF ITS COASTAL SALES OFFICES";
+    expect(title).toHaveLength(79);
+    expect(body).toHaveLength(85);
+    const output = await renderArtifactExport({ pdfText: `${title}\n${body}` }, "pdf");
+    const lines = await drawnPdfLines(output.bytes);
+    expect(lines.length).toBeGreaterThan(0);
+    await expectPdfLinesFit(lines);
+    const titleLines = lines.filter((line) => line.bold);
+    const bodyLines = lines.filter((line) => !line.bold);
+    expect(titleLines.length).toBeGreaterThan(1);
+    expect(titleLines.every((line) => line.size === 16)).toBe(true);
+    expect(titleLines.map((line) => line.text).join(" ")).toBe(title);
+    expect(bodyLines.length).toBeGreaterThan(1);
+    expect(bodyLines.map((line) => line.text).join(" ")).toBe(body);
+    for (let index = 1; index < titleLines.length; index += 1) {
+      expect(titleLines[index - 1]!.y - titleLines[index]!.y).toBe(20);
+    }
+    expect(titleLines.at(-1)!.y - bodyLines[0]!.y).toBe(24);
+    expectPdfLinesDoNotOverlap(lines);
+  });
+
+  test("wraps a 106-character PDF URL without losing piece boundaries", async () => {
+    const url = `https://example.com/${"a".repeat(86)}`;
+    expect(url).toHaveLength(106);
+    const output = await renderArtifactExport({ pdfText: `Title\n${url}` }, "pdf");
+    const lines = await drawnPdfLines(output.bytes);
+    expect(lines.length).toBeGreaterThan(0);
+    await expectPdfLinesFit(lines);
+    const urlLines = lines.filter((line) => !line.bold);
+    expect(urlLines.length).toBeGreaterThan(1);
+    expect(urlLines.map((line) => line.text).join("")).toBe(url);
+    expectPdfLinesDoNotOverlap(lines);
+  });
+
+  test("keeps short PDF text on one line", async () => {
+    const output = await renderArtifactExport({ pdfText: "Short title" }, "pdf");
+    const lines = await drawnPdfLines(output.bytes);
+    expect(lines.length).toBeGreaterThan(0);
+    await expectPdfLinesFit(lines);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]?.text).toBe("Short title");
+  });
+
+  test("wraps PDF body text onto a second page without overlap", async () => {
+    const body = Array.from({ length: 900 }, (_, index) => `word${index}`).join(" ");
+    const input = `Title\n${body}`;
+    const output = await renderArtifactExport({ pdfText: input }, "pdf");
+    const pdf = await PDFDocument.load(output.bytes);
+    const lines = await drawnPdfLines(output.bytes);
+    expect(pdf.getPageCount()).toBeGreaterThanOrEqual(2);
+    await expectPdfLinesFit(lines);
+    expectPdfLinesDoNotOverlap(lines);
+    expect(lines.find((line) => line.pageIndex === 1)?.y).toBe(738);
+    expect(lines.map((line) => line.text).join(" ")).toBe(input.replace("\n", " "));
   });
 
   test("rejects unsupported PDF Unicode instead of replacing it", async () => {
@@ -1358,6 +1493,69 @@ async function decodedPdfStreams(bytes: Uint8Array): Promise<string> {
         : []
     )
     .join("\n");
+}
+
+type DrawnPdfLine = Readonly<{
+  text: string;
+  bold: boolean;
+  size: number;
+  x: number;
+  y: number;
+  pageIndex: number;
+}>;
+
+async function drawnPdfLines(bytes: Uint8Array): Promise<DrawnPdfLine[]> {
+  const pdf = await PDFDocument.load(bytes);
+  const pattern = /\/(Helvetica(?:-Bold)?)-\d+ ([\d.]+) Tf[\s\S]*?1 0 0 1 ([\d.]+) ([\d.]+) Tm\s*<([0-9A-F]+)> Tj/g;
+  return pdf.getPages().flatMap((page, pageIndex) => {
+    const contents = page.node.Contents();
+    const streams = contents instanceof PDFArray
+      ? Array.from({ length: contents.size() }, (_, index) => contents.lookup(index, PDFRawStream))
+      : contents instanceof PDFRawStream ? [contents] : [];
+    const decoded = streams
+      .map((stream) => decoder.decode(decodePDFRawStream(stream).decode()))
+      .join("\n");
+    return [...decoded.matchAll(pattern)].map((match) => ({
+      text: (match[5]?.match(/.{2}/g) ?? [])
+        .map((hex) => String.fromCharCode(Number.parseInt(hex, 16)))
+        .join(""),
+      bold: match[1] === "Helvetica-Bold",
+      size: Number(match[2]),
+      x: Number(match[3]),
+      y: Number(match[4]),
+      pageIndex,
+    }));
+  });
+}
+
+async function expectPdfLinesFit(lines: readonly DrawnPdfLine[]): Promise<void> {
+  const doc = await PDFDocument.create();
+  const regular = await doc.embedFont(StandardFonts.Helvetica);
+  const bold = await doc.embedFont(StandardFonts.HelveticaBold);
+  for (const line of lines) {
+    expect(line.x).toBe(54);
+    const font = line.bold ? bold : regular;
+    const width = pdfUnkernedTextWidth(font, line.text, line.size);
+    expect(width).toBeLessThanOrEqual(504);
+  }
+}
+
+function pdfUnkernedTextWidth(font: PDFFont, text: string, size: number): number {
+  return [...text].reduce(
+    (total, character) => total + font.widthOfTextAtSize(character, size),
+    0,
+  );
+}
+
+function expectPdfLinesDoNotOverlap(lines: readonly DrawnPdfLine[]): void {
+  for (let index = 1; index < lines.length; index += 1) {
+    const previous = lines[index - 1];
+    const current = lines[index];
+    expect(previous).toBeDefined();
+    expect(current).toBeDefined();
+    if (previous!.pageIndex !== current!.pageIndex) continue;
+    expect(previous!.y - current!.y).toBeGreaterThanOrEqual(Math.max(previous!.size, current!.size));
+  }
 }
 
 async function zipWithDeclaredSize(size: number): Promise<Uint8Array> {
