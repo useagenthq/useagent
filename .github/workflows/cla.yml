@@ -7,6 +7,11 @@ name: CLA
 # pull_request_target (needed to comment on pull requests from forks) is safe.
 # The action is archived upstream; it stays pinned to its last release.
 #
+# Since 2026-12-02 GitHub blocks pull_request_target on public repositories
+# unless an Actions policy allows it. The repository policy "CLA workflow
+# events" (Settings > Actions > Policies) allows pull_request_target and
+# issue_comment for this file only; a new trigger here must be added there too.
+#
 # path-to-document follows CLA.md on main. A wording change keeps
 # signatures/version1 (owner, 2026-10-18), so earlier signers are not asked again.
 on:
