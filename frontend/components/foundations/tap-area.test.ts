@@ -36,4 +36,20 @@ describe("tap-area touch target (frontend)", () => {
     const missing = CONTROLS.filter((rel) => !/["'`][^"'`]*\btap-area\b[^"'`]*["'`]/.test(read(rel)));
     expect(missing.map((rel) => `${rel} does not use tap-area`)).toEqual([]);
   });
+
+  // A 44px target must not reach the control or region beside it, or a tap meant for that
+  // neighbour stops a task, removes a queued message or closes a chat. These touch-only
+  // spacings keep each target clear, measured by hit-testing at 390px in touch emulation.
+  test("the touch-only spacing that keeps each target off its neighbours stays", () => {
+    const SPACING: ReadonlyArray<readonly [string, string, string]> = [
+      ["components/pro/running-footer.tsx", "pointer-coarse:min-h-9", "Stop clears the transcript above and the reply box below"],
+      ["components/chat/chat-tabs.tsx", "pointer-coarse:ml-2", "a tab's close clears its title"],
+      ["components/chat/chat-tabs.tsx", "pointer-coarse:self-stretch", "the tab strip does not clip the close target"],
+      ["components/chat/workspace-pane.tsx", "pointer-coarse:ml-2.5", "a workspace tab's close clears its file name"],
+      ["components/pro/queued-messages.tsx", "pointer-coarse:ml-1", "Remove clears Send now"],
+      ["components/pro/queued-messages.tsx", "pointer-coarse:gap-2", "two rows' Remove targets do not overlap"],
+    ];
+    const missing = SPACING.filter(([rel, cls]) => !read(rel).includes(cls));
+    expect(missing.map(([rel, cls, why]) => `${rel} lost ${cls} (${why})`)).toEqual([]);
+  });
 });

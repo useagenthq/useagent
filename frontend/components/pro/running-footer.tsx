@@ -33,7 +33,7 @@ export function RunningFooter({
     <div
       data-session-ui="running-footer"
       role="status"
-      className="mb-1.5 flex min-h-[26px] w-full items-center gap-2 px-1"
+      className="mb-1.5 flex min-h-[26px] w-full items-center gap-2 px-1 pointer-coarse:min-h-9"
     >
       <Dropdown>
         <DropdownTrigger
