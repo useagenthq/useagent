@@ -3,6 +3,7 @@ import { Inter, Inter_Tight, JetBrains_Mono } from 'next/font/google';
 import { headers } from 'next/headers';
 
 import { cx } from '@/utils/cx';
+import { requestOrigin } from '@/lib/request-origin';
 import { Providers } from '@/app/providers';
 import { RoutePrefetch } from '@/components/shell/route-prefetch';
 
@@ -28,10 +29,23 @@ const fontDisplay = Inter_Tight({
   display: 'swap',
 });
 
-export const metadata: Metadata = {
-  title: 'UseAgent - one interface for every coding agent',
-  description: 'Run coding agents in isolated workspaces with durable context, automations, and audit trails.',
-};
+const title = 'UseAgent - one interface for every coding agent';
+const description = 'Run coding agents in isolated workspaces with durable context, automations, and audit trails.';
+
+// The preview card a shared link shows (Slack, WhatsApp, X, LinkedIn): this
+// title and description with app/opengraph-image. No page sets its own card, so
+// a page title such as a thread's never reaches a preview, and link fetchers
+// carry no session, so the proxy sends them to sign-in anyway. Card images need
+// an absolute URL, hence the base from the request.
+export async function generateMetadata(): Promise<Metadata> {
+  return {
+    metadataBase: requestOrigin(await headers()),
+    title,
+    description,
+    openGraph: { title, description, siteName: 'UseAgent', type: 'website' },
+    twitter: { card: 'summary_large_image' },
+  };
+}
 
 // `viewportFit: 'cover'` makes iOS report real safe-area insets, so the pinned
 // session composer's `pb-[max(1rem,env(safe-area-inset-bottom))]` can clear the
