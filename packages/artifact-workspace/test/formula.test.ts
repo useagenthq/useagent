@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { csvToWorkbook, evaluateWorkbook, type SheetCell, type Workbook } from "../src";
+import {
+  csvToWorkbook,
+  evaluateWorkbook,
+  FormulaWorkLimitError,
+  renderCell,
+  type SheetCell,
+  type Workbook,
+} from "../src";
 
 /** Build a one- or two-sheet workbook from A1-keyed cell maps for the tests. */
 function workbook(
@@ -194,6 +201,70 @@ describe("errors", () => {
   test("an error in a range propagates through SUM", () => {
     const cells = { A1: { v: "", f: "=1/0" }, B1: { v: "", f: "=SUM(A1:A2)" } };
     expect(display(cells, "B1")).toBe("#DIV/0!");
+  });
+});
+
+describe("work bound", () => {
+  // B1 reads itself and A1:A2 (3 reads); C1 reads itself, B1 and A1 (3 more).
+  const cells = {
+    A1: { v: 1 },
+    A2: { v: 2 },
+    B1: { v: "", f: "=SUM(A1:A2)" },
+    C1: { v: "", f: "=B1+A1" },
+  };
+
+  test("an evaluation stops once it has read its bound of cells; with none it computes everything", () => {
+    const bounded = evaluateWorkbook(workbook(cells), { maxCellReads: 3 });
+    expect(bounded.cell("s1", "B1").display).toBe("3");
+    expect(() => bounded.cell("s1", "C1")).toThrow(FormulaWorkLimitError);
+    // A literal needs no formula work, and a formula computed before the bound keeps its value.
+    expect(bounded.cell("s1", "A2").display).toBe("2");
+    expect(bounded.cell("s1", "B1").display).toBe("3");
+    expect(evaluateWorkbook(workbook(cells)).cell("s1", "C1").display).toBe("4");
+  });
+
+  test("a formula the bound stops mid-range is not an error", () => {
+    expect(() => evaluateWorkbook(workbook(cells), { maxCellReads: 2 }).cell("s1", "B1")).toThrow(FormulaWorkLimitError);
+  });
+
+  test("text counts once more per 64 characters each time it is read", () => {
+    const text = { A1: { v: "x".repeat(640) }, B1: { v: "", f: "=SUM(A1,A1)" } };
+    // B1 reads itself, then A1 twice at 1 + 640 / 64 = 11 each: 23 in all.
+    expect(evaluateWorkbook(workbook(text), { maxCellReads: 23 }).cell("s1", "B1").display).toBe("0");
+    expect(() => evaluateWorkbook(workbook(text), { maxCellReads: 22 }).cell("s1", "B1")).toThrow(FormulaWorkLimitError);
+  });
+});
+
+describe("references past any sheet", () => {
+  // A column label this long parses to Infinity, and so does a row this long.
+  const column = "Z".repeat(300);
+  const row = "9".repeat(400);
+
+  test("read blank, or make a range too large, instead of never finishing", () => {
+    expect(display({ A1: { v: "", f: `=${column}1` } }, "A1")).toBe("");
+    expect(display({ A1: { v: "", f: `=${column}1=0` } }, "A1")).toBe("TRUE");
+    expect(display({ A1: { v: "", f: `=SUM(${column}1:${column}1)` } }, "A1")).toBe("#VALUE!");
+    expect(display({ A1: { v: "", f: `=SUM(A${row}:A${row})` } }, "A1")).toBe("#VALUE!");
+    // 30 letters: a finite column past 2^53, where adding one changes nothing.
+    const far = "Z".repeat(30);
+    expect(display({ A1: { v: "", f: `=SUM(${far}1:${far}1)` } }, "A1")).toBe("0");
+    expect(display({ A1: { v: 5 }, A2: { v: "", f: "=SUM(A1:ZZZ1)" } }, "A2")).toBe("5");
+    // A long but finite label is past the sheet too: blank, which equals 0.
+    expect(display({ A1: { v: "", f: `=IF(${"O".repeat(218)}1=0,1,0)` } }, "A1")).toBe("1");
+    // A range wholly to the right of the sheet adds nothing.
+    expect(display({ A1: { v: 5 }, A2: { v: "", f: "=SUM(IW1:IW10000,A1)" } }, "A2")).toBe("5");
+  });
+
+  test("numbers are recognised as before, and a long run of digits ending in a letter is checked quickly", () => {
+    const before = /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/;
+    for (const text of ["1", "1.", ".5", "+1.5", "-1e5", "1.E-5", ".5e+2", "1.2.3", "e5", ".", "-.", "1e", "12x", "0x10", "Infinity"]) {
+      expect(renderCell({ v: text }, text).numeric).toBe(before.test(text));
+    }
+    const digits = `${"1".repeat(8_191)}x`;
+    const started = performance.now();
+    for (let index = 0; index < 100; index += 1) expect(renderCell({ v: digits }, digits).numeric).toBe(false);
+    // The backtracking pattern took seconds for these 100 cells; this takes milliseconds.
+    expect(performance.now() - started).toBeLessThan(1_000);
   });
 });
 

@@ -127,6 +127,35 @@ describe("browser-authored artifacts", () => {
     }
   });
 
+  test("an XLSX export that reaches its formula bound still renders, and the log says so", async () => {
+    const cells = Object.fromEntries(Array.from({ length: 100 }, (_, index) => [
+      `GW${index + 1}`,
+      { v: "", f: "=SUM(A1:GR1000)", fmt: { numFmt: "percent" as const } },
+    ]));
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const exported = await exportWorkpieceState({
+        name: "sums.xlsx",
+        kind: "spreadsheet",
+        state: {
+          workbook: {
+            schemaVersion: 2,
+            activeSheetId: "sums",
+            sheets: [{ id: "sums", name: "Sums", rowCount: 1000, colCount: 205, cells }],
+          },
+        },
+        format: "xlsx",
+      });
+      expect(exported.contentType).toBe(artifactFormats.XLSX_CONTENT_TYPE);
+      expect(warn.mock.calls.map(([line]) => String(line))).toContain(
+        '[artifacts] XLSX export of "sums.xlsx" reached its formula bound: ' +
+          "96 cells take their number format from their stored value",
+      );
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   test("reports malformed native uploads as extraction failures and rolls claim back", async () => {
     const runId = await sandboxRun();
     const input = await upload({

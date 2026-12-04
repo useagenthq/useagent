@@ -5,6 +5,7 @@ import {
   columnLabel,
   evaluateWorkbook,
   formatA1,
+  FormulaWorkLimitError,
   parseA1,
   parseArtifactCsv as parseCsv,
   renderCell,
@@ -24,7 +25,19 @@ import {
   loadBoundedOfficeZip,
   stripControl,
   textForState,
+  type FormatExport,
 } from "./shared";
+
+/** Cells the formula engine may read in one export: five ranges of the largest
+ * size a formula may name, about a third of a second of work on a laptop.
+ * Export runs on the backend's event loop and one backend serves every member,
+ * so a workbook asking for more (100 formulas of =SUM(A1:GR1000) ask for 20
+ * million, seconds of work) must not hold it. Only percent formulas are
+ * computed, so a sheet nears it only by summing a long range from every row (a
+ * share-of-total column over 1,000 rows). Past it every formula is still
+ * written for Excel to compute on open; the cells left take their number
+ * format from their stored value, and the export says how many (FormatExport). */
+export const XLSX_EXPORT_MAX_CELL_READS = 1_000_000;
 
 function argbColor(hex: string | undefined): string | null {
   if (!hex) return null;
@@ -33,15 +46,17 @@ function argbColor(hex: string | undefined): string | null {
   return /^[0-9a-fA-F]{6}$/.test(six) ? `FF${six.toUpperCase()}` : null;
 }
 
-/** Map a canonical number format to the Excel format code exceljs writes. */
+/** Map a canonical number format to the Excel format code exceljs writes. Only
+ * a percent format depends on the cell's value, so only it calls `render`. */
 function excelNumberFormat(
   numFmt: SheetNumberFormat | undefined,
-  rendered: EvaluatedCell,
+  render: () => EvaluatedCell,
 ): string | null {
   switch (numFmt) {
     case "currency":
       return '"$"#,##0.00';
     case "percent": {
+      const rendered = render();
       const numeric = Number(rendered.value);
       if (!rendered.numeric || !Number.isFinite(numeric)) return "0.00%";
       const decimals = /\.(\d{1,2})%$/.exec(rendered.display)?.[1]?.length ?? 0;
@@ -61,7 +76,7 @@ function excelColumnWidth(px: number): number {
   return Math.max(2, Math.round(((px - 5) / 7) * 100) / 100);
 }
 
-function applyCellStyle(target: ExcelJS.Cell, fmt: SheetCellFormat, rendered: EvaluatedCell): void {
+function applyCellStyle(target: ExcelJS.Cell, fmt: SheetCellFormat, render: () => EvaluatedCell): void {
   const fontColor = argbColor(fmt.color);
   if (fmt.bold || fmt.italic || fontColor) {
     target.font = {
@@ -75,7 +90,7 @@ function applyCellStyle(target: ExcelJS.Cell, fmt: SheetCellFormat, rendered: Ev
   if (fill) {
     target.fill = { type: "pattern", pattern: "solid", fgColor: { argb: fill } };
   }
-  const numFmt = excelNumberFormat(fmt.numFmt, rendered);
+  const numFmt = excelNumberFormat(fmt.numFmt, render);
   if (numFmt) target.numFmt = numFmt;
 }
 
@@ -151,7 +166,7 @@ function rewriteFormulaForExcel(formula: string, exportedNames: ReadonlyMap<stri
 function setCellValue(
   target: ExcelJS.Cell,
   cell: SheetCell,
-  evaluated: EvaluatedCell,
+  render: () => EvaluatedCell,
   exportedNames: ReadonlyMap<string, string>,
 ): void {
   const cached = renderCell(cell, cell.v);
@@ -166,13 +181,26 @@ function setCellValue(
   } else {
     target.value = value;
   }
-  if (cell.fmt) applyCellStyle(target, cell.fmt, evaluated);
+  if (cell.fmt) applyCellStyle(target, cell.fmt, render);
 }
 
-function renderWorkbookXlsx(book: Workbook): Promise<Buffer | ArrayBuffer> {
+async function renderWorkbookXlsx(
+  book: Workbook,
+): Promise<{ readonly bytes: Buffer | ArrayBuffer; readonly cellsPastFormulaBound: number }> {
   const workbook = new ExcelJS.Workbook();
   workbook.creator = "UseAgent";
-  const evaluation = evaluateWorkbook(book);
+  const evaluation = evaluateWorkbook(book, { maxCellReads: XLSX_EXPORT_MAX_CELL_READS });
+  let cellsPastFormulaBound = 0;
+  // A cell's computed value or, for a formula past the bound, its stored one.
+  const render = (sheetId: string, ref: string, cell: SheetCell): EvaluatedCell => {
+    try {
+      return evaluation.cell(sheetId, ref);
+    } catch (error) {
+      if (!(error instanceof FormulaWorkLimitError)) throw error;
+      cellsPastFormulaBound += 1;
+      return renderCell(cell, cell.v);
+    }
+  };
   const names = excelSheetNames(book.sheets.map((sheet) => sheet.name));
   // A later sheet wins a name clash, as it does in the formula engine's lookup.
   const exportedNames = new Map(book.sheets.map((sheet, index) => [sheet.name.toLowerCase(), names[index]!]));
@@ -184,7 +212,7 @@ function renderWorkbookXlsx(book: Workbook): Promise<Buffer | ArrayBuffer> {
       setCellValue(
         sheet.getCell(position.row + 1, position.col + 1),
         cell,
-        evaluation.cell(sheetModel.id, ref),
+        () => render(sheetModel.id, ref, cell),
         exportedNames,
       );
     }
@@ -192,13 +220,18 @@ function renderWorkbookXlsx(book: Workbook): Promise<Buffer | ArrayBuffer> {
       sheet.getColumn(label).width = excelColumnWidth(px);
     }
   });
-  return workbook.xlsx.writeBuffer();
+  return { bytes: await workbook.xlsx.writeBuffer(), cellsPastFormulaBound };
 }
 
-export async function renderXlsx(state: WorkpieceState): Promise<Uint8Array> {
+export async function renderXlsx(
+  state: WorkpieceState,
+): Promise<Pick<FormatExport, "bytes" | "cellsPastFormulaBound">> {
   if ("workbook" in state) {
-    const bytes = await renderWorkbookXlsx(state.workbook);
-    return bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    const { bytes, cellsPastFormulaBound } = await renderWorkbookXlsx(state.workbook);
+    return {
+      bytes: bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes),
+      ...(cellsPastFormulaBound > 0 ? { cellsPastFormulaBound } : {}),
+    };
   }
   // A non-spreadsheet state exported to XLSX: one sheet of its flattened text.
   const rows = parseCsv(textForState(state));
@@ -209,7 +242,7 @@ export async function renderXlsx(state: WorkpieceState): Promise<Uint8Array> {
     sheet.addRow(row);
   });
   const bytes = await workbook.xlsx.writeBuffer();
-  return bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  return { bytes: bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes) };
 }
 
 /** An exceljs ARGB (`FFRRGGBB`) or RGB hex to canonical `#rrggbb`, or undefined. */

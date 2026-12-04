@@ -13,6 +13,9 @@ export interface FormatExport {
   readonly bytes: Uint8Array;
   readonly contentType: string;
   readonly extension: string;
+  /** XLSX, only when the export reached its formula bound
+   *  (XLSX_EXPORT_MAX_CELL_READS): the cells formatted from their stored value. */
+  readonly cellsPastFormulaBound?: number;
 }
 
 export const encoder = new TextEncoder();

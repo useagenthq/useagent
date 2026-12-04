@@ -8,6 +8,7 @@ import {
   migrateSlidesToDeck,
   type DeckBlock,
   type PresentationDeck,
+  type SheetCell,
   type Workbook,
 } from "@useagent/artifact-workspace";
 import {
@@ -27,6 +28,7 @@ import {
   UnsupportedPdfUnicodeError,
   XLSX_CONTENT_TYPE,
 } from "../src";
+import { XLSX_EXPORT_MAX_CELL_READS } from "../src/xlsx";
 
 function pptxTextShape(options: {
   readonly id: number;
@@ -392,6 +394,137 @@ describe("artifact native formats", () => {
     expect(sheet.getCell("A13").numFmt).toBe("0.00%");
     expect(sheet.getCell("A14").value).toBe("1e400");
     expect(sheet.getCell("A14").numFmt).toBe("0.00%");
+  });
+
+  test("computes only the formulas a format needs, and stops at the export's work bound", async () => {
+    // 100 sums of 200,000 cells each in 4 KB of workbook: 20 million reads held export for seconds.
+    const sums = (cell: SheetCell): Record<string, SheetCell> =>
+      Object.fromEntries(Array.from({ length: 100 }, (_, index) => [`GW${index + 1}`, cell]));
+    const percent = { numFmt: "percent" as const };
+    const exportSums = async (cells: Record<string, SheetCell>) => {
+      const workbook: Workbook = {
+        schemaVersion: 2,
+        activeSheetId: "sums",
+        sheets: [{ id: "sums", name: "Sums", rowCount: 1000, colCount: 205, cells }],
+      };
+      const output = await renderArtifactExport({ workbook }, "xlsx");
+      const reloaded = new ExcelJS.Workbook();
+      const buffer = Buffer.from(output.bytes);
+      const bytes = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
+      await reloaded.xlsx.load(bytes as unknown as Parameters<typeof reloaded.xlsx.load>[0]);
+      return { output, sheet: reloaded.getWorksheet("Sums")! };
+    };
+
+    // No format needs the plain sums, so none is computed and the percent one after them still is.
+    const plain = await exportSums({
+      ...sums({ v: "", f: "=SUM(A1:GR1000)" }),
+      GW101: { v: 0.555, f: "=SUM(A1:GR1000)", fmt: percent },
+    });
+    expect(plain.output.cellsPastFormulaBound).toBeUndefined();
+    expect(plain.sheet.getCell("GW101").numFmt).toBe("0%");
+
+    // Each sum reads its own cell and 200,000 more: the bound computes this many, then stops.
+    const computed = Math.floor(XLSX_EXPORT_MAX_CELL_READS / 200_001);
+    const bounded = await exportSums(sums({ v: 0.555, f: "=SUM(A1:GR1000)", fmt: percent }));
+    expect(bounded.output.cellsPastFormulaBound).toBe(100 - computed);
+    // A computed sum of blanks is 0 ("0%"); past the bound the stored 0.555 ("55.5%") sets the format.
+    expect(bounded.sheet.getCell(`GW${computed}`).numFmt).toBe("0%");
+    expect(bounded.sheet.getCell(`GW${computed + 1}`).numFmt).toBe("0.0%");
+    expect(bounded.sheet.getCell("GW100").numFmt).toBe("0.0%");
+    for (let row = 1; row <= 100; row += 1) {
+      expect(bounded.sheet.getCell(`GW${row}`).formula).toBe("SUM(A1:GR1000)");
+    }
+  });
+
+  test("exports percent formulas that name cells past any sheet instead of never finishing", async () => {
+    // A column label of 300 letters, or a row of 400 digits, parses to Infinity;
+    // one of 30 letters is a finite column past 2^53, where adding one changes nothing.
+    const column = "Z".repeat(300);
+    const row = "9".repeat(400);
+    const far = "Z".repeat(30);
+    const formulas = [
+      `${column}1`,
+      `${column}1=0`,
+      `SUM(${column}1:${column}1)`,
+      `SUM(A${row}:A${row})`,
+      `SUM(${far}1:${far}1)`,
+    ];
+    const workbook: Workbook = {
+      schemaVersion: 2,
+      activeSheetId: "edge",
+      sheets: [{
+        id: "edge",
+        name: "Edge",
+        rowCount: formulas.length,
+        colCount: 1,
+        cells: Object.fromEntries(formulas.map((formula, index) => [
+          `A${index + 1}`,
+          { v: "", f: `=${formula}`, fmt: { numFmt: "percent" as const } },
+        ])),
+      }],
+    };
+
+    const output = await renderArtifactExport({ workbook }, "xlsx");
+    const reloaded = new ExcelJS.Workbook();
+    const buffer = Buffer.from(output.bytes);
+    const bytes = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength);
+    await reloaded.xlsx.load(bytes as unknown as Parameters<typeof reloaded.xlsx.load>[0]);
+    const sheet = reloaded.getWorksheet("Edge")!;
+    formulas.forEach((formula, index) => expect(sheet.getCell(`A${index + 1}`).formula).toBe(formula));
+  });
+
+  test("exports a megabyte of references to a far column without rebuilding its long label", async () => {
+    // 123 percent formulas of 35 comparisons each with a 218-letter column: few
+    // reads, but building that A1 on every read held export for over a second.
+    const ref = `${"O".repeat(218)}1`;
+    const formula = `=${Array.from({ length: 35 }, () => `IF(${ref}=0,1,0)`).join("+")}`;
+    const workbook: Workbook = {
+      schemaVersion: 2,
+      activeSheetId: "far",
+      sheets: [{
+        id: "far",
+        name: "Far",
+        rowCount: 123,
+        colCount: 1,
+        cells: Object.fromEntries(Array.from({ length: 123 }, (_, index) => [
+          `A${index + 1}`,
+          { v: "", f: formula, fmt: { numFmt: "percent" as const } },
+        ])),
+      }],
+    };
+
+    const started = performance.now();
+    const output = await renderArtifactExport({ workbook }, "xlsx");
+    // About 40 ms here; the bound is generous so a slow machine never flakes.
+    expect(performance.now() - started).toBeLessThan(1_000);
+    expect(output.cellsPastFormulaBound).toBeUndefined();
+  });
+
+  test("counts a long text toward the work bound each time a percent formula reads it", async () => {
+    // 120 formulas each read one 8,192-character text 1,800 times: few reads, much scanning.
+    const references = Array.from({ length: 1_800 }, () => "A1").join(",");
+    const workbook: Workbook = {
+      schemaVersion: 2,
+      activeSheetId: "text",
+      sheets: [{
+        id: "text",
+        name: "Text",
+        rowCount: 120,
+        colCount: 2,
+        cells: {
+          A1: { v: `${"1".repeat(8_191)}x` },
+          ...Object.fromEntries(Array.from({ length: 120 }, (_, index) => [
+            `B${index + 1}`,
+            { v: "", f: `=SUM(${references})`, fmt: { numFmt: "percent" as const } },
+          ])),
+        },
+      }],
+    };
+
+    const output = await renderArtifactExport({ workbook }, "xlsx");
+    // Each formula costs its own read and 1,800 reads of 1 + 8,192 / 64 each.
+    const computed = Math.floor(XLSX_EXPORT_MAX_CELL_READS / (1 + 1_800 * (1 + 8_192 / 64)));
+    expect(output.cellsPastFormulaBound).toBe(120 - computed);
   });
 
   test("keeps exported sheet names within 31 characters, unique and free of edge apostrophes", async () => {
