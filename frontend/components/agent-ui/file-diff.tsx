@@ -1,5 +1,5 @@
-// Ported from beui.dev registry "file-diff" (components/agents/file-diff.tsx +
-// agent-disclosure, lib/ease inlined). Re-expressed with our tokens + Remixicon.
+// Ported from beui.dev registry "file-diff" (components/agents/file-diff.tsx; the disclosure
+// now comes from the shared agent-disclosure.tsx). Re-expressed with our tokens + Remixicon.
 // The shiki syntax highlighter was dropped in favor of a clean mono/token diff view.
 // A collapsible added/removed line diff viewer for a single file, with a streaming
 // state, change counts, and a copy action.
@@ -12,9 +12,8 @@ import {
   RiFileCopyLine,
   RiLoader4Line,
 } from "@remixicon/react";
-import { motion, useReducedMotion, type HTMLMotionProps } from "motion/react";
+import { motion, useReducedMotion } from "motion/react";
 import {
-  type CSSProperties,
   type ReactNode,
   useCallback,
   useEffect,
@@ -24,8 +23,9 @@ import {
   useState,
 } from "react";
 
-import { EASE_OUT } from "@/lib/motion";
 import { cx } from "@/utils/cx";
+
+import { AgentDisclosure } from "./agent-disclosure";
 
 // -- motion tokens ---------------------------------------------------------
 const SPRING_PRESS = { type: "spring", stiffness: 500, damping: 30, mass: 0.6 } as const;
@@ -40,48 +40,6 @@ export interface FileDiffLine {
   oldLine?: number;
   newLine?: number;
   content: string;
-}
-
-// -- collapsible disclosure ------------------------------------------------
-interface AgentDisclosureProps extends Omit<HTMLMotionProps<"div">, "animate" | "initial"> {
-  open: boolean;
-  openHeight?: CSSProperties["height"];
-}
-
-function AgentDisclosure({
-  open,
-  openHeight = "auto",
-  className,
-  style,
-  transition,
-  ...props
-}: AgentDisclosureProps) {
-  const reduce = useReducedMotion() ?? false;
-  return (
-    <motion.div
-      {...props}
-      aria-hidden={!open}
-      inert={!open}
-      initial={false}
-      animate={
-        reduce
-          ? { opacity: open ? 1 : 0 }
-          : {
-              opacity: open ? 1 : 0,
-              clipPath: open ? "inset(0 0 0% 0)" : "inset(0 0 100% 0)",
-              y: open ? 0 : -4,
-            }
-      }
-      transition={transition ?? { duration: reduce ? 0 : open ? 0.22 : 0.14, ease: EASE_OUT }}
-      className={cx("overflow-hidden", className)}
-      style={{
-        ...style,
-        height: open ? openHeight : 0,
-        pointerEvents: open ? undefined : "none",
-        transformOrigin: "top",
-      }}
-    />
-  );
 }
 
 // -- change counter --------------------------------------------------------

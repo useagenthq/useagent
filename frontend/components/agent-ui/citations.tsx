@@ -1,15 +1,17 @@
-// Ported from beui.dev registry "citations" (components/agents/citations.tsx +
-// agent-disclosure, lib/ease, lib/favicon inlined). Re-expressed with our tokens +
+// Ported from beui.dev registry "citations" (components/agents/citations.tsx; the disclosure
+// now comes from the shared agent-disclosure.tsx; lib/ease and lib/favicon are inlined). Re-expressed with our tokens +
 // Remixicon. Inline citation markers paired with a collapsible, progressively rendered
 // reference collection.
 "use client";
 
 import { RiArrowDownSLine, RiBookOpenLine, RiExternalLinkLine, RiGlobalLine } from "@remixicon/react";
-import { AnimatePresence, motion, useReducedMotion, type HTMLMotionProps } from "motion/react";
-import { type CSSProperties, type ReactNode, useCallback, useId, useState } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { type ReactNode, useCallback, useId, useState } from "react";
 
 import { EASE_OUT } from "@/lib/motion";
 import { cx } from "@/utils/cx";
+
+import { AgentDisclosure } from "./agent-disclosure";
 
 // -- motion tokens ---------------------------------------------------------
 const SPRING_SWAP = { type: "spring", stiffness: 460, damping: 30, mass: 0.55 } as const;
@@ -33,48 +35,6 @@ export interface CitationItem {
 
 function citationTargetId(prefix: string, citationId: string) {
   return `${prefix}-${citationId.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
-}
-
-// -- collapsible disclosure ------------------------------------------------
-interface AgentDisclosureProps extends Omit<HTMLMotionProps<"div">, "animate" | "initial"> {
-  open: boolean;
-  openHeight?: CSSProperties["height"];
-}
-
-function AgentDisclosure({
-  open,
-  openHeight = "auto",
-  className,
-  style,
-  transition,
-  ...props
-}: AgentDisclosureProps) {
-  const reduce = useReducedMotion() ?? false;
-  return (
-    <motion.div
-      {...props}
-      aria-hidden={!open}
-      inert={!open}
-      initial={false}
-      animate={
-        reduce
-          ? { opacity: open ? 1 : 0 }
-          : {
-              opacity: open ? 1 : 0,
-              clipPath: open ? "inset(0 0 0% 0)" : "inset(0 0 100% 0)",
-              y: open ? 0 : -4,
-            }
-      }
-      transition={transition ?? { duration: reduce ? 0 : open ? 0.22 : 0.14, ease: EASE_OUT }}
-      className={cx("overflow-hidden", className)}
-      style={{
-        ...style,
-        height: open ? openHeight : 0,
-        pointerEvents: open ? undefined : "none",
-        transformOrigin: "top",
-      }}
-    />
-  );
 }
 
 /** Inline citation marker - a small numbered chip that jumps to the matching source row. */

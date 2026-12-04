@@ -1,5 +1,5 @@
-// Ported from beui.dev registry "agent-activity" (components/agents/agent-activity.tsx +
-// agent-disclosure, lib/ease, and the thinking shimmer inlined). Re-expressed with our
+// Ported from beui.dev registry "agent-activity" (components/agents/agent-activity.tsx; the disclosure
+// now comes from the shared agent-disclosure.tsx; lib/ease and the thinking shimmer are inlined). Re-expressed with our
 // tokens + Remixicon. A live agent activity feed: a streaming, collapsible timeline
 // of steps, tool calls, web searches and reasoning traces with a working/complete summary.
 "use client";
@@ -20,7 +20,6 @@ import {
 } from "@remixicon/react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import {
-  type CSSProperties,
   type ReactNode,
   useCallback,
   useEffect,
@@ -32,6 +31,8 @@ import {
 
 import { EASE_OUT } from "@/lib/motion";
 import { cx } from "@/utils/cx";
+
+import { AgentDisclosure } from "./agent-disclosure";
 
 // -- motion tokens ---------------------------------------------------------
 const SPRING_SWAP = { type: "spring", stiffness: 460, damping: 30, mass: 0.55 } as const;
@@ -91,45 +92,6 @@ export type AgentActivityItem =
   | AgentActivityTool
   | AgentActivityTrace;
 export type AgentActivityContentType = AgentActivityItem["type"] | "mixed";
-
-// -- collapsible disclosure ------------------------------------------------
-function AgentDisclosure({
-  open,
-  openHeight = "auto",
-  children,
-  ...props
-}: {
-  open: boolean;
-  openHeight?: CSSProperties["height"];
-  children: ReactNode;
-  id?: string;
-  role?: string;
-  "aria-labelledby"?: string;
-}) {
-  const reduce = useReducedMotion() ?? false;
-  return (
-    <motion.div
-      {...props}
-      aria-hidden={!open}
-      inert={!open}
-      initial={false}
-      animate={
-        reduce
-          ? { opacity: open ? 1 : 0 }
-          : {
-              opacity: open ? 1 : 0,
-              clipPath: open ? "inset(0 0 0% 0)" : "inset(0 0 100% 0)",
-              y: open ? 0 : -4,
-            }
-      }
-      transition={{ duration: reduce ? 0 : open ? 0.22 : 0.14, ease: EASE_OUT }}
-      className="overflow-hidden"
-      style={{ height: open ? openHeight : 0, pointerEvents: open ? undefined : "none", transformOrigin: "top" }}
-    >
-      {children}
-    </motion.div>
-  );
-}
 
 // -- thinking shimmer (reuses the global agent-progress-loading-text sweep) --
 function ThinkingShimmer({ children = "Thinking..." }: { children?: ReactNode }) {

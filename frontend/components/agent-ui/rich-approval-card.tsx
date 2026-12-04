@@ -1,6 +1,6 @@
-// Ported from beui.dev registry "approval-card" (components/agents/approval-card.tsx +
-// agent-disclosure, roll text-swap, and the focused Button / Checkbox / Radio / Input
-// motion primitives inlined). Re-expressed with our tokens + Remixicon. A detailed,
+// Ported from beui.dev registry "approval-card" (components/agents/approval-card.tsx; the disclosure
+// now comes from the shared agent-disclosure.tsx; roll text-swap and the focused Button / Checkbox / Radio / Input
+// motion primitives are inlined). Re-expressed with our tokens + Remixicon. A detailed,
 // multi-step approval card: a stepped question flow (single-select, multi-select, custom
 // input) with a rolling title swap, progress dots, and auto-advance, plus a simple
 // approve / request-changes / reject mode.
@@ -30,6 +30,8 @@ import {
 import { EASE_OUT } from "@/lib/motion";
 import { cx } from "@/utils/cx";
 
+import { AgentDisclosure } from "./agent-disclosure";
+
 // -- motion tokens ---------------------------------------------------------
 const SPRING_PRESS = { type: "spring", stiffness: 500, damping: 30, mass: 0.6 } as const;
 const SPRING_SWAP = { type: "spring", stiffness: 460, damping: 30, mass: 0.55 } as const;
@@ -46,32 +48,6 @@ function useHoverCapable() {
     return () => mq.removeEventListener?.("change", update);
   }, []);
   return canHover;
-}
-
-// -- collapsible disclosure ------------------------------------------------
-function AgentDisclosure({ open, children }: { open: boolean; children: ReactNode }) {
-  const reduce = useReducedMotion() ?? false;
-  return (
-    <motion.div
-      aria-hidden={!open}
-      inert={!open}
-      initial={false}
-      animate={
-        reduce
-          ? { opacity: open ? 1 : 0 }
-          : {
-              opacity: open ? 1 : 0,
-              clipPath: open ? "inset(0 0 0% 0)" : "inset(0 0 100% 0)",
-              y: open ? 0 : -4,
-            }
-      }
-      transition={{ duration: reduce ? 0 : open ? 0.22 : 0.14, ease: EASE_OUT }}
-      className="overflow-hidden"
-      style={{ height: open ? "auto" : 0, pointerEvents: open ? undefined : "none", transformOrigin: "top" }}
-    >
-      {children}
-    </motion.div>
-  );
 }
 
 // -- rolling title swap ----------------------------------------------------
