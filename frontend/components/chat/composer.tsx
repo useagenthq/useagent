@@ -21,6 +21,7 @@ import { mentionsToRunResources, useComposerMentions } from "@/components/chat/c
 import { CatalogModelPicker } from "@/components/chat/catalog-model-picker";
 import { attachmentIntake, useRunUploads } from "@/components/chat/run-uploads";
 import {
+  COMMAND_LISTBOX_ID,
   type CommandPickerStatus,
   commandOptionId,
   filterCommands,
@@ -567,10 +568,10 @@ export function Composer({
       )}
 
       {/* No overflow-hidden here: the engine-picker popover opens upward past
-          the card edge and must not be clipped. */}
+          the card edge and must not be clipped. Focus shows on the card. */}
       <div
         className={cn(
-          "border-border-button-default bg-background-primary-default border",
+          "border-border-button-default bg-background-primary-default border focus-within:border-border-focus-ring focus-within:ring-1 focus-within:ring-border-focus-ring",
           hero ? "rounded-3xl shadow-md" : "rounded-[20px]",
         )}
       >
@@ -641,7 +642,7 @@ export function Composer({
               aria-autocomplete="list"
               aria-expanded={mentions.open || cmdActive}
               aria-controls={
-                mentions.open ? mentions.listboxId : cmdActive ? "slashcmd-label" : undefined
+                mentions.open ? mentions.listboxId : cmdActive ? COMMAND_LISTBOX_ID : undefined
               }
               aria-activedescendant={
                 mentions.open

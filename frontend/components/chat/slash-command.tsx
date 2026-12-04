@@ -75,6 +75,9 @@ export function filterCommands(
 /** Stable option id for aria-activedescendant wiring on the composer textarea. */
 export const commandOptionId = (name: string) => `slashcmd-opt-${name}`;
 
+/** The command list's id, which the composer textarea's aria-controls points at. */
+export const COMMAND_LISTBOX_ID = "slashcmd-listbox";
+
 export function SlashCommandPopover({
   matches,
   highlight,
@@ -124,7 +127,12 @@ export function SlashCommandPopover({
       <p className="text-mono-label text-text-tertiary px-2 pb-1 pt-1.5" id="slashcmd-label">
         {header}
       </p>
-      <div className="max-h-72 overflow-y-auto" role="listbox" aria-labelledby="slashcmd-label">
+      <div
+        id={COMMAND_LISTBOX_ID}
+        className="max-h-72 overflow-y-auto"
+        role="listbox"
+        aria-labelledby="slashcmd-label"
+      >
         {statusRow}
         {status === "ready" &&
           matches.map((c, i) => (
