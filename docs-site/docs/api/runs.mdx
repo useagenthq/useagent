@@ -62,6 +62,102 @@ and `allowance`) or `402 sandbox_minutes_exceeded` (with `message`, `used`, and
 per-org queue ceiling; `503 run_admission_closed` (with `retryable: true` and
 `message`).
 
+### Create and read a run
+
+The examples below came from a local development stack with development mode
+on. No engine was sent, so the backend selected the scripted `mock` engine. No
+model or sandbox credentials were needed. The commands use the backend's default
+local port, 3201 (`PORT` in `backend/src/env.ts`). Create an organization API key in
+Settings > API keys before using the bearer examples. Although the routes on
+this page are org-session scoped unless noted, an organization API key may call
+`POST /api/runs`, `GET /api/runs`, `GET /api/runs/changes`, `GET /api/runs/:id`,
+and `GET /api/runs/:id/uploads`, `/timings`, `/events` and `/thread-events`
+(the allowlist in `backend/src/middleware/bearer.ts`). Other routes on this page
+answer a key with `401 bearer_forbidden`.
+
+Create a run with an idempotency key:
+
+```bash
+curl -i -X POST http://localhost:3201/api/runs \
+  -H "Authorization: Bearer uak_..." \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: docs-example-1" \
+  -d '{"prompt":"Summarize the README in three bullet points"}'
+```
+
+The first request returned `201 Created`:
+
+```json
+{
+  "id": "a3568f46-1727-455e-b700-88b37018534c",
+  "status": "running",
+  "queue": { "state": "leased", "reason": null, "position": 0 }
+}
+```
+
+Sending the same request again with the same `Idempotency-Key` returned `200
+OK` and the existing run id:
+
+```json
+{
+  "id": "a3568f46-1727-455e-b700-88b37018534c"
+}
+```
+
+Fetch the whole thread after the run settles:
+
+```bash
+curl "http://localhost:3201/api/runs/a3568f46-1727-455e-b700-88b37018534c?thread=1" \
+  -H "Authorization: Bearer uak_..."
+```
+
+This trimmed `200 OK` response keeps some of the run's fields and two of the
+eight captured steps. `"...": "..."` and `"..."` mark content removed from the
+sample; `packages/agent-client/src/wire.ts` (`ApiRun`) has every field.
+
+```json
+{
+  "thread": [
+    {
+      "id": "a3568f46-1727-455e-b700-88b37018534c",
+      "prompt": "Summarize the README in three bullet points",
+      "model": "claude-opus-5",
+      "engine": "mock",
+      "status": "completed",
+      "summary": "7 tools, edited 3 files, ran 3 commands",
+      "duration_ms": 5648,
+      "thread_id": "a3568f46-1727-455e-b700-88b37018534c",
+      "created_at": "2026-12-04T01:37:26.093Z",
+      "updated_at": "2026-12-04T01:37:31.795Z",
+      "...": "...",
+      "steps": [
+        {
+          "id": "6bf1ab7d-0e5b-4cd1-b12d-94304e77dfd9",
+          "run_id": "a3568f46-1727-455e-b700-88b37018534c",
+          "idx": 0,
+          "kind": "command",
+          "label": "Cloning repository",
+          "chip": "git",
+          "code_json": null,
+          "created_at": "2026-12-04T01:37:26.832Z"
+        },
+        {
+          "id": "30012986-103c-4363-9dee-7b0e0ee21bef",
+          "run_id": "a3568f46-1727-455e-b700-88b37018534c",
+          "idx": 1,
+          "kind": "command",
+          "label": "Running Command",
+          "chip": "script",
+          "code_json": null,
+          "created_at": "2026-12-04T01:37:27.536Z"
+        },
+        "..."
+      ]
+    }
+  ]
+}
+```
+
 ## Threads
 
 A thread id here is the root run id. `THREAD_RELATIONSHIPS_WRITE=off` makes the
@@ -122,8 +218,63 @@ no-cache, no-transform` and `X-Accel-Buffering: no`, with a 25s heartbeat.
 | Method | Path | Description | Notes |
 | --- | --- | --- | --- |
 | GET | `/api/runs/changes` | Tenant-scoped invalidation stream for ambient surfaces. | Carries ids only ("refresh this snapshot"), no payloads. |
-| GET | `/api/runs/:rootRunId/thread-events` | One stream aggregating every run in a conversation. | Frames: `snapshot`, `run`, `step`, `delta`, `native`, `canonical`, `canonical-complete`, `done` (settles one run, does not close). Overflow past the live-frame bound closes the socket so the client reconnects to a fresh snapshot. |
+| GET | `/api/runs/:rootRunId/thread-events` | One stream aggregating every run in a conversation. | After the `: open` comment, the first event on every connection is `resume`: `{threadId, resume: {canonicalAfter, reset, epoch}}`. Other frames: `snapshot`, `run`, `step`, `delta`, `native`, `canonical`, `canonical-complete`, `done` (settles one run, does not close). Resume query parameters: `canonicalAfter` is the newest canonical delivery sequence held by the client; `canonicalId` is that row's event id; `epoch` is the backend process epoch from the earlier `resume` frame; all three are needed to resume the canonical lane. Repeat `nativeAfter=<runId>:<seq>:<digest>` (at most 200, `NATIVE_CURSOR_LIMIT`) for each sealed run whose native frames the client holds, where `digest` is `nativeHoldDigest` of the held `(eventId, seq)` pairs (both in `packages/agent-client/src/thread-events.ts`). A `nativeAfter` entry is honoured only with the current `epoch`, when the canonical cursor was not reset, and when `seq` has reached the run's sealed watermark; otherwise that run's native frames are replayed in full. Malformed or incomplete cursors are treated as absent. Overflow past the live-frame bound closes the socket so the client reconnects to a fresh snapshot. See `backend/src/runs/thread-resume.ts` and `backend/src/runs/routes.ts`. |
 | GET | `/api/runs/:id/events` | Per-run trace: replay existing steps, then live-push. | Query `cursor` (native seq; replays frames strictly greater). Frames: `step`, `delta`, `native`, `done` (closes). The rollback path, kept beside thread-events. `404 run not found`. |
+
+### Stream a thread
+
+Use `-N` so curl prints frames as they arrive:
+
+```bash
+curl -N \
+  "http://localhost:3201/api/runs/a3568f46-1727-455e-b700-88b37018534c/thread-events" \
+  -H "Authorization: Bearer uak_..."
+```
+
+The server sends the `: open` comment first and heartbeat comments while the
+connection stays open. This sample keeps the first two step frames from the
+capture and uses `...` where content was removed:
+
+```text
+: open
+
+event: resume
+data: {"threadId":"a3568f46-1727-455e-b700-88b37018534c","resume":{"canonicalAfter":0,"reset":false,"epoch":"ea2b8f83-aa11-465a-9885-9e75ab50480e"}}
+
+event: snapshot
+data: {"threadId":"a3568f46-1727-455e-b700-88b37018534c","runs":[{"id":"a3568f46-1727-455e-b700-88b37018534c","prompt":"Summarize the README in three bullet points","model":"claude-opus-5","engine":"mock","status":"running","summary":null,"duration_ms":null,...,"thread_id":"a3568f46-1727-455e-b700-88b37018534c","created_at":"2026-12-04T01:37:26.093Z",...,"steps":[]}]}
+
+event: step
+data: {"threadId":"a3568f46-1727-455e-b700-88b37018534c","runId":"a3568f46-1727-455e-b700-88b37018534c","step":{"id":"6bf1ab7d-0e5b-4cd1-b12d-94304e77dfd9","run_id":"a3568f46-1727-455e-b700-88b37018534c","idx":0,"kind":"command","label":"Cloning repository","chip":"git","code_json":null,"created_at":"2026-12-04T01:37:26.832Z"}}
+
+event: step
+data: {"threadId":"a3568f46-1727-455e-b700-88b37018534c","runId":"a3568f46-1727-455e-b700-88b37018534c","step":{"id":"30012986-103c-4363-9dee-7b0e0ee21bef","run_id":"a3568f46-1727-455e-b700-88b37018534c","idx":1,"kind":"command","label":"Running Command","chip":"script","code_json":null,"created_at":"2026-12-04T01:37:27.536Z"}}
+
+...
+
+event: done
+data: {"threadId":"a3568f46-1727-455e-b700-88b37018534c","runId":"a3568f46-1727-455e-b700-88b37018534c","status":"completed"}
+```
+
+A `done` frame settles one run and does not close the thread stream.
+
+The server accepts a canonical cursor only when its epoch belongs to the current
+backend process and its sequence still names the same event id. If the cursor
+came from another backend epoch or does not match, `reset` is `true`. The client
+must drop what it held and apply the snapshot that follows. For example, the
+captured reconnect used
+`?canonicalAfter=5&canonicalId=00000000-0000-4000-8000-000000000000&epoch=old-epoch`
+and began with:
+
+```text
+: open
+
+event: resume
+data: {"threadId":"a3568f46-1727-455e-b700-88b37018534c","resume":{"canonicalAfter":0,"reset":true,"epoch":"ea2b8f83-aa11-465a-9885-9e75ab50480e"}}
+
+event: snapshot
+...
+```
 
 ## Chat
 
