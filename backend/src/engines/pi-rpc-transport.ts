@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { MAX_RPC_FRAME_BYTES } from "@oh-my-pi/pi-coding-agent/modes/rpc/rpc-frame";
 import type { SandboxHandle, SandboxProcess, SandboxPtyHandle } from "../sandboxes/provider";
+import { shellQuote } from "../util/shell-quote";
 
 const PROCESS_SESSION_READ_BYTES = 256 * 1024;
 const PROCESS_SESSION_READ_RETRY_MS = 15_000;
@@ -25,10 +26,6 @@ export function piProcessSessionPrefix(sandboxId: string): string {
 export function processSessionTransportAvailable(process: SandboxProcess): boolean {
   return typeof process.getSessionCommand === "function" &&
     typeof process.sendSessionCommandInput === "function";
-}
-
-function shellQuote(value: string): string {
-  return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
 function ownedSpoolPaths(processSessionId: string): { stdout: string; stderr: string } {

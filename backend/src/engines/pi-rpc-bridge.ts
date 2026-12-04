@@ -12,6 +12,7 @@ import {
 import type { SandboxHandle } from "../sandboxes/provider";
 import { ExpectedSandboxMismatchError } from "../sandboxes/binding";
 import type { ExpectedSandboxBinding } from "../sandboxes/expected-binding";
+import { shellQuote } from "../util/shell-quote";
 import { PI_CODING_AGENT_VERSION, type PreparedPiRuntime } from "./pi-runtime-config";
 import {
   cleanupOwnedPiTransports,
@@ -26,10 +27,6 @@ const RPC_REQUEST_TIMEOUT_MS = 30_000;
 const RPC_CHILD_TRANSCRIPT_TIMEOUT_MS = 2_000;
 const RPC_TEARDOWN_TIMEOUT_MS = 5_000;
 const LEADING_TERMINAL_CONTROL = /^(?:\u0007|\u001b\[[0-?]*[ -/]*[@-~])/u;
-
-function shellQuote(value: string): string {
-  return `'${value.replaceAll("'", "'\\''")}'`;
-}
 
 function piRpcCommand(input: {
   readonly workdir: string;

@@ -10,6 +10,7 @@ import {
   resolveAttachedSandboxWorkspaceRoot,
 } from "../sandboxes/workspace";
 import { awaitWithSignal } from "../util/abortable-operation";
+import { shellQuote } from "../util/shell-quote";
 import { MAX_ARTIFACT_BYTES } from "./publish";
 import { isSandboxUnresponsiveError } from "@useagent/sandbox-contract";
 
@@ -96,10 +97,6 @@ export async function sandboxStillAnswers(run: RunRow, signal?: AbortSignal): Pr
   } catch {
     return false;
   }
-}
-
-function shellQuote(value: string): string {
-  return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
 const pruneClause = (names: readonly string[]) => names

@@ -1,4 +1,5 @@
 import { SANDBOX_STATE_HOME } from "../sandboxes/sandbox-names";
+import { shellQuote } from "../util/shell-quote";
 import { BROWSER_CDP_ENDPOINT, BROWSER_DISPLAY } from "./browser-mcp";
 import {
   BROWSER_CDP_PORT,
@@ -11,10 +12,6 @@ export const DESKTOP_PORT = 6080;
 export const DESKTOP_VNC_PORT = 5900;
 // Xorg's lock and socket names use the display number without its leading colon.
 const BROWSER_DISPLAY_NUMBER = BROWSER_DISPLAY.slice(1);
-
-function shellQuote(value: string): string {
-  return `'${value.replaceAll("'", "'\\''")}'`;
-}
 
 export const DESKTOP_REQUIRED_BINARIES = [
   "Xorg",

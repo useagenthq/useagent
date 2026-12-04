@@ -8,6 +8,7 @@ import {
   piToolGatewayDescriptor,
 } from "../provider-gateway/sandbox-config";
 import type { SandboxHandle, SandboxRuntimeLayout } from "../sandboxes/provider";
+import { shellQuote } from "../util/shell-quote";
 import { buildSandboxBunProbeCommand, ensureSandboxBun } from "./sandbox-bun";
 import type { EngineRunContext } from "./types";
 import { PI_BROKER_PORT, startPiCredentialBroker } from "./pi-credential-broker";
@@ -91,10 +92,6 @@ function mcpConfig(enabled: boolean): Record<string, unknown> {
           }
         : {},
   } satisfies Record<string, unknown>;
-}
-
-function shellQuote(value: string): string {
-  return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
 async function uploadPiFile(

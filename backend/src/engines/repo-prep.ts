@@ -13,6 +13,7 @@ import { parseRepoRef } from "../github/repo-ref";
 import { RUN_TIMING_OUTCOMES, RUN_TIMING_STAGES } from "../runs/run-timing";
 import { hasExactGitHubRepositoryUrlProvenance } from "../resources/public-github";
 import type { RunResource } from "../resources/types";
+import { shellQuote as shq } from "../util/shell-quote";
 import type { EngineRunContext } from "./types";
 import { truncate } from "./util";
 
@@ -44,10 +45,8 @@ export function runtimeUserOwnershipMarker(
   return `${repoStateRoot(layout)}/repo-runtime-ownership/${digest}`;
 }
 
-/** POSIX single-quote a string for safe interpolation into a shell command. */
-export function shq(s: string): string {
-  return `'${s.replace(/'/g, `'\\''`)}'`;
-}
+// Kept for existing importers in sandbox-turn-preparation, repository tools, and tests; util/shell-quote.ts owns it.
+export { shq };
 
 async function githubAuthEnv(
   repository: string,

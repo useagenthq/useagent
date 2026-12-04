@@ -1,6 +1,7 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { shellQuote } from "../util/shell-quote";
 
 export interface UploadScanInput {
   readonly name: string;
@@ -69,10 +70,6 @@ function configuredTimeoutMs(): number {
     );
   }
   return value;
-}
-
-function shellQuote(value: string): string {
-  return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
 async function scanWithCommand(command: string, input: UploadScanInput): Promise<UploadScanResult> {

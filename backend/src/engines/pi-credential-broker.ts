@@ -1,6 +1,7 @@
 import type { ProviderId } from "../provider-gateway/provider";
 import type { ToolGatewayCapabilityDescriptor } from "../knowledge/gateway/descriptor";
 import type { SandboxHandle } from "../sandboxes/provider";
+import { shellQuote } from "../util/shell-quote";
 
 export const PI_BROKER_PORT = 19483;
 
@@ -52,10 +53,6 @@ http.createServer((request, response) => {
   request.pipe(upstream);
 }).listen(Number(rawPort), "127.0.0.1");
 `;
-
-function shellQuote(value: string): string {
-  return `'${value.replaceAll("'", "'\\''")}'`;
-}
 
 /** The caller must create `root` with mode 0700 and runtime-appropriate ownership
  * before any broker capability is uploaded. */
