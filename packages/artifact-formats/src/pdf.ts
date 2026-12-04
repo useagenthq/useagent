@@ -35,8 +35,12 @@ function wrapText(text: string, maxChars: number): string[] {
   return lines;
 }
 
+// pdf-lib stamps the wall clock into CreationDate/ModDate by default, so the same input
+// would hash to a new storage key every second. Every PDF we write is content-addressed.
+const CLOCK_FREE = { updateMetadata: false } as const;
+
 export async function renderPdf(state: WorkpieceState): Promise<Uint8Array> {
-  const pdf = await PDFDocument.create();
+  const pdf = await PDFDocument.create(CLOCK_FREE);
   const font = await pdf.embedFont(StandardFonts.Helvetica);
   const bold = await pdf.embedFont(StandardFonts.HelveticaBold);
   const supportedCharacters = new Set(font.getCharacterSet());
@@ -139,14 +143,14 @@ function resolvedPageOrder(operation: PdfPageOperation, pageCount: number): numb
 
 /** Apply a page reorder or delete to PDF bytes, returning fresh PDF bytes with
  * the surviving pages copied in the requested order. Pure: same input bytes and
- * operation always yield the same structure, and the source bytes are untouched. */
+ * operation always yield the same bytes, and the source bytes are untouched. */
 export async function applyPdfPageOperation(
   bytes: Uint8Array,
   operation: PdfPageOperation,
 ): Promise<Uint8Array> {
   const source = await loadPdfForPageOps(bytes);
   const order = resolvedPageOrder(operation, source.getPageCount());
-  const output = await PDFDocument.create();
+  const output = await PDFDocument.create(CLOCK_FREE);
   const pages = await output.copyPages(source, order);
   for (const page of pages) output.addPage(page);
   return output.save();
