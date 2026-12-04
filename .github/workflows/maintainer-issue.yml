@@ -1,0 +1,43 @@
+name: maintainer-issue
+
+# Opens an issue as github-actions[bot], so maintainer automation never posts from a person's account.
+# Only people with write access can dispatch it. Inputs reach the shell through env, never through
+# ${{ }} inside the script, so an issue title or body cannot inject shell commands.
+
+on:
+  workflow_dispatch:
+    inputs:
+      title:
+        description: Issue title
+        required: true
+        type: string
+      body:
+        description: Issue body (Markdown)
+        required: true
+        type: string
+      labels:
+        description: Comma-separated labels that already exist in the repo (optional)
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  issues: write
+
+jobs:
+  open:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Open the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TITLE: ${{ inputs.title }}
+          BODY: ${{ inputs.body }}
+          LABELS: ${{ inputs.labels }}
+        run: |
+          set -euo pipefail
+          args=(--title "$TITLE" --body "$BODY")
+          if [ -n "$LABELS" ]; then args+=(--label "$LABELS"); fi
+          gh issue create "${args[@]}"
