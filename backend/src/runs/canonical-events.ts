@@ -15,10 +15,10 @@
  *    receives events from every run in the thread, including runs created later.
  * Runs ALONGSIDE the native lane; additive.
  */
-import { EventEmitter } from "node:events";
 import { and, asc, eq, gt, inArray, max, sql } from "drizzle-orm";
 import { db, type Executor } from "../db/client";
 import { canonicalEvents } from "../db/schema";
+import { keyedPubSub } from "../util/keyed-pubsub";
 import { CANONICAL_SCHEMA_VERSION, type CanonicalAgentEvent } from "@useagent/agent-harness/canonical";
 
 /** A persisted canonical event: the canonical event + its immutable thread delivery
@@ -28,10 +28,7 @@ export type DeliveredCanonicalEvent = CanonicalAgentEvent & {
   readonly revision: number;
 };
 
-const bus = new EventEmitter();
-bus.setMaxListeners(0);
-export const canonicalThreadChannel = (threadId: string): string => `canonical-thread:${threadId}`;
-const canonicalCompleteChannel = (threadId: string): string => `canonical-complete:${threadId}`;
+const deliveredBus = keyedPubSub<DeliveredCanonicalEvent>("canonical-events", "thread");
 
 /** The durable "this run's canonicalization is COMPLETE" signal (H2). Carries the
  *  source watermark it locked in. React trusts the canonical lane for a run ONLY once
@@ -51,14 +48,14 @@ export interface CanonicalizationComplete {
   readonly lostFrames: number;
 }
 
+const completionBus = keyedPubSub<CanonicalizationComplete>("canonical-complete", "thread");
+
 /** Subscribe to a THREAD's live canonical events (all runs, incl. later ones). */
 export function subscribeCanonicalThread(
   threadId: string,
   fn: (e: DeliveredCanonicalEvent) => void,
 ): () => void {
-  const ch = canonicalThreadChannel(threadId);
-  bus.on(ch, fn);
-  return () => bus.off(ch, fn);
+  return deliveredBus.subscribe(threadId, fn);
 }
 
 /** Subscribe to a THREAD's live canonicalization-complete signals (one per run as its
@@ -67,16 +64,14 @@ export function subscribeCanonicalizationComplete(
   threadId: string,
   fn: (e: CanonicalizationComplete) => void,
 ): () => void {
-  const ch = canonicalCompleteChannel(threadId);
-  bus.on(ch, fn);
-  return () => bus.off(ch, fn);
+  return completionBus.subscribe(threadId, fn);
 }
 
 /** Publish a run's canonicalization-complete signal to its thread channel. Called by the
  *  outbox worker AFTER the `complete` row commits (durable-first), so a live client and a
  *  reconnecting client converge on the same truth. */
 export function publishCanonicalizationComplete(e: CanonicalizationComplete): void {
-  bus.emit(canonicalCompleteChannel(e.threadId), e);
+  completionBus.publish(e.threadId, e);
 }
 
 /** Per-connection dedupe of completion records (`seen`: runId -> degraded). A run is
@@ -158,7 +153,7 @@ export async function canonicalEventIdAt(threadId: string, deliverySeq: number):
 /** Publish already-persisted events to their thread channel (persist-before-publish
  *  is the caller's responsibility). */
 export function publishDelivered(delivered: readonly DeliveredCanonicalEvent[]): void {
-  for (const d of delivered) bus.emit(canonicalThreadChannel(d.threadId), d);
+  for (const d of delivered) deliveredBus.publish(d.threadId, d);
 }
 
 /** PERSIST-BEFORE-SSE: append durably, and ONLY after the write resolves, publish to

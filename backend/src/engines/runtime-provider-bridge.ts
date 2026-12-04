@@ -52,12 +52,22 @@ const RUNTIME_CLAUDE_WRAPPER_PLACEHOLDER = "__USEAGENT_T3_CLAUDE_WRAPPER__";
 const CLAUDE_STATUS_CACHE_PATH = `${RUNTIME_ENVIRONMENT_HOME}/caches/claudeAgent.json`;
 const CLAUDE_BOOTSTRAP_MARKER_PATH = `${RUNTIME_ENVIRONMENT_HOME}/caches/useagent-claude-bootstrap`;
 const CLAUDE_READY_POLL_MS = 150;
+const RUNTIME_PROVIDER_SETUP_TIMEOUT_MS = 180_000;
 const NATIVE_VERSION_PROBE_ATTEMPTS = 3;
 const NATIVE_VERSION_PROBE_DELAYS_MS = [250, 500] as const;
 const NATIVE_VERSION_PROBE_DIAGNOSTIC_PREFIX = "useagent-native-version-probe:";
 const CLAUDE_RUNTIME_UID = 1000;
 const CLAUDE_RUNTIME_GID = CLAUDE_CAPABILITY_GID;
 const CLAUDE_RUNTIME_HOME = "/home/user";
+
+function setupDeadline(): { signal: AbortSignal; dispose: () => void } {
+  const controller = new AbortController();
+  const timer = setTimeout(
+    () => controller.abort(new DOMException("The operation timed out.", "TimeoutError")),
+    RUNTIME_PROVIDER_SETUP_TIMEOUT_MS,
+  );
+  return { signal: controller.signal, dispose: () => clearTimeout(timer) };
+}
 
 function runtimeBridgeLayout(sandbox: Pick<SandboxHandle, "providerKind">): SandboxRuntimeLayout {
   if (!sandbox.providerKind) return ROOT_RUNTIME_LAYOUT;
@@ -486,15 +496,18 @@ async function ensureRuntimeProviderBootstrap(
   }
   const current = sandboxStates.get(command);
   if (current) {
-    await current;
+    await awaitWithAbort(current, signal);
     signal.throwIfAborted();
     // One round trip: install probes, then (Codex) the pending revision. No sentinel means the
     // install failed or the call did: evict and fully re-bootstrap. Sentinel plus failure: fail closed.
-    const validation = await executeSandboxCommandOnce(
-      sandbox,
-      buildRuntimeProviderValidationCommand(engine, layout, pendingRevision),
-      10,
-    ).catch(() => null);
+    const validation = await awaitWithAbort(
+      executeSandboxCommandOnce(
+        sandbox,
+        buildRuntimeProviderValidationCommand(engine, layout, pendingRevision),
+        10,
+      ).catch(() => null),
+      signal,
+    );
     signal.throwIfAborted();
     const output = validation?.result ?? "";
     const sentinel = output.indexOf(INSTALL_VALIDATED);
@@ -517,39 +530,43 @@ async function ensureRuntimeProviderBootstrap(
     // health fence) before any provider dispatch.
     const latest = sandboxStates.get(command);
     if (latest !== current) {
-      if (latest) return await latest;
+      if (latest) return await awaitWithAbort(latest, signal);
     } else {
       sandboxStates.delete(command);
     }
   }
 
   const operation = (async () => {
-    await ensureSandboxBun(sandbox, layout, signal);
-    signal.throwIfAborted();
-    const result = await sandbox.process.executeCommand(command, undefined, undefined, 180);
-    if ((result.exitCode ?? 1) !== 0) {
-      const diagnostic = (result.result ?? "")
-        .split(/\r?\n/)
-        .find((line) => line.startsWith(NATIVE_VERSION_PROBE_DIAGNOSTIC_PREFIX));
-      const safeDiagnostic = diagnostic?.match(
-        /^useagent-native-version-probe: (?:install_identity_mismatch expected=[A-Za-z0-9.+_-]{1,80}|version_mismatch expected=[A-Za-z0-9 .+_-]{1,80}|probe_failed attempts=3 last_status=(?:-?\d+|none) error=[A-Za-z0-9._-]{1,40})$/,
-      )?.[0];
-      throw new Error(
-        `the native ${engine} runtime bootstrap failed${safeDiagnostic ? `: ${safeDiagnostic}` : ""}`,
-      );
+    const deadline = setupDeadline();
+    try {
+      await ensureSandboxBun(sandbox, layout, deadline.signal);
+      deadline.signal.throwIfAborted();
+      const result = await sandbox.process.executeCommand(command, undefined, undefined, 180);
+      deadline.signal.throwIfAborted();
+      if ((result.exitCode ?? 1) !== 0) {
+        const diagnostic = (result.result ?? "")
+          .split(/\r?\n/)
+          .find((line) => line.startsWith(NATIVE_VERSION_PROBE_DIAGNOSTIC_PREFIX));
+        const safeDiagnostic = diagnostic?.match(
+          /^useagent-native-version-probe: (?:install_identity_mismatch expected=[A-Za-z0-9.+_-]{1,80}|version_mismatch expected=[A-Za-z0-9 .+_-]{1,80}|probe_failed attempts=3 last_status=(?:-?\d+|none) error=[A-Za-z0-9._-]{1,40})$/,
+        )?.[0];
+        throw new Error(
+          `the native ${engine} runtime bootstrap failed${safeDiagnostic ? `: ${safeDiagnostic}` : ""}`,
+        );
+      }
+      return pendingRevision
+        ? await readPendingCodexProviderConfigurationRevision(sandbox, deadline.signal, pendingRevision)
+        : null;
+    } finally {
+      deadline.dispose();
     }
-    return pendingRevision
-      ? await readPendingCodexProviderConfigurationRevision(sandbox, signal, pendingRevision)
-      : null;
   })();
   sandboxStates.set(command, operation);
-  try {
-    return await operation;
-  } catch (error) {
+  void operation.catch(() => {
     if (sandboxStates.get(command) === operation) sandboxStates.delete(command);
     if (sandboxStates.size === 0) bootstrapStates.delete(key);
-    throw error;
-  }
+  });
+  return await awaitWithAbort(operation, signal);
 }
 
 async function ensureSelectedRuntimeProviderBootstrap(
@@ -657,7 +674,14 @@ export async function prepareRuntimeProviderBridge(
   const login = binding ? await sandboxLogin(sandbox, binding, engine) : null;
   if (login) {
     const loginEnvironment = login.engine === "claude" ? claudeLoginEnvironment() : {};
-    const loginProviderPendingRevision = await ensureSelectedRuntimeProviderBootstrap(sandbox, login.engine, loginEnvironment, layout, AbortSignal.timeout(180_000), "sandbox-login");
+    const deadline = setupDeadline();
+    let loginProviderPendingRevision: string | null;
+    try {
+      loginProviderPendingRevision = await ensureSelectedRuntimeProviderBootstrap(sandbox, login.engine, loginEnvironment, layout, AbortSignal.any([ctx.signal, deadline.signal]), "sandbox-login");
+    } finally {
+      deadline.dispose();
+    }
+    ctx.signal.throwIfAborted();
     const pendingProviderConfigurationRevision =
       stableProviderPendingRevision ?? loginProviderPendingRevision;
     await installSandboxLogin(sandbox, ctx, login, layout);
@@ -741,15 +765,26 @@ export async function prewarmRuntimeProviderBridge(
 ): Promise<void> {
   if (!runtimeEnvironmentEnabled(env)) return;
   const layout = runtimeBridgeLayout(sandbox);
-  await ensureSandboxBun(sandbox, layout, AbortSignal.timeout(180_000));
+  // Each wait keeps its own setup budget, as before.
+  const bunDeadline = setupDeadline();
+  try {
+    await ensureSandboxBun(sandbox, layout, bunDeadline.signal);
+  } finally {
+    bunDeadline.dispose();
+  }
   for (const engine of ["codex", "claude", "opencode"] as const) {
-    await ensureSelectedRuntimeProviderBootstrap(
-      sandbox,
-      engine,
-      engine === "claude" ? claudeProviderGatewayEnvironment() : {},
-      layout,
-      AbortSignal.timeout(180_000),
-    );
+    const deadline = setupDeadline();
+    try {
+      await ensureSelectedRuntimeProviderBootstrap(
+        sandbox,
+        engine,
+        engine === "claude" ? claudeProviderGatewayEnvironment() : {},
+        layout,
+        deadline.signal,
+      );
+    } finally {
+      deadline.dispose();
+    }
   }
 }
 

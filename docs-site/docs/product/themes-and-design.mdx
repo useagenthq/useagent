@@ -1,6 +1,6 @@
 ---
 title: Themes and design
-description: Understand the four product themes, semantic tokens, responsive behavior, accessibility rules, and component-lab verification pages.
+description: Understand the twelve product themes, semantic tokens, responsive behavior, accessibility rules, and component-lab verification pages.
 sidebar:
   order: 14
 ---
@@ -8,40 +8,75 @@ sidebar:
 The product's look is one coherent system: semantic design tokens, a small set of
 typefaces, and themes that flip the whole palette at once.
 
-## Four themes
+<div style={{ background: "#ffffff", border: "1px solid #ebebeb", borderRadius: "12px", padding: "12px", margin: "16px 0 8px" }}>
+  <img
+    src="/screenshots/themes-and-design.png"
+    alt="The theme menu open over the New thread page, listing all twelve themes with Light selected."
+    style={{ display: "block", width: "100%", height: "auto" }}
+    width="1280"
+    height="800"
+  />
+</div>
 
-The theme picker at the bottom of the sidebar switches between four palettes:
+## Twelve themes
+
+The theme picker is at the top of the expanded sidebar, next to the collapse
+button, and the same themes are in Settings > General, in the Theme row. The
+picker offers twelve themes, in this order:
 
 <CardGroup cols={2}>
   <Card title="Light" icon="sun">
-    The light palette: white surfaces over `#f7f7f7` / `#ebebeb` neutrals, with
-    the `#3392ff` accent.
+    The light theme.
+  </Card>
+  <Card title="Dark" icon="moon">
+    A deep blue-slate dark theme. Its token class is `harbor`.
   </Card>
   <Card title="Midnight" icon="moon">
-    The default. A dark gray ramp: `#121212` canvas, `#171717` chrome, `#262626`
-    raised surfaces, `#fafafa` primary text, the same `#3392ff` accent.
+    The default theme, with a dark gray ramp. Its token class is `dark`.
+  </Card>
+  <Card title="Dusk" icon="moon">
+    A cool indigo dark theme.
   </Card>
   <Card title="Aura" icon="sparkles">
-    A violet dark ramp: a vivid-violet accent over a violet-tinted canvas.
+    A violet dark theme.
   </Card>
-  <Card title="Harbor" icon="anchor">
-    A deep blue-slate dark ramp with a soft periwinkle accent.
+  <Card title="Dark Green" icon="moon">
+    A CRT-green dark theme.
+  </Card>
+  <Card title="Light Green" icon="sun">
+    A mint light theme.
+  </Card>
+  <Card title="Light Red" icon="sun">
+    A blush light theme.
+  </Card>
+  <Card title="Dark Red" icon="moon">
+    A plum-night dark theme.
+  </Card>
+  <Card title="Slate" icon="moon">
+    A blue-gray dark theme.
+  </Card>
+  <Card title="Ember" icon="moon">
+    An amber dark theme.
+  </Card>
+  <Card title="Neobrutal" icon="sun">
+    A light neobrutal theme with black strokes.
   </Card>
 </CardGroup>
 
 A theme is applied wholesale through semantic tokens rather than per-component
 overrides, so switching palettes recolors the entire app consistently. Components
 reference tokens like a strong-text or a canvas-surface role, and the active theme
-supplies the values. The user menu additionally carries a Dark-mode switch that
-flips between Light and Midnight with a View Transition reveal.
+supplies the values.
 
 ## The token foundation
 
 The app runs on a light-first token architecture:
 
-- **`:root` holds the light token set.** The `dark`, `aura`, and `harbor`
-  classes override the same semantic slots, so a component never keys on a
-  theme name (`frontend/app/globals.css`).
+- **`:root` holds the light token set.** The `dark`, `dusk`, `aura`, `harbor`,
+  `phosphor`, `phosphor-light`, `sakura`, `sakura-night`, `slate`, `ember`, and
+  `neobrutal` theme classes override semantic slots, so a component never keys
+  on a theme name (`frontend/styles/themes/<theme>.css`). The picker label Dark uses
+  `harbor`, while Midnight uses `dark`.
 - **Primitives live in `frontend/styles/theme.css`.** An accent ramp
   (`--color-accent-50` through `-950`) defaults to the blue primitive at
   `#3392ff`, and the neutral overrides are `#f7f7f7`, `#ebebeb`, and `#121212`.
@@ -51,11 +86,9 @@ The app runs on a light-first token architecture:
   registers a composite text utility (`text-body-medium`,
   `text-title-1-semibold`, `text-caption-2-bold`, ...) that applies size, line
   height, tracking, and weight in one class. The entire ramp is Inter.
-- **Native base primitives.** 26 component families under
-  `frontend/components/base/**` (buttons, dropdown, switch, tabs, table, date
-  picker, the thinking orb, ...), plus larger application blocks under
-  `components/application/**`. The legacy vendored kit in `components/ui`
-  keeps working through a compat token bridge in `globals.css`.
+- **Native base primitives.** The component kit lives under
+  `frontend/components/base/**`, with larger application blocks under
+  `frontend/components/application/**`.
 
 ## Typography
 
@@ -75,22 +108,12 @@ and body text all stay in Inter.
 Two surfaces let you see the system directly:
 
 - **`/foundation`** is the foundation smoke page: button variants, input, badge,
-  switch, tab menus, and the brand motion primitives, with a theme toggle so the
-  foundation can be proven to render in both themes.
-- **`/lab`** is the component lab: the vendored component library, the AI kit, and
+  switch, tab menus, and the brand motion primitives, with a theme toggle that
+  switches between the Light and Midnight themes from the picker.
+- **`/lab`** is the component lab: the base component kit, the AI kit, and
   timeline samples. `/lab/session` renders one synthetic session through the real
   timeline components, so every canonical event type can be reviewed on a single
   page, and `/lab/workspace` shows the workpiece editor surfaces in context.
-
-:::note
-The UI has two component layers. The native base kit under `components/base`
-uses named single-component exports (`import { Switch } from
-'@/components/base/switch/switch'`); the legacy vendored kit under
-`components/ui` survives behind namespace imports (`import * as Input from
-'@/components/ui/input'`), with neutral names rather than any vendor's product
-name. New surfaces compose `components/base`. Styling is token-driven in both
-layers, so there are no per-component dark-mode branches to keep in sync.
-:::
 
 ## Why a component lab
 

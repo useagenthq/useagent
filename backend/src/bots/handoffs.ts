@@ -28,6 +28,7 @@ import {
   withBotHandoffLocks,
 } from "./handoff-admission";
 import { followupHandoffKey, mentionHandoffKey } from "./handoff-keys";
+import { isUuid } from "../util/uuid";
 
 export { mentionHandoffKey } from "./handoff-keys";
 
@@ -49,8 +50,6 @@ const HOUR_MS = 60 * 60 * 1000;
 const HEAD_RACE_RETRIES = 5;
 const HEAD_RACE_BACKOFF_MS = 25;
 const ANCESTOR_WALK_LIMIT = 16;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 export async function retryHandoffHeadRace<
   T extends { readonly status: string },
 >(
@@ -78,7 +77,7 @@ export function parseBotMentions(
     return { error: "bot_mentions must be an array of bot ids" };
   const ids = new Set<string>();
   for (const entry of value) {
-    if (typeof entry !== "string" || !UUID.test(entry))
+    if (typeof entry !== "string" || !isUuid(entry))
       return { error: "bot_mentions must be bot ids" };
     ids.add(entry.toLowerCase());
   }
@@ -744,7 +743,7 @@ export async function resolveBotMention(
 ): Promise<BotRow | null> {
   const needle = raw.trim().replace(/^@?(bot\/)?/i, "");
   if (!needle) return null;
-  if (UUID.test(needle)) {
+  if (isUuid(needle)) {
     const [row] = await db
       .select()
       .from(bots)

@@ -4,7 +4,7 @@ import { RiErrorWarningLine, RiRefreshLine } from "@remixicon/react";
 import { cx as cnExt } from "@/utils/cx";
 
 /**
- * Small inline "couldn't reach the backend" affordance — the honest counterpart
+ * Small inline load-failure affordance, the honest counterpart
  * to a page's empty state. A caught fetch failure must render THIS (a connection
  * problem the user can retry), never the empty state, so an outage never
  * masquerades as a calm "nothing here yet".
@@ -28,11 +28,11 @@ export function BackendUnreachable({
         className,
       )}
     >
-      <RiErrorWarningLine aria-hidden className="size-5 shrink-0 text-yellow-600" />
-      <div className="min-w-0 flex-1">
-        <p className="text-body-2-medium text-text-primary">Couldn’t reach the backend</p>
+      <RiErrorWarningLine aria-hidden className="size-5 shrink-0 text-status-yellow-text" />
+      <div role="alert" className="min-w-0 flex-1">
+        <p className="text-body-2-medium text-text-primary">Couldn’t load this</p>
         <p className="text-caption-1-regular text-text-secondary">
-          A connection problem, not an empty list.
+          Check your connection and try again.
         </p>
       </div>
       <button
@@ -41,7 +41,7 @@ export function BackendUnreachable({
         className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border-button-default bg-background-primary-default px-3 py-1.5 text-caption-1-medium text-text-secondary outline-none transition-colors hover:text-text-primary focus-visible:ring-2 focus-visible:ring-border-focus-ring"
       >
         <RiRefreshLine aria-hidden className="size-3.5" />
-        Retry
+        Try again
       </button>
     </div>
   );

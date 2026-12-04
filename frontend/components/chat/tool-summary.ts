@@ -121,9 +121,15 @@ function salvageTruncatedJson(raw: string): string | null {
   }
 }
 
+/** Opens like a JSON payload an engine wrapped (an object with a key, or an array
+ *  of objects or strings), unlike plain text that merely starts with a bracket:
+ *  "[main 1a2b3c4] message", "[INFO] ready", "[1/4] Resolving". */
+const JSON_PAYLOAD_START = /^(?:\{\s*"|\[\s*[{"])/;
+
 /** Unwrap a tool result to the text a person would read. Plain text passes
- *  through; JSON in a known shape unwraps to its text; JSON in an unknown
- *  shape gives null (never the JSON itself). */
+ *  through, including text that starts with a bracket; JSON in a known shape
+ *  unwraps to its text; JSON in an unknown shape gives null (never the JSON
+ *  itself). */
 export function unwrapToolOutput(output: string | null | undefined): string | null {
   if (!output) return null;
   const trimmed = output.trim();
@@ -132,7 +138,7 @@ export function unwrapToolOutput(output: string | null | undefined): string | nu
   try {
     return unwrapValue(JSON.parse(trimmed), 0);
   } catch {
-    return salvageTruncatedJson(trimmed);
+    return salvageTruncatedJson(trimmed) ?? (JSON_PAYLOAD_START.test(trimmed) ? null : trimmed);
   }
 }
 

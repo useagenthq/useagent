@@ -24,10 +24,10 @@ import {
   useState,
 } from "react";
 
+import { EASE_OUT } from "@/lib/motion";
 import { cx } from "@/utils/cx";
 
 // -- motion tokens ---------------------------------------------------------
-const EASE_OUT = [0.16, 1, 0.3, 1] as const;
 // A sent row should rise from the live edge without changing measured layout.
 const MESSAGE_POP_UP = { type: "spring", stiffness: 480, damping: 32, mass: 0.62 } as const;
 const SPRING_SWAP = { type: "spring", stiffness: 460, damping: 30, mass: 0.55 } as const;

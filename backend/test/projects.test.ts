@@ -5,6 +5,7 @@ interface ProjectWire {
   id: string;
   key: string;
   archived: boolean;
+  sort_order: number;
 }
 
 interface TaskWire {
@@ -67,5 +68,60 @@ describe("projects API", () => {
     expect(task.status).toBe(201);
     expect(task.body.project_id).toBeNull();
     expect(task.body.project_key).toBeNull();
+  });
+
+  test("PATCH rejects a fractional sort_order", async () => {
+    const session = await createOrgSession("projects-fractional-order");
+    const key = `acme/project-${uid()}`;
+    const created = await json<ProjectWire>("/api/projects", {
+      method: "POST",
+      cookies: session.cookies,
+      body: { key },
+    });
+    const response = await json(`/api/projects/${created.body.id}`, {
+      method: "PATCH",
+      cookies: session.cookies,
+      body: { sort_order: 1.5 },
+    });
+    expect({ status: response.status, body: response.body }).toEqual({
+      status: 400,
+      body: { error: "sort_order must be a whole number from -2147483648 to 2147483647" },
+    });
+  });
+
+  test("PATCH rejects a sort_order above the Postgres integer range", async () => {
+    const session = await createOrgSession("projects-large-order");
+    const key = `acme/project-${uid()}`;
+    const created = await json<ProjectWire>("/api/projects", {
+      method: "POST",
+      cookies: session.cookies,
+      body: { key },
+    });
+    const response = await json(`/api/projects/${created.body.id}`, {
+      method: "PATCH",
+      cookies: session.cookies,
+      body: { sort_order: 2147483648 },
+    });
+    expect({ status: response.status, body: response.body }).toEqual({
+      status: 400,
+      body: { error: "sort_order must be a whole number from -2147483648 to 2147483647" },
+    });
+  });
+
+  test("PATCH accepts a valid integer sort_order", async () => {
+    const session = await createOrgSession("projects-integer-order");
+    const key = `acme/project-${uid()}`;
+    const created = await json<ProjectWire>("/api/projects", {
+      method: "POST",
+      cookies: session.cookies,
+      body: { key },
+    });
+    const response = await json<ProjectWire>(`/api/projects/${created.body.id}`, {
+      method: "PATCH",
+      cookies: session.cookies,
+      body: { sort_order: -3 },
+    });
+    expect(response.status).toBe(200);
+    expect(response.body.sort_order).toBe(-3);
   });
 });

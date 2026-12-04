@@ -1,7 +1,7 @@
 # useAgent architecture graphs
 
 Diagram companion to [`docs/architecture/ARCHITECTURE.md`](./ARCHITECTURE.md), verified against the
-`origin/main` base commit **`35ab7cd3`**. All paths are repository-root-relative.
+`origin/main` base commit **`f79222ca`**. All paths are repository-root-relative.
 
 ## A. System context
 
@@ -40,10 +40,12 @@ graph LR
   SSE --> UI
 ```
 
-Grounding: acceptance `backend/src/commands/service.ts:L81-L190`; CLI REST reuse
-`packages/agent-client/src/fleet.ts:L1-L7`; local stdio MCP `packages/cli/src/mcp.ts:L211-L215`;
-Chat branch `backend/src/worker.ts:L357-L366`; provider dispatch
-`backend/src/engines/index.ts:L192-L216`; thread SSE `backend/src/runs/routes.ts:L954-L1000`.
+Grounding: acceptance `backend/src/commands/service.ts:L313-L457`,
+`backend/src/commands/service.ts:L473-L479`; CLI REST reuse
+`packages/agent-client/src/fleet.ts:L286-L317`; local stdio MCP `packages/cli/src/mcp.ts:L240-L260`;
+Chat branch `backend/src/worker.ts:L252-L255`; provider dispatch
+`backend/src/engines/index.ts:L119-L140`; thread SSE `backend/src/runs/routes.ts:L660-L679`,
+`backend/src/runs/routes.ts:L824-L898`.
 
 ## B. Run lifecycle and execution split
 
@@ -77,11 +79,12 @@ sequenceDiagram
   SSE-->>C: one thread-scoped stream in browser clients
 ```
 
-Grounding: atomic accept `backend/src/commands/repo.ts:L104-L129`; claim
-`backend/src/commands/dispatch.ts:L45-L74`; fleet gate `backend/src/fleet/pump.ts:L16-L35`; Chat
-execution `backend/src/worker.ts:L623-L745`; agent dispatch `backend/src/worker.ts:L927-L944`;
-transient stream `backend/src/runs/turn-stream.ts:L1-L20`; SSE subscriptions
-`backend/src/runs/routes.ts:L1048-L1070`.
+Grounding: atomic accept `backend/src/commands/repo.ts:L83-L125`,
+`backend/src/commands/repo.ts:L187-L217`; claim
+`backend/src/commands/dispatch.ts:L63-L94`; fleet gate `backend/src/fleet/pump.ts:L16-L35`; Chat
+execution `backend/src/worker.ts:L355-L442`; agent dispatch `backend/src/worker.ts:L561-L622`;
+transient stream `backend/src/runs/turn-stream.ts:L1-L22`; SSE subscriptions
+`backend/src/runs/routes.ts:L714-L737`.
 
 ## C. Durable and transient event lanes
 
@@ -103,10 +106,12 @@ graph TD
   STORE -->|settle clears live text| STORE
 ```
 
-Raw persistence/publication: `backend/src/runs/provider-events.ts:L119-L156`. Canonical sealing and
-publication: `backend/src/runs/canonicalization-outbox.ts:L160-L202`. Transient buffering and
-eviction: `backend/src/runs/turn-stream.ts:L54-L140`. Frontend clearing:
-`frontend/components/chat/thread-store.ts:L327-L331`.
+Raw persistence/publication: `backend/src/runs/provider-events.ts:L457-L485`. Canonical sealing and
+publication: `backend/src/runs/canonicalization-outbox.ts:L132-L158`,
+`backend/src/runs/canonicalization-outbox.ts:L171-L199`,
+`backend/src/runs/canonicalization-outbox.ts:L210-L228`. Transient buffering and
+eviction: `backend/src/runs/turn-stream.ts:L55-L135`. Frontend clearing:
+`frontend/components/chat/thread-store.ts:L272-L285`.
 
 ## D. Terminal-path matrix
 
@@ -125,10 +130,11 @@ flowchart TD
   LEGACY["Commandless legacy/orphan recovery"] --> SQL["direct bulk SQL terminal update"]
 ```
 
-Normal finalization: `backend/src/runs/finalize.ts:L140-L276`. Queued-cancel bypass:
-`backend/src/commands/cancel.ts:L64-L123`. Invalid-admission bypass:
-`backend/src/fleet/admission.ts:L93-L100`. Commandless-recovery bypass:
-`backend/src/commands/dispatch.ts:L145-L160`.
+Normal finalization: `backend/src/runs/finalize.ts:L431-L451`,
+`backend/src/runs/finalize.ts:L464-L728`. Queued-cancel bypass:
+`backend/src/commands/cancel.ts:L120-L180`. Invalid-admission bypass:
+`backend/src/fleet/admission.ts:L97-L100`. Commandless-recovery bypass:
+`backend/src/commands/dispatch.ts:L180-L195`.
 
 ## E. Production credential boundary
 
@@ -148,12 +154,16 @@ graph LR
   STORE -. no env, names, or files in production .-> SANDBOX
 ```
 
-Production gateway-only mode: `backend/src/secrets/inject.ts:L128-L144` and
-`backend/src/secrets/inject.ts:L238-L263`. No-op sandbox materialization:
-`backend/src/secrets/inject.ts:L470-L480`. Token identity and expiry:
-`backend/src/knowledge/gateway/token.ts:L35-L48`; live-run revalidation:
-`backend/src/knowledge/gateway/run-authorization.ts:L40-L76`. Checked-in production selection:
-`infra/self-host/configure-host.sh:L222-L243`.
+Production gateway-only mode: `backend/src/secrets/inject.ts:L137-L153` and
+`backend/src/secrets/inject.ts:L253-L272`. No-op sandbox materialization:
+`backend/src/secrets/inject.ts:L479-L489`. Token identity and expiry:
+`backend/src/knowledge/gateway/token.ts:L36-L48`; live-run revalidation:
+`backend/src/knowledge/gateway/run-authorization.ts:L33-L77`. Checked-in gateway wiring example:
+`deploy/compose/env.example:L28-L48`. Gateway-only is the default when development mode is off: by
+default under `NODE_ENV=production`, or explicitly with `USEAGENT_DEV_MODE=false`
+(`backend/src/security/runtime-secrets.ts:L5-L11`). Production settings are in
+`compose.prod.yaml:L24-L29`, `Dockerfile.backend:L139-L142`, and
+`infra/self-host/deploy-app.sh:L26-L34`, `infra/self-host/deploy-app.sh:L118-L129`.
 
 ## F. Core relations with nullability
 
@@ -172,11 +182,12 @@ erDiagram
   runs ||--o{ artifacts : "required runId"
 ```
 
-FK/nullability evidence: `backend/src/db/schema/runs.ts:L42-L59`,
-`backend/src/db/schema/runs.ts:L146-L162`, `backend/src/db/schema/provider-events.ts:L11-L37`,
-`backend/src/db/schema/canonical.ts:L29-L83`, `backend/src/db/schema/commands.ts:L16-L29`,
-`backend/src/db/schema/fleet.ts:L59-L65`, `backend/src/db/schema/fleet.ts:L107-L113`,
-`backend/src/db/schema/tasks.ts:L24-L33`, `backend/src/db/schema/artifacts.ts:L25-L54`.
+FK/nullability evidence: `backend/src/db/schema/runs.ts:L47-L70`,
+`backend/src/db/schema/runs.ts:L200-L217`, `backend/src/db/schema/provider-events.ts:L11-L37`,
+`backend/src/db/schema/canonical.ts:L30-L53`, `backend/src/db/schema/canonical.ts:L83-L110`,
+`backend/src/db/schema/commands.ts:L16-L29`,
+`backend/src/db/schema/fleet.ts:L59-L65`, `backend/src/db/schema/fleet.ts:L110-L116`,
+`backend/src/db/schema/tasks.ts:L24-L33`, `backend/src/db/schema/artifacts.ts:L25-L55`.
 
 ## G. Deployment constraint
 
@@ -192,10 +203,10 @@ graph LR
   DB --> FUTURE
 ```
 
-The boot advisory lock and rationale are in `backend/src/db/single-backend.ts:L31-L43` and
+The boot advisory lock and rationale are in `backend/src/db/single-backend.ts:L32-L50` and
 `backend/src/db/single-backend.ts:L52-L88`. This is a checked-in deployment constraint, not a claim
 that every local development process enables strict refusal.
 
 ---
 
-Verified against `origin/main` base commit **`35ab7cd3`**.
+Verified against `origin/main` base commit **`f79222ca`**.

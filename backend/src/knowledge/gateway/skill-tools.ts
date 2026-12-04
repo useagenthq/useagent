@@ -16,6 +16,9 @@ import {
 import { pinSkillToActiveRun } from "../../runs/repo";
 import { recordSkillLoaded } from "../../skills/skill-loaded";
 
+const SKILL_NOT_FOUND =
+  "That skill is not available to this organization. Call skills_list to see the available skills, then activate one of them by its exact id.";
+
 export const SKILL_TOOLS = [
   {
     name: "skills_list",
@@ -87,11 +90,7 @@ async function activateSkill(
   if (!skillId) return error("skill_activate requires an exact `skillId` from skills_list.");
 
   const pinned = await resolveSkillSelection(claims.orgId, { id: skillId });
-  if (!pinned) {
-    return error(
-      "That skill is not available to this organization. Call skills_list to see the available skills and activate one of those by exact name.",
-    );
-  }
+  if (!pinned) return error(SKILL_NOT_FOUND);
   const activated = await pinSkillToActiveRun({
     runId: claims.runId,
     threadId: claims.threadId,

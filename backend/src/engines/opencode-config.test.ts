@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import type { EngineRunContext } from "./types";
 import type { SandboxHandle } from "../sandboxes/provider";
 import {
@@ -68,6 +68,35 @@ describe("OpenCode generated config placement", () => {
     expect(() => buildOpencodeConfigWriteCommand("$(touch /tmp/nope)")).toThrow(
       "opencode config must be base64 encoded",
     );
+  });
+
+  test("logs the run id when sandbox config preparation fails", async () => {
+    process.env.GATEWAY_PUBLIC_URL = "https://gateway.example.test";
+    process.env.PROVIDER_GATEWAY_SECRET = "provider-test-0123456789abcdef0123456789abcdef";
+    process.env.TOOL_GATEWAY_SECRET = "tool-test-0123456789abcdef0123456789abcdef";
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const configReadError = new Error("sandbox config read failed");
+      const baseConfig = new Proxy<Record<string, unknown>>({}, {
+        get() {
+          throw configReadError;
+        },
+      });
+      const prepared = await prepareOpencodeSandboxConfig(
+        {} as SandboxHandle,
+        runContext(),
+        baseConfig,
+      );
+
+      expect(prepared).toBeNull();
+      expect(warn).toHaveBeenCalledWith(
+        "[opencode] sandbox config preparation failed:",
+        configReadError.message,
+        "run=run-opencode-config",
+      );
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   test("keeps the memoized knowledge token within the configured TTL", async () => {

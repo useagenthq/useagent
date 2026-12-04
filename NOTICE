@@ -66,7 +66,8 @@ snapshot in frontend/vendor/beautiful-ui/.
   the collection; its text is in third_party/licenses/transitions-dev/LICENSE.
 
 - t3themes (SunkenInTime) - https://t3themes.com
-  The Phosphor and Sakura themes in frontend/app/globals.css adapt the colour
+  The Phosphor and Sakura themes in frontend/styles/themes/phosphor.css and
+  frontend/styles/themes/sakura.css adapt the colour
   palettes of its "Phosphor" and "Sakura" themes. Its repository
   (https://github.com/SunkenInTime/t3-themes) has no license file, so there is
   no license text to include.

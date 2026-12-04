@@ -119,7 +119,7 @@ export function makeRuntimeAdapter(engine: RuntimeEngineId, driver: ProviderDriv
       const startedAt = Date.now();
       await ctx.emit({
         kind: "task",
-        label: "Preparing runtime and integrations…",
+        label: "Getting the agent and your tools ready…",
         chip: `runtime:${engine}`,
       });
       let stableProviderPendingRevision: string | null = null;

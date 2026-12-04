@@ -467,9 +467,12 @@ class CubeFileSystem implements SandboxFileSystem {
     return Buffer.from(await sandbox.files.read(path, { format: "bytes", user: CUBE_EXEC_USER }));
   }
 
-  async uploadFile(file: Buffer, remotePath: string): Promise<void> {
+  async uploadFile(file: Buffer, remotePath: string, timeout?: number): Promise<void> {
     const sandbox = await this.sandbox();
-    await sandbox.files.write(remotePath, new Blob([new Uint8Array(file)]), { user: CUBE_EXEC_USER });
+    await sandbox.files.write(remotePath, new Blob([new Uint8Array(file)]), {
+      user: CUBE_EXEC_USER,
+      ...(timeout ? { requestTimeoutMs: timeout * 1000 } : {}),
+    });
   }
 }
 

@@ -36,7 +36,7 @@ export function makePiAdapter(dependencies: PiAdapterDependencies = defaults): E
     async run(ctx) {
       if (!providerGatewayWired()) throw new Error("Pi requires a configured provider gateway");
       const startedAt = Date.now();
-      await ctx.emit({ kind: "task", label: "Preparing Pi runtime and integrations…", chip: "pi" });
+      await ctx.emit({ kind: "task", label: "Getting Pi and your tools ready…", chip: "pi" });
       const prepared = await dependencies.prepareTurn(ctx, {
         snapshot: runtimeRunSnapshot(),
         chip: "pi",

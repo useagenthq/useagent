@@ -6,6 +6,7 @@ import {
   extractPptxSlides,
   extractXlsxWorkbook,
   renderArtifactExport,
+  UnsupportedPdfUnicodeError,
   type ArtifactExportFormat,
 } from "@useagent/artifact-formats";
 import {
@@ -87,6 +88,26 @@ function exportName(sourceName: string, extension: string): string {
   return base.toLowerCase().endsWith(`.${extension}`) ? base : `${base}.${extension}`;
 }
 
+const MAX_UNSUPPORTED_PDF_CHARACTERS = 8;
+
+function describeUnsupportedPdfCharacter(character: string): string {
+  const code = `U+${character.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}`;
+  return /[\p{L}\p{N}\p{P}\p{S}]/u.test(character)
+    && !/\p{Default_Ignorable_Code_Point}/u.test(character)
+    ? `${JSON.stringify(character)} (${code})`
+    : code;
+}
+
+function unsupportedPdfUnicodeMessage(error: UnsupportedPdfUnicodeError): string {
+  const characters = error.unsupportedCharacters;
+  const shown = characters
+    .slice(0, MAX_UNSUPPORTED_PDF_CHARACTERS)
+    .map(describeUnsupportedPdfCharacter);
+  const remaining = characters.length - shown.length;
+  const suffix = remaining > 0 ? `, and ${remaining} more` : "";
+  return `PDF export cannot render these characters: ${shown.join(", ")}${suffix}; replace them, or export as text`;
+}
+
 function exportFormatForKind(kind: ArtifactWorkpieceKind, preferred?: string): ArtifactExportFormat {
   const exports = artifactWorkpieceExports(kind);
   const format = preferred === undefined
@@ -117,6 +138,9 @@ export async function exportWorkpieceState<Kind extends ArtifactWorkpieceKind>(i
     output = await renderArtifactExport(input.state, format);
   } catch (error) {
     if (error instanceof ArtifactAuthoringError) throw error;
+    if (error instanceof UnsupportedPdfUnicodeError) {
+      throw new ArtifactAuthoringError(422, unsupportedPdfUnicodeMessage(error));
+    }
     throw new ArtifactAuthoringError(422, "artifact export could not be rendered");
   }
   return {

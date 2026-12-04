@@ -8,7 +8,7 @@ below are relative to `backend/`.
 
 - `src/index.ts` is the backend (port 3201). Boot takes the single-backend lock
   (`src/db/single-backend.ts`), migrates, recovers stale runs, starts the
-  periodic jobs and mounts every route. A new router is session-protected
+  periodic jobs and builds the route table through `src/app.ts`. A new router is session-protected
   unless `src/middleware/org.ts` lists it public (in development, `allowDevOrg`
   in `src/env.ts` admits a seeded identity); API keys reach only what
   `src/middleware/bearer.ts` allows.
@@ -42,6 +42,7 @@ below are relative to `backend/`.
 | Untrusted text in prompts | `src/bots/prompt-safe.ts` `promptSafeJson` |
 | Secrets in text | `src/secrets/redact.ts` |
 | Messaging channels | `src/connectors/types.ts` (`Transport`, `Renderer`), `src/connectors/email/` as the worked example |
+| An event stream to the browser | `src/util/sse.ts` `sseResponse`: headers, opening comment, heartbeat and teardown on disconnect; the route only writes frames |
 
 The guard tests: `test/ratchet.test.ts` (an 800-line file cap with shrink-only
 baselines, the dependency law, the product-name ratchet) and

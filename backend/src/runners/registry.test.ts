@@ -3,7 +3,11 @@
 
 import { describe, expect, test } from "bun:test";
 import { type HelloFrame, Mux, PROTOCOL_VERSION } from "@useagent/runner-protocol";
-import { CLOSE_LINK_DROPPED, RunnerRegistry, type RunnerPersistence } from "./registry";
+import {
+  RunnerOfflineError,
+  RunnerPreparingError,
+} from "@useagent/sandbox-local";
+import { CLOSE_LINK_DROPPED, OFFLINE_AFTER_MS, RunnerRegistry, type RunnerPersistence } from "./registry";
 import { type RunnerRow, hashRunnerToken } from "./store";
 
 function row(): RunnerRow {
@@ -59,9 +63,19 @@ function mux(): Mux {
   return new Mux("plane", { send: () => {} });
 }
 
+function caughtError(operation: () => unknown): unknown {
+  try {
+    operation();
+  } catch (error) {
+    return error;
+  }
+  throw new Error("expected operation to throw");
+}
+
 describe("runner registry", () => {
   test("a connected runner without the image is not offered work until it reports a digest", async () => {
-    const registry = new RunnerRegistry({ persist: persistence(async () => true) });
+    let now = 0;
+    const registry = new RunnerRegistry({ now: () => now, persist: persistence(async () => true) });
     registry.know(row());
     const link = mux();
     const live = await registry.attach(row(), link, hello);
@@ -69,14 +83,60 @@ describe("runner registry", () => {
     expect(registry.isOnline(live!)).toBe(true);
     expect(registry.isReady(live!)).toBe(false);
     expect(registry.onlineForUser("org-a", "user-1")).toBeNull();
+    expect(registry.preparingForUser("org-a", "user-1")).toBe(true);
+    expect(registry.preparingForUser("org-a", "user-2")).toBe(false);
     expect(registry.directory.get("rn_a")?.online).toBe(false);
-    expect(() => registry.directory.get("rn_a")!.call("sandbox.list", {})).toThrow("still preparing its sandbox image");
+    expect(registry.directory.get("rn_a")?.preparing).toBe(true);
+    const error = caughtError(() => registry.directory.get("rn_a")!.call("sandbox.list", {}));
+    expect(error).toBeInstanceOf(RunnerPreparingError);
+    expect((error as RunnerPreparingError).message).toBe("Your machine is connected and still getting its sandbox image ready. Try again in a few minutes.");
+    expect((error as RunnerPreparingError).message).not.toContain("rn_a");
+    expect((error as RunnerPreparingError).runnerId).toBe("rn_a");
     const beat = { t: "heartbeat", capacity: hello.capacity, logins: [], imageDigest: null } as const;
     expect(await registry.heartbeat("rn_a", link, beat)).toBe(true);
     expect(registry.onlineForUser("org-a", "user-1")).toBeNull();
     expect(await registry.heartbeat("rn_a", link, { ...beat, imageDigest: "sha256:" + "a".repeat(64) })).toBe(true);
     expect(registry.onlineForUser("org-a", "user-1")?.id).toBe("rn_a");
+    expect(registry.preparingForUser("org-a", "user-1")).toBe(false);
     expect(registry.directory.get("rn_a")?.online).toBe(true);
+    expect(registry.directory.get("rn_a")?.preparing).toBe(false);
+    now = OFFLINE_AFTER_MS + 1;
+    expect(registry.preparingForUser("org-a", "user-1")).toBe(false);
+  });
+
+  test("a runner whose heartbeats stopped throws an offline error without exposing its id", async () => {
+    let now = 0;
+    const registry = new RunnerRegistry({ now: () => now, persist: persistence(async () => true) });
+    registry.know(row());
+    const link = mux();
+    await registry.attach(row(), link, { ...hello, imageDigest: "sha256:" + "a".repeat(64) });
+    const sandboxLink = registry.directory.get("rn_a")!;
+    expect(sandboxLink.online).toBe(true);
+    now = OFFLINE_AFTER_MS + 1;
+    expect(sandboxLink.online).toBe(false);
+    expect(sandboxLink.preparing).toBe(false);
+    const error = caughtError(() => sandboxLink.call("sandbox.list", {}));
+    expect(error).toBeInstanceOf(RunnerOfflineError);
+    expect((error as RunnerOfflineError).message).toBe("Your machine is not connected. Open the desktop app to connect it.");
+    expect((error as RunnerOfflineError).message).not.toContain("rn_a");
+    expect((error as RunnerOfflineError).runnerId).toBe("rn_a");
+  });
+
+  test("a preparing runner whose heartbeats stopped is offline, not preparing", async () => {
+    let now = 0;
+    const registry = new RunnerRegistry({ now: () => now, persist: persistence(async () => true) });
+    registry.know(row());
+    const link = mux();
+    await registry.attach(row(), link, hello);
+    const sandboxLink = registry.directory.get("rn_a")!;
+    expect(registry.preparingForUser("org-a", "user-1")).toBe(true);
+    expect(sandboxLink.preparing).toBe(true);
+    now = OFFLINE_AFTER_MS + 1;
+    expect(registry.preparingForUser("org-a", "user-1")).toBe(false);
+    expect(sandboxLink.preparing).toBe(false);
+    const error = caughtError(() => sandboxLink.call("sandbox.list", {}));
+    expect(error).toBeInstanceOf(RunnerOfflineError);
+    expect(error).not.toBeInstanceOf(RunnerPreparingError);
   });
 
   test("a hello that finishes recording after a newer link attached does not replace it", async () => {

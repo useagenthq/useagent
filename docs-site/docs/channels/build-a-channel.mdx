@@ -1,0 +1,191 @@
+---
+title: Build a channel
+description: Add a messaging channel that turns inbound messages into durable runs and renders run output back to the platform.
+sidebar:
+  order: 3
+---
+
+A channel has two directions. Inbound code verifies and normalizes a platform
+message, then starts a run through the shared command lane. Outbound code turns
+run events into messages that fit the platform.
+
+## The two contracts
+
+`Transport` and `Renderer` are in `backend/src/connectors/types.ts`. Today the
+shared contracts are used for outbound delivery. Email implements both and uses
+`attachRunFeed` in `backend/src/connectors/runFeed.ts`. Slack implements neither
+contract. Its inbound path uses its own route and durable inbox.
+
+### Transport
+
+`TransportCapabilities` and all `Transport` members in this table are in
+`backend/src/connectors/types.ts`. Declare honest limits. `maxMessageChars` is
+the largest message your renderer may send.
+
+| Member | What it does |
+| --- | --- |
+| `channelType` | Gives the channel a stable name. |
+| `capabilities` | Declares streaming, editing, files, threads, size limits, and other platform features. |
+| `sendMessage` | Sends text to a conversation and returns the platform message id. |
+| `resolveConversation` | Finds the direct conversation for a user. |
+| `fetchHistory` | Returns normalized messages from a conversation or thread. |
+| `connect`, `maintain`, `disconnect` | Optional lifecycle hooks. |
+| `configuredTargets`, `resolveConfiguredTarget` | Optional hooks for dashboard-configured outbound destinations. |
+| `receive` | Receives a raw platform envelope. |
+| `authorize` | Decides whether a normalized inbound message is allowed. It must deny by default. |
+
+`receive` and `authorize` are the contract's inbound members, but no shared code
+in `backend/src` calls them today. Implementing `receive` does not make messages
+start runs. A new channel needs its own inbound route or receiver. That path
+must call its own deny-by-default authorization before accepting a command. The
+immutable `AllowList` in `backend/src/connectors/authorize.ts` is one option. An
+empty list authorizes nobody.
+
+### Renderer
+
+All `Renderer` members in this table are in
+`backend/src/connectors/types.ts`.
+
+| Member | What it does |
+| --- | --- |
+| `channelType` | Matches the renderer to its channel. |
+| `onTurnStart` | Optional setup before the event stream begins. |
+| `onTextChunk` | Handles a streamed assistant text chunk. |
+| `onThinking` | Handles a reasoning update. |
+| `onToolCall` | Handles a tool call, including its id, title, optional kind, and optional purpose. |
+| `onCompaction` | Handles a context-compaction notice. |
+| `onDone` | Finalizes the turn and receives the optional stop reason. |
+
+All renderer handlers except `onTurnStart` are required. They may be
+synchronous or asynchronous. `dispatch` in `backend/src/connectors/types.ts`
+is a helper that maps abstract output events to these handlers. Its behavior is
+covered by `backend/src/connectors/dispatch.test.ts`. The live run feed does not
+call it.
+
+## Outbound: the email connector
+
+The email connector is the worked outbound example:
+
+- `EmailTransport` in `backend/src/connectors/email/transport.ts` implements
+  `Transport`. It treats an email address as a conversation and has no history
+  reader. Its `authorize` always returns `false` because email is outbound-only
+  today.
+- `EMAIL_CAPABILITIES` in
+  `backend/src/connectors/email/capabilities.ts` declares a plain-text,
+  non-streaming surface with no threads or buttons.
+- `EmailRenderer` in `backend/src/connectors/email/renderer.ts` implements
+  `Renderer`. It collects text, thinking, and tool calls. Its `onDone` returns
+  without sending when the notify policy is `failed` and the run did not fail.
+  It also returns without sending when `getRun` in `backend/src/runs/repo.ts`
+  finds no run. Otherwise it builds one digest and asks the transport to deliver
+  it.
+- `renderEmail` in `backend/src/connectors/email/render.ts` builds the subject
+  and plain-text body. `sendSmtp` in
+  `backend/src/connectors/email/smtp.ts` owns SMTP delivery.
+
+`startEmailConnector` in `backend/src/connectors/email/index.ts` creates one
+transport. For every spawned run it creates a fresh renderer and calls
+`attachRunFeed` in `backend/src/connectors/runFeed.ts`.
+
+The live run feed calls `onTurnStart` when it attaches. It sends text deltas to
+`onTextChunk`. It sends task steps to `onThinking` and command or file steps to
+`onToolCall`. It calls `onDone` with the run status, detaches after completion,
+and checks for a run that finished before the feed attached. It does not call
+`dispatch`. It does not emit `onCompaction` today.
+
+## Inbound: how Slack starts a run
+
+Slack is the worked inbound example. It does not use `Transport` or `Renderer`.
+It uses this path instead.
+
+<Steps>
+  <Step title="Verify before parsing">
+    The HTTP route calls `verifySlackSignature` in
+    `backend/src/slack/verify.ts` on the raw body. It rejects a missing, invalid,
+    or stale signature before accepting the event. The route is in
+    `backend/src/slack/routes.ts`.
+  </Step>
+  <Step title="Acknowledge early no-op events">
+    The route answers `url_verification` directly. It also acknowledges events
+    rejected by `slackEventIsEarlyNoop` in `backend/src/slack/events.ts` and
+    `drop` results from `classifySlackInboxEvent` in
+    `backend/src/slack/inbox.ts`. These paths do not create a durable inbox
+    record. Only events worth processing are persisted before the acknowledgment.
+  </Step>
+  <Step title="Commit a durable inbox record">
+    The route calls `persistSlackInboxEvent` in
+    `backend/src/slack/inbox.ts` before it acknowledges an event worth
+    processing. `slackInboxKey` in the same file uses the Slack event id, with
+    the channel and message timestamp as a fallback. A repeated delivery reuses
+    that record instead of creating another inbox item.
+  </Step>
+  <Step title="Map the message to a conversation">
+    The inbox pump verifies the saved tenant and sender identity, then passes the
+    envelope to the adapter in `backend/src/slack/events.ts`. The adapter filters
+    the event, resolves the Slack thread and parent run, cleans the prompt, and
+    prepares the run intent.
+  </Step>
+  <Step title="Stop redeliveries before slow intake">
+    Slack calls `preflightConnectorRunCommandReplay` in
+    `backend/src/commands/service.ts` with `source: "slack"` before resource
+    intake and attachment downloads. A new channel must pass its own source
+    value here too. A replay can then stop before slow external work.
+  </Step>
+  <Step title="Enter the shared command lane">
+    Slack calls `acceptConnectorRunCommand` in
+    `backend/src/commands/service.ts` with the same `source: "slack"` value and
+    a `slack-event:<team>:<channel>:<timestamp>` idempotency key. A retry with
+    the same message and intent replays the first accepted run. It does not start
+    a second run.
+  </Step>
+</Steps>
+
+After a new run is accepted, Slack links it to the Slack thread, starts queued
+work, and calls `watchSlackRun` in `backend/src/slack/watcher.ts`. The watcher
+uses the run bus and turn stream, then sends progress through the durable Slack
+outbox. The acceptance and linking code is in `backend/src/slack/events.ts`.
+
+Adding a source requires three mapping changes in
+`backend/src/commands/service.ts`:
+
+1. Add the channel name to `ConnectorRunSource`.
+2. Add its reserved idempotency key prefix to `connectorSourceFromKey`.
+3. Teach `storedCommandSource` to read the source from a stored command payload.
+
+Use that same source value in `preflightConnectorRunCommandReplay` and
+`acceptConnectorRunCommand`. If the stored source is not recognized, a retry
+returns a `source_mismatch` conflict instead of replaying the accepted run. Keep
+the stable platform message identity in the key so a redelivery reaches the
+original decision.
+
+Finally, register the inbound route from `backend/src/app.ts`, then start its
+background inbox or delivery workers from `backend/src/index.ts`. Slack mounts
+its route and starts its inbox and outbox only when the adapter is configured.
+
+## What to test
+
+- Test request verification with a valid signature, a bad signature, a missing
+  signature, and a stale timestamp. Slack covers these cases in
+  `backend/test/slack.test.ts`.
+- Deliver the same signed platform event again with the platform's retry header.
+  Assert that it is acknowledged and that only one run exists. Slack's
+  integration test does this in `backend/test/slack.test.ts`.
+- Send output longer than `maxMessageChars` from
+  `backend/src/connectors/types.ts`. Assert that every emitted message is within
+  the cap, that the complete text remains in order, and that no message splits
+  an emoji or other character made of two UTF-16 code units. The shared
+  `chunkText` in the same file cuts on UTF-16 indexes and can split such a
+  character, so do not rely on it alone. `chunkSlackText` in
+  `backend/src/slack/chunk.ts` keeps characters whole, and
+  `backend/test/slack-chunk.test.ts` covers paragraphs, code fences and
+  well-formed chunks.
+- Exercise every renderer event and its defaults. The `dispatch` tests are in
+  `backend/src/connectors/dispatch.test.ts`.
+- Prove that an empty allowlist and blank principals are denied. The `AllowList`
+  tests are in `backend/src/connectors/authorize.test.ts`.
+
+:::note
+Do not let request acknowledgment depend on slow downloads or run execution.
+Persist a verified event that is worth processing, acknowledge it, then process
+it from durable state.
+:::

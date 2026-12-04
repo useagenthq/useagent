@@ -1,6 +1,6 @@
 ---
 title: Request flow
-description: One turn, end to end. From an accepted command to a rendered timeline, and the promote-to-agent path from lightweight chat.
+description: One turn, end to end. From an accepted command to a rendered timeline, including Chat turns that run without a sandbox.
 sidebar:
   order: 2
 ---
@@ -70,17 +70,13 @@ This is the life of a single agent turn, following the units from
   </Step>
 </Steps>
 
-## Promote a chat into a run
+## Chat turns
 
-The lightweight chat surface at the app root is a **no-sandbox** surface: it
-streams answers over SSE with read-only knowledge, wiki, and memory retrieval
-cited inline. When a conversation needs real work, it can be **promoted into a
-full agent run**, which then follows the flow above with a sandbox and engine.
-
-:::tip
-The chat surface and the agent run share retrieval and rendering primitives, so a
-promotion continues the same conversation rather than starting over.
-:::
+A Chat turn is a run with engine `chat`. It enters the same command and run
+path as any other turn (from the web app, that is `POST /api/runs`). The worker
+builds read-only context from knowledge, wiki, memory, authorized resources and,
+for a reply, the thread's earlier turns, then streams the answer without
+starting or reusing a sandbox.
 
 ## Reconnection and recovery
 

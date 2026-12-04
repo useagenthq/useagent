@@ -79,3 +79,39 @@ test('treats a queued latest turn as live', () => {
   expect(runTone(queuedThread)).toBe('live');
   expect(matchesRunStatus(queuedThread, 'live')).toBe(true);
 });
+
+test('offers older threads only when the backend sent a next cursor', () => {
+  const render = (initialNextCursor?: string | null) =>
+    renderToStaticMarkup(
+      createElement(
+        AppRouterContext.Provider,
+        { value: router },
+        createElement(RunsList, {
+          initialRuns: [run('completed', 'completed')],
+          initialNextCursor,
+          initialError: false,
+        }),
+      ),
+    );
+
+  expect(render('next-page')).toContain('Show older threads');
+  expect(render(null)).not.toContain('Show older threads');
+  expect(render()).not.toContain('Show older threads');
+});
+
+test('names the failed thread load and offers a next step', () => {
+  const html = renderToStaticMarkup(
+    createElement(
+      AppRouterContext.Provider,
+      { value: router },
+      createElement(RunsList, {
+        initialRuns: [],
+        initialError: true,
+      }),
+    ),
+  );
+
+  expect(html).toContain("Couldn&#x27;t load threads");
+  expect(html).toContain('Check your connection and try again.');
+  expect(html).toContain('Try again');
+});

@@ -17,6 +17,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
+import { THEME_FILES } from "./theme-tokens.test";
 
 // components/foundations -> frontend
 const FRONTEND_ROOT = resolve(import.meta.dir, "..", "..");
@@ -146,7 +147,7 @@ function lineCount(text: string): number {
 // number here may only SHRINK; new files get no baseline and are capped at 800.
 const FRONTEND_SIZE_BASELINE: Record<string, number> = {
   "app/(library)/agent/artifacts/[id]/artifact-editor-surfaces.tsx": 1054,
-  "components/agent-ui/rich-approval-card.tsx": 880,
+  "components/agent-ui/rich-approval-card.tsx": 879,
   "components/chat/session-view.tsx": 990,
 };
 
@@ -456,7 +457,11 @@ const TYPE_UTILITY =
 
 function definedTypeUtilities(): Set<string> {
   const defined = new Set<string>();
-  for (const css of ["styles/typography.css", "app/globals.css"]) {
+  for (const css of [
+    "styles/typography.css",
+    "app/globals.css",
+    ...THEME_FILES.map((theme) => `styles/themes/${theme}.css`),
+  ]) {
     const src = read(css);
     for (const m of src.matchAll(/--text-([a-z0-9-]+?)(?:--[a-z-]+)?\s*:/g)) defined.add(`text-${m[1]}`);
     for (const m of src.matchAll(/@utility\s+(text-[a-z0-9-]+)/g)) defined.add(`${m[1]}`);

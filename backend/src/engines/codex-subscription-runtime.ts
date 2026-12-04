@@ -276,7 +276,7 @@ export async function prepareCodexSubscription(input: {
   };
   // Kept for the thread's next runs when the host has room; otherwise this
   // run's session is its own and goes with it, as before.
-  const kept = reuse ? keepCodexThreadSession(sessionKey, userId, parts) : null;
+  const kept = reuse ? keepCodexThreadSession(sessionKey, userId, scope.threadId, parts) : null;
   if (kept) {
     return {
       authEpoch: runtime.authEpoch,

@@ -1,0 +1,422 @@
+/* Phosphor CRT-green dark ramp and un-layered token overlay. See
+ * app/globals.css above the theme imports for the shared cascade explanation. */
+
+@layer base {
+
+  .phosphor {
+    /* -------------------------------------------------------------------
+     * Phosphor - CRT-green dark theme.
+     * (adapted from the t3themes "Phosphor" OKLCH reference palette)
+     *
+     * A dark-scheme sibling of the Midnight/Aura/Harbor ramps: a vivid
+     * phosphor-green accent over a near-black green-tinted canvas, with the
+     * source palette's rose/magenta family carrying error + highlight.
+     * Values are translated from the OKLCH reference into the SAME semantic
+     * token slots the `.dark`/`.aura` blocks use (canvas -> bg-white-0,
+     * raised -> bg-sub-300, accent -> the blue/primary ramp), so components
+     * keep consuming semantic tokens and never key on a theme name. The
+     * source gives canvas == chrome, so the chrome/darkest steps below the
+     * canvas are derived to keep the surface ladder monotonic. The accent
+     * (#3dff7c) is far too light for white button text, so the primary
+     * button base is a deeper green; the source's deep-rose error is
+     * brightened one step so error text stays readable on the near-black
+     * canvas. `color-scheme` is pinned dark so native controls treat
+     * Phosphor as dark even though the class is not `.dark`. Hex in
+     * comments is the sRGB value each HSL triple encodes.
+     * ------------------------------------------------------------------- */
+    color-scheme: dark;
+    --brand-orbit: 139.48 100% 61.96%; /* #3dff7c phosphor green */
+
+    --neutral-0: 0 0% 100%;
+    --neutral-50: 134.59 69.81% 79.22%; /* #a5efb7 text */
+    --neutral-100: 134.34 36% 63.51%; /* #80c390 */
+    --neutral-200: 136.29 29.41% 46.67%; /* #549a67 muted */
+    --neutral-300: 139.61 29.21% 34.9%; /* #3f7350 */
+    --neutral-400: 137.14 31.11% 17.65%; /* #1f3b27 stronger border */
+    --neutral-500: 136.7 27.56% 20.31%; /* #26422d */
+    --neutral-600: 136.62 27.4% 19.43%; /* #243f2c */
+    --neutral-700: 130 27.27% 8.63%; /* #101c12 raised */
+    --neutral-800: 120 29.41% 3.33%; /* #060b06 canvas */
+    --neutral-900: 120.64 31.29% 2.3%; /* #040804 chrome (derived) */
+    --neutral-950: 120.68 31.97% 1.36%; /* #020502 (derived) */
+
+    --neutral-alpha-24: 136.29 29.41% 46.67% / 24%;
+    --neutral-alpha-16: 136.29 29.41% 46.67% / 16%;
+    --neutral-alpha-10: 136.29 29.41% 46.67% / 10%;
+
+    /* Blue ramp repurposed as the phosphor-green accent (primary +
+       information + links + send/loading affordances all read the blue
+       ramp). */
+    --blue-950: 144.64 85.65% 26.65%; /* #0a7e3a primary button (deeper for white text) */
+    --blue-900: 145.06 99.35% 17.16%; /* #005725 */
+    --blue-800: 145.14 92.75% 21.64%; /* #046a2f primary active */
+    --blue-700: 141.84 66.98% 37.5%; /* #20a04e */
+    --blue-600: 139.48 100% 61.96%; /* #3dff7c phosphor green */
+    --blue-500: 139.48 100% 61.96%; /* #3dff7c phosphor green */
+    --blue-400: 134.34 100% 72.76%; /* #74ff95 */
+    --blue-300: 133.97 100% 79.45%; /* #96ffaf */
+    --blue-200: 135.17 63.5% 73.14%; /* #8fe6a5 */
+    --blue-100: 144.64 85.65% 26.65% / 24%;
+    --blue-50: 144.64 85.65% 26.65% / 16%;
+
+    --blue-alpha-24: 144.64 85.65% 26.65% / 24%;
+    --blue-alpha-16: 144.64 85.65% 26.65% / 16%;
+    --blue-alpha-10: 144.64 85.65% 26.65% / 10%;
+
+    --orange-600: 36.32 79.42% 48.8%; /* #df911a */
+    --orange-500: 37.69 92.13% 50.2%; /* #f59e0b warning */
+    --orange-400: 43.26 96.41% 56.27%; /* #fbbf24 */
+
+    --orange-alpha-24: 37.69 92.13% 50.2% / 24%;
+    --orange-alpha-16: 37.69 92.13% 50.2% / 16%;
+    --orange-alpha-10: 37.69 92.13% 50.2% / 10%;
+
+    --red-600: 339.61 61.14% 51.51%; /* #cf386b error (brightened source rose) */
+    --red-500: 340.25 74.5% 62.64%; /* #e75987 */
+    --red-400: 335.94 88.03% 77.47%; /* #f893bc */
+
+    --red-alpha-24: 339.61 61.14% 51.51% / 24%;
+    --red-alpha-16: 339.61 61.14% 51.51% / 16%;
+    --red-alpha-10: 339.61 61.14% 51.51% / 10%;
+
+    --green-600: 143.08 71.7% 44.76%; /* #20c45f success */
+    --green-500: 142.75 75.64% 52.31%; /* #29e16f */
+    --green-400: 139.48 100% 61.96%; /* #3dff7c */
+
+    --green-alpha-24: 142.75 75.64% 52.31% / 24%;
+    --green-alpha-16: 142.75 75.64% 52.31% / 16%;
+    --green-alpha-10: 142.75 75.64% 52.31% / 10%;
+
+    --yellow-600: 36.32 79.42% 48.8%; /* #df911a */
+    --yellow-500: 37.69 92.13% 50.2%; /* #f59e0b */
+    --yellow-400: 43.26 96.41% 56.27%; /* #fbbf24 */
+
+    --yellow-alpha-24: 37.69 92.13% 50.2% / 24%;
+    --yellow-alpha-16: 37.69 92.13% 50.2% / 16%;
+    --yellow-alpha-10: 37.69 92.13% 50.2% / 10%;
+
+    --purple-600: 322.77 52.56% 56.1%; /* #ca549d */
+    --purple-500: 323.92 65.99% 66.48%; /* #e271b5 feature */
+    --purple-400: 325.43 78.4% 76.55%; /* #f294ca */
+
+    --purple-alpha-24: 323.92 65.99% 66.48% / 24%;
+    --purple-alpha-16: 323.92 65.99% 66.48% / 16%;
+    --purple-alpha-10: 323.92 65.99% 66.48% / 10%;
+
+    --sky-600: 173.71 52.31% 41.92%; /* #33a397 verified */
+    --sky-500: 173.5 50.04% 51.5%; /* #45c1b4 */
+    --sky-400: 173.05 60.69% 61.14%; /* #60d8ca */
+
+    --sky-alpha-24: 173.5 50.04% 51.5% / 24%;
+    --sky-alpha-16: 173.5 50.04% 51.5% / 16%;
+    --sky-alpha-10: 173.5 50.04% 51.5% / 10%;
+
+    --pink-600: 333.79 62.36% 62.22%; /* #db6397 highlighted */
+    --pink-500: 331.96 79.99% 72.29%; /* #f180b5 secondary pink */
+    --pink-400: 331.29 86.61% 79.41%; /* #f89dc9 */
+
+    --pink-alpha-24: 331.96 79.99% 72.29% / 24%;
+    --pink-alpha-16: 331.96 79.99% 72.29% / 16%;
+    --pink-alpha-10: 331.96 79.99% 72.29% / 10%;
+
+    --teal-600: 160.42 45.81% 45.07%; /* #3ea885 stable */
+    --teal-500: 160.08 49.19% 53.61%; /* #4fc39c */
+    --teal-400: 159.16 60.55% 62.99%; /* #67dab2 */
+
+    --teal-alpha-24: 160.08 49.19% 53.61% / 24%;
+    --teal-alpha-16: 160.08 49.19% 53.61% / 16%;
+    --teal-alpha-10: 160.08 49.19% 53.61% / 10%;
+
+    --primary-dark: var(--blue-950);
+    --primary-darker: var(--blue-800);
+    --primary-base: var(--blue-950);
+    --primary-alpha-24: var(--blue-alpha-24);
+    --primary-alpha-16: var(--blue-alpha-16);
+    --primary-alpha-10: var(--blue-alpha-10);
+
+    --bg-strong-950: var(--neutral-50);
+    --bg-surface-800: var(--neutral-100);
+    --bg-sub-300: var(--neutral-700);
+    --bg-soft-200: var(--neutral-900);
+    --bg-weak-50: 120.57 30.01% 2.6%; /* #050905 - Phosphor muted row */
+    --bg-white-0: var(--neutral-800);
+
+    --text-strong-950: var(--neutral-50);
+    --text-sub-600: var(--neutral-100);
+    --text-soft-400: var(--neutral-200);
+    --text-disabled-300: var(--neutral-300);
+    --text-white-0: var(--neutral-800);
+
+    --stroke-strong-950: var(--neutral-50);
+    --stroke-sub-300: var(--neutral-400);
+    --stroke-soft-200: 135.65 29.11% 15.49%; /* #1c3322 - Phosphor border */
+    --stroke-white-0: var(--neutral-800);
+
+    --faded-dark: var(--neutral-100);
+    --faded-base: var(--neutral-200);
+    --faded-light: var(--neutral-alpha-24);
+    --faded-lighter: var(--neutral-alpha-16);
+
+    --information-dark: var(--blue-400);
+    --information-base: var(--blue-950);
+    --information-light: var(--blue-alpha-24);
+    --information-lighter: var(--blue-alpha-16);
+
+    --warning-dark: var(--orange-400);
+    --warning-base: var(--orange-500);
+    --warning-light: var(--orange-alpha-24);
+    --warning-lighter: var(--orange-alpha-16);
+
+    --error-dark: var(--red-400);
+    --error-base: var(--red-600);
+    --error-light: var(--red-alpha-24);
+    --error-lighter: var(--red-alpha-16);
+
+    --success-dark: var(--green-400);
+    --success-base: var(--green-600);
+    --success-light: var(--green-alpha-24);
+    --success-lighter: var(--green-alpha-16);
+
+    --away-dark: var(--yellow-400);
+    --away-base: var(--yellow-600);
+    --away-light: var(--yellow-alpha-24);
+    --away-lighter: var(--yellow-alpha-16);
+
+    --feature-dark: var(--purple-400);
+    --feature-base: var(--purple-500);
+    --feature-light: var(--purple-alpha-24);
+    --feature-lighter: var(--purple-alpha-16);
+
+    --verified-dark: var(--sky-400);
+    --verified-base: var(--sky-600);
+    --verified-light: var(--sky-alpha-24);
+    --verified-lighter: var(--sky-alpha-16);
+
+    --highlighted-dark: var(--pink-400);
+    --highlighted-base: var(--pink-600);
+    --highlighted-light: var(--pink-alpha-24);
+    --highlighted-lighter: var(--pink-alpha-16);
+
+    --stable-dark: var(--teal-400);
+    --stable-base: var(--teal-600);
+    --stable-light: var(--teal-alpha-24);
+    --stable-lighter: var(--teal-alpha-16);
+
+    --overlay: 120.68 31.97% 1.36% / 72%; /* #020502 scrim */
+
+    --social-apple: 0 0% 100%;
+    --social-twitter: 0 0% 100%;
+    --social-github: 0 0% 100%;
+    --social-notion: 0 0% 100%;
+    --social-tidal: 0 0% 100%;
+    --social-amazon: 0 0% 100%;
+    --social-zendesk: 0 0% 100%;
+  }
+}
+
+.phosphor {
+  /* Accent ramp -> Phosphor green. 500 mirrors AlignUI --primary-base
+   * (blue-950 #0a7e3a: the vivid #3dff7c is far too light under white text). */
+  --color-accent-50:  hsl(var(--blue-50));
+  --color-accent-100: hsl(var(--blue-100));
+  --color-accent-200: hsl(var(--blue-200));
+  --color-accent-300: hsl(var(--blue-300));
+  --color-accent-400: hsl(var(--blue-700));  /* #20a04e hover-top */
+  --color-accent-500: hsl(var(--blue-950));  /* #0a7e3a primary base */
+  --color-accent-600: hsl(var(--blue-800));  /* #046a2f */
+  --color-accent-700: hsl(var(--blue-900));  /* #005725 */
+  --color-accent-800: hsl(var(--blue-800));
+  --color-accent-900: hsl(var(--blue-900));
+  --color-accent-950: hsl(var(--blue-950));
+
+  /* Foreground */
+  --color-foreground-full:            hsl(var(--neutral-400));
+  --color-foreground-icon-primary:    hsl(var(--neutral-50));
+  --color-foreground-icon-hover:      hsl(var(--neutral-0));
+  --color-foreground-icon-error:      hsl(var(--red-400));
+  --color-foreground-icon-tertiary:   hsl(var(--neutral-200));
+  --color-foreground-icon-quaternary: hsl(var(--neutral-300));
+  --color-foreground-icon-disabled:   hsl(135.65 29.11% 15.49%); /* #1c3322 */
+  --color-foreground-disabled:        hsl(var(--neutral-400));
+  --color-foreground-disabled-danger: hsl(var(--red-400));
+  --color-input-disabled-foreground:  hsl(var(--neutral-300));
+  --color-icon-button-disabled-foreground: hsl(var(--neutral-200));
+  --color-button-primary-disabled-foreground: hsl(var(--neutral-200));
+
+  /* Text */
+  --color-text-primary:   hsl(var(--neutral-50));
+  --color-text-secondary: hsl(var(--neutral-100));
+  --color-text-tertiary:  hsl(var(--neutral-200));
+  --color-text-accent:    var(--color-accent-300);
+  --color-text-disabled:  hsl(135.65 29.11% 15.49%); /* #1c3322 */
+  --color-text-error-primary: hsl(var(--red-400));
+  --color-input-disabled-text: color-mix(in srgb, hsl(var(--neutral-200)) 40%, transparent);
+
+  /* Background */
+  --color-background-full:              hsl(var(--neutral-800));
+  --color-background-primary-default:   hsl(var(--neutral-700));
+  --color-background-inner-default:     color-mix(in srgb, hsl(var(--neutral-700)) 60%, transparent);
+  --color-background-primary-hover:     color-mix(in srgb, hsl(var(--neutral-400)) 60%, transparent);
+  --color-background-primary-active:    hsl(var(--neutral-700));
+  --color-background-primary-disabled:  hsl(var(--neutral-700));
+  --color-input-disabled-background:    color-mix(in srgb, hsl(var(--neutral-700)) 30%, transparent);
+  --color-switch-off-chip-start:        var(--color-background-tertiary-default);
+  --color-switch-off-chip-end:          var(--color-background-tertiary-default);
+  --color-background-secondary-default: hsl(var(--neutral-900));
+  --color-background-secondary-hover:   hsl(var(--neutral-700));
+  --color-background-tertiary-default:  hsl(var(--neutral-900)); /* #16161e inset fills, between backdrop and panel */
+  --color-background-tertiary-hover:    hsl(var(--neutral-400));
+  --color-background-tertiary-error:    hsl(var(--red-alpha-16));
+  --color-background-quaternary-default: hsl(var(--neutral-400));
+  --color-background-quaternary-hover:   hsl(var(--neutral-300));
+  --color-background-recent-hire-role:  color-mix(in srgb, hsl(var(--neutral-900)) 60%, transparent);
+  --color-avatar-neutral-background:    var(--color-background-primary-default);
+  --color-file-upload-icon-background:  hsl(var(--neutral-300));
+  --color-file-upload-icon-foreground:  hsl(var(--neutral-100));
+  --color-file-upload-icon-foreground-hover: hsl(var(--neutral-50));
+  --color-stat-card-icon-background:    hsl(var(--neutral-700));
+  --color-segmented-control-background:          hsl(var(--neutral-800));
+  --color-segmented-control-selected-background: hsl(var(--neutral-700));
+  --color-theme-toggle-sidebar-background:       hsl(var(--neutral-700));
+  --color-theme-toggle-sidebar-selected-background: hsl(var(--neutral-400));
+  --color-ai-chat-composer-add-background:       hsl(var(--neutral-400));
+  --color-ai-chat-composer-add-hover-background: hsl(var(--neutral-300));
+  --color-composer-panel-tab-background:         hsl(var(--neutral-700) / 0.5);
+  --color-composer-panel-add-background:         hsl(var(--neutral-400));
+  --color-composer-panel-add-hover-background:   hsl(var(--neutral-300));
+  --color-composer-panel-tile-border:            hsl(var(--neutral-400));
+  --color-agent-progress-ring:                   color-mix(in srgb, hsl(var(--neutral-0)) 50%, transparent);
+  --color-questionnaire-key-background:          hsl(var(--neutral-400));
+  --color-questionnaire-key-hover-background:    hsl(var(--neutral-300));
+  --color-button-ghost-background:               transparent;
+  --color-button-ghost-hover:                    color-mix(in srgb, var(--color-text-primary) 12%, transparent);
+  --color-button-ghost-active:                   color-mix(in srgb, var(--color-text-primary) 20%, transparent);
+  --color-button-ghost-disabled:                 transparent;
+  --color-button-ghost-foreground:               var(--color-text-secondary);
+  --color-button-ghost-disabled-foreground:      var(--color-text-disabled);
+  --color-dropdown-item-hover-background:        color-mix(in srgb, hsl(var(--neutral-400)) 60%, transparent);
+  --color-kbd-background:                        hsl(var(--neutral-400));
+  --color-kbd-foreground:                        hsl(var(--neutral-100));
+  --color-docs-file-chip-background:             hsl(var(--purple-alpha-16));
+  --color-docs-file-chip-border:                 color-mix(in srgb, hsl(var(--purple-500)) 40%, transparent);
+  --color-docs-file-chip-foreground:             hsl(var(--purple-400));
+  --color-docs-code-background:                  var(--color-background-full);
+  --color-docs-install-rail:                     color-mix(in srgb, hsl(var(--neutral-700)) 60%, transparent);
+
+  /* Elevation: same raised-black-alpha recipe as theme.css `.dark`. */
+  --shadow-2xs: 0 1px rgb(0 0 0 / 0.16);
+  --shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.18);
+  --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.12), 0 1px 3px 0 rgb(0 0 0 / 0.16);
+  --shadow-md: 0 2px 4px -1px rgb(0 0 0 / 0.12), 0 4px 6px -1px rgb(0 0 0 / 0.18);
+  --shadow-lg: 0 4px 6px -2px rgb(0 0 0 / 0.10), 0 10px 15px -3px rgb(0 0 0 / 0.18);
+  --shadow-xl: 0 10px 10px -5px rgb(0 0 0 / 0.08), 0 20px 25px -5px rgb(0 0 0 / 0.20);
+  --shadow-card: 0 1px 1px 0 rgb(0 0 0 / 0.14);
+  --shadow-dropdown:
+    0 1px 1px 0 rgb(0 0 0 / 0.14),
+    0 4px 4px 0 rgb(0 0 0 / 0.10);
+  --shadow-sidebar:
+    0 1px 0 0 rgb(0 0 0 / 0.10),
+    0 1px 12px 0 rgb(0 0 0 / 0.16),
+    0 0 1px 0 rgb(0 0 0 / 0.42);
+  --shadow-waitlist:
+    0 0 6px 0 rgb(0 0 0 / 0.12),
+    0 0 64px 0 rgb(0 0 0 / 0.22),
+    0 0 1px 0 rgb(0 0 0 / 0.42),
+    0 1px 12px 0 rgb(0 0 0 / 0.14),
+    0 1px 0 0 rgb(0 0 0 / 0.08);
+
+  /* Badges */
+  --color-badge-neutral-background: hsl(var(--neutral-700));
+  --color-team-menu-count-background: hsl(var(--neutral-400));
+  --color-team-menu-count-foreground: hsl(var(--neutral-100));
+  --color-badge-new-background: hsl(var(--blue-alpha-24));
+  --color-badge-new-text:       hsl(var(--blue-400));
+  --color-tab-count-selected-background: color-mix(in srgb, hsl(var(--blue-800)) 60%, transparent);
+
+  /* Status discs */
+  --color-notification-information-background: color-mix(in srgb, hsl(var(--blue-800)) 50%, transparent);
+  --color-notification-information-foreground: hsl(var(--blue-300));
+  --color-notification-success-background:     hsl(var(--green-alpha-24));
+  --color-notification-success-foreground:     hsl(var(--green-400));
+  --color-notification-error-background:       hsl(var(--red-alpha-24));
+  --color-notification-error-foreground:       hsl(var(--red-400));
+  --color-notification-center-background:      hsl(var(--neutral-900));
+
+  /* Borders and separators */
+  --color-border-button-default:   hsl(var(--neutral-400));
+  --color-border-button-hover:     hsl(var(--neutral-200));
+  --color-border-button-active:    hsl(var(--neutral-300));
+  --color-border-button-white:     hsl(135.65 29.11% 15.49%); /* #1c3322 */
+  --color-border-error-default:    hsl(var(--red-400));
+  --color-border-checkbox-default: hsl(var(--neutral-400));
+  --color-border-checkbox-hover:   hsl(var(--neutral-200));
+  --color-border-checkbox-active:  hsl(var(--neutral-200));
+  --color-border-component-detail-container: hsl(135.65 29.11% 15.49%);
+  --color-border-ai-profile-card:  hsl(135.65 29.11% 15.49%);
+  --color-border-table:            hsl(135.65 29.11% 15.49%);
+  --color-border-button-group:     color-mix(in srgb, hsl(var(--neutral-300)) 60%, transparent);
+  --color-border-sidebar-profile-hover: hsl(var(--neutral-300));
+  --color-separator-border:        hsl(135.65 29.11% 15.49%); /* #1c3322 Phosphor border */
+  --color-separator-border-strong: color-mix(in srgb, hsl(var(--neutral-400)) 60%, transparent);
+
+  /* Table status chips (lime->green, rose->red, cyan->sky, indigo->purple) */
+  --color-status-lime-background:   hsl(var(--green-alpha-24));
+  --color-status-lime-text:         hsl(var(--green-400));
+  --color-status-yellow-background: hsl(var(--yellow-alpha-24));
+  --color-status-yellow-text:       hsl(var(--yellow-400));
+  --color-status-orange-background: hsl(var(--orange-alpha-24));
+  --color-status-orange-text:       hsl(var(--orange-400));
+  --color-status-rose-background:   hsl(var(--red-alpha-24));
+  --color-status-rose-text:         hsl(var(--red-400));
+  --color-status-cyan-background:   hsl(var(--sky-alpha-24));
+  --color-status-cyan-text:         hsl(var(--sky-400));
+  --color-status-blue-background:   hsl(var(--blue-alpha-24));
+  --color-status-blue-text:         hsl(var(--blue-300));
+  --color-status-purple-background: hsl(var(--purple-alpha-24));
+  --color-status-purple-text:       hsl(var(--purple-400));
+  --color-status-dot-green-halo:    hsl(var(--green-alpha-24));
+  --color-status-dot-yellow-halo:   hsl(var(--yellow-alpha-24));
+  --color-status-dot-indigo-halo:   hsl(var(--purple-alpha-24));
+
+  --color-date-range-background:      hsl(var(--blue-alpha-24));
+  --color-date-range-edge-background: hsl(var(--blue-800));
+
+  --color-pill-tab-blue-selected-background: color-mix(in srgb, hsl(var(--blue-900)) 60%, transparent);
+  --color-pill-tab-blue-hover-background: hsl(var(--neutral-700));
+
+  /* Calendar event chips */
+  --color-calendar-event-blue-background:    hsl(var(--blue-alpha-24));
+  --color-calendar-event-blue-title:         hsl(var(--blue-300));
+  --color-calendar-event-blue-time:          hsl(var(--blue-300));
+  --color-calendar-event-pink-background:    hsl(var(--pink-alpha-24));
+  --color-calendar-event-pink-title:         hsl(var(--pink-400));
+  --color-calendar-event-pink-time:          hsl(var(--pink-400));
+  --color-calendar-event-purple-background:  hsl(var(--purple-alpha-24));
+  --color-calendar-event-purple-title:       hsl(var(--purple-400));
+  --color-calendar-event-purple-time:        hsl(var(--purple-400));
+  --color-calendar-event-lime-background:    hsl(var(--green-alpha-24));
+  --color-calendar-event-lime-title:         hsl(var(--green-400));
+  --color-calendar-event-lime-time:          hsl(var(--green-400));
+  --color-calendar-event-emerald-background: hsl(var(--teal-alpha-24));
+  --color-calendar-event-emerald-title:      hsl(var(--teal-400));
+  --color-calendar-event-emerald-time:       hsl(var(--teal-400));
+
+  /* Disabled CTAs */
+  --gradient-button-primary-disabled: linear-gradient(
+    180deg,
+    hsl(var(--neutral-400)) 0%,
+    hsl(var(--neutral-700)) 100%
+  );
+  --gradient-button-danger-disabled: linear-gradient(
+    180deg,
+    color-mix(in srgb, hsl(var(--red-600)) 45%, black) 0%,
+    color-mix(in srgb, hsl(var(--red-600)) 28%, black) 100%
+  );
+
+  /* Charts */
+  --color-chart-track:   hsl(var(--neutral-400)); /* one step above the raised surface (neutral-700), so a bar's track reads on a popover */
+  --color-chart-cursor:  hsl(var(--neutral-400));
+  --color-chart-neutral: hsl(var(--neutral-700));
+  --color-chart-agents-bar:        hsl(var(--purple-500));
+  --color-chart-agents-bar-active: hsl(var(--purple-600));
+}

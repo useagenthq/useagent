@@ -33,6 +33,21 @@ describe("compressTerminalLog settles runtime commands", () => {
     expect(entry).toMatchObject({ kind: "command", settled: false });
   });
 
+  test("output that starts with a bracket shows its lines", () => {
+    const [entry] = compressTerminalLog([
+      commandStep("commit", {
+        activityKind: "tool.completed",
+        input: { command: "git commit -m fix" },
+        output: "[main 1a2b3c4] fix\n 1 file changed, 2 insertions(+)",
+        error: false,
+      }),
+    ]);
+    expect(entry).toMatchObject({
+      kind: "command",
+      lines: ["[main 1a2b3c4] fix", " 1 file changed, 2 insertions(+)"],
+    });
+  });
+
   test("a denied command is settled and failed", () => {
     const [entry] = compressTerminalLog([
       commandStep("denied", { activityKind: "tool.denied", input: { command: "rm -rf /" }, error: true }),

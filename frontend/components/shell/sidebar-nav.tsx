@@ -72,7 +72,7 @@ export function SidebarSectionToggle({
       aria-expanded={open}
       aria-controls={controls}
       onClick={onToggle}
-      className="text-mono-label flex w-full items-center gap-1 rounded-lg px-2.5 pb-1 pt-3 text-left text-text-tertiary transition-colors hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring"
+      className="text-mono-label flex w-full items-center gap-1 rounded-lg px-2.5 pb-1 pt-3 text-left text-text-tertiary transition-colors hover:text-text-primary focus-visible:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-border-focus-ring"
     >
       <span className="min-w-0 flex-1">{children}</span>
       <RiArrowDownSLine
@@ -128,7 +128,7 @@ export function SidebarNavItem({
       prefetch={prefetch}
       aria-current={active ? "page" : undefined}
       className={cx(
-        "flex items-center gap-2 rounded-2lg px-2.5 py-1.5 text-body-2-medium transition-colors",
+        "flex items-center gap-2 rounded-2lg px-2.5 py-1.5 text-body-2-medium transition-colors focus-visible:bg-background-secondary-hover focus-visible:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-border-focus-ring",
         active
           ? "bg-background-secondary-hover font-semibold text-text-primary"
           : "text-text-secondary hover:bg-background-secondary-hover hover:text-text-primary",

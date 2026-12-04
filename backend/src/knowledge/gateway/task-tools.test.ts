@@ -91,6 +91,36 @@ describe("durable task gateway", () => {
     expect(others).toHaveLength(0);
   });
 
+  test("task_create rejects a fractional priority", async () => {
+    const { claims } = await fixture();
+    const result = await executeTaskTool(claims, "task_create", {
+      title: "Fractional priority",
+      priority: 2.5,
+    });
+    expect(result.isError).toBe(true);
+    expect(result.content).toEqual([
+      {
+        type: "text",
+        text: "task_create: priority must be a whole number from -2147483648 to 2147483647.",
+      },
+    ]);
+  });
+
+  test("task_create rejects a priority above the Postgres integer range", async () => {
+    const { claims } = await fixture();
+    const result = await executeTaskTool(claims, "task_create", {
+      title: "Large priority",
+      priority: 2147483648,
+    });
+    expect(result.isError).toBe(true);
+    expect(result.content).toEqual([
+      {
+        type: "text",
+        text: "task_create: priority must be a whole number from -2147483648 to 2147483647.",
+      },
+    ]);
+  });
+
   test("task_list returns only this org's tasks", async () => {
     const { claims, repo, otherOrgId } = await fixture();
     await executeTaskTool(claims, "task_create", { title: "Mine" });
@@ -154,6 +184,49 @@ describe("durable task gateway", () => {
       status: "done",
     });
     expect(crossOrg.isError).toBe(true);
+  });
+
+  test("task_update rejects a fractional priority", async () => {
+    const { claims } = await fixture();
+    const result = await executeTaskTool(claims, "task_update", {
+      taskId: crypto.randomUUID(),
+      priority: 2.5,
+    });
+    expect(result.isError).toBe(true);
+    expect(result.content).toEqual([
+      {
+        type: "text",
+        text: "task_update: priority must be a whole number from -2147483648 to 2147483647.",
+      },
+    ]);
+  });
+
+  test("task_update ignores a null priority", async () => {
+    const { claims } = await fixture();
+    const created = await executeTaskTool(claims, "task_create", { title: "Keep priority" });
+    const taskId = (created.structuredContent?.task as { id: string }).id;
+    const result = await executeTaskTool(claims, "task_update", {
+      taskId,
+      priority: null,
+    });
+    expect(result.isError).toBeUndefined();
+  });
+
+  test("task_update rejects a whitespace-only title", async () => {
+    const { claims } = await fixture();
+    const created = await executeTaskTool(claims, "task_create", { title: "Keep title" });
+    const taskId = (created.structuredContent?.task as { id: string }).id;
+    const result = await executeTaskTool(claims, "task_update", {
+      taskId,
+      title: "  ",
+    });
+    expect(result.isError).toBe(true);
+    expect(result.content).toEqual([
+      {
+        type: "text",
+        text: "task_update: title cannot be empty.",
+      },
+    ]);
   });
 
   test("an explicit project files the task outside the run's repo", async () => {

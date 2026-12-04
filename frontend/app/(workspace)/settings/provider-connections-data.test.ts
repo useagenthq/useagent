@@ -8,6 +8,7 @@ import {
   type ProviderConnectionMeta,
   MODEL_PROVIDER_CONNECTION_PROVIDERS,
   offeredConnectionProviders,
+  PROVIDER_LABELS,
   providerConnectionViews,
   rejectedKeyNotice,
   safeCodexChatGptLogin,
@@ -58,7 +59,7 @@ describe("provider connection presentation", () => {
   });
 
   test("renders account and status labels without secret material", () => {
-    expect(accountLabel(null)).toBe("No account metadata");
+    expect(accountLabel(null)).toBeNull();
     expect(
       accountLabel({
         ...base,
@@ -67,18 +68,34 @@ describe("provider connection presentation", () => {
         metadata: { planType: "Team" },
       }),
     ).toBe("Team");
-    expect(statusLabel(null)).toBe("Not connected");
+    expect(statusLabel(null)).toBe("No key added");
     expect(statusLabel({ ...base, provider: "openai", authMethod: "api_key" })).toBe("Connected");
+    expect(
+      accountLabel({ ...base, provider: "openai", authMethod: "api_key" }),
+    ).toBe("Account details saved");
   });
 
   test("a key the provider rejected reads as needing a new key, not Connected", () => {
     const rejected = { ...base, provider: "openrouter", authMethod: "api_key", status: "reauth_required" } as const;
-    expect(statusLabel(rejected)).toBe("Reauth required");
+    expect(statusLabel(rejected)).toBe("Add a new key");
     expect(rejectedKeyNotice(rejected, "OpenRouter")).toBe(
-      "OpenRouter rejected this key (expired or revoked). Save a new key to reconnect.",
+      "OpenRouter rejected this key because it expired or was revoked. Add a new key.",
     );
     expect(rejectedKeyNotice({ ...rejected, status: "connected" }, "OpenRouter")).toBeNull();
     expect(rejectedKeyNotice(null, "OpenRouter")).toBeNull();
+  });
+
+  test("computer API keys use key wording when they need replacement", () => {
+    for (const provider of ["daytona", "box"] as const) {
+      expect(
+        statusLabel({
+          ...base,
+          provider,
+          authMethod: "api_key",
+          status: "reauth_required",
+        }),
+      ).toBe("Add a new key");
+    }
   });
 
   test("accepts only browser-safe ChatGPT login URLs", () => {
@@ -125,14 +142,23 @@ describe("provider connection presentation", () => {
     expect(codexAuthStatusLabel(status, stored)).toBe("Connected");
     expect(codexAccountLabel(null, stored)).toBe("older@example.com");
     // With nothing stored, the server's "needs OpenAI auth" flag means not
-    // connected yet; "Reauth required" is reserved for a stored connection.
+    // connected yet; "Sign in again" is reserved for a stored connection.
     expect(codexAuthStatusLabel({ account: null, requiresOpenaiAuth: true }, null)).toBe(
-      "Not connected",
+      "No account added",
     );
     expect(codexAuthStatusLabel(null, { ...stored, status: "reauth_required" })).toBe(
-      "Reauth required",
+      "Sign in again",
     );
-    expect(codexAuthStatusLabel(null, { ...stored, status: "revoked" })).toBe("Revoked");
+    expect(codexAuthStatusLabel(null, { ...stored, status: "revoked" })).toBe("Account removed");
+  });
+
+  test("uses plain model scope lines", () => {
+    expect(PROVIDER_LABELS.openai.scope).toBe("Codex and OpenAI-compatible models");
+    expect(PROVIDER_LABELS.anthropic.scope).toBe(
+      "Claude API and Anthropic-compatible models",
+    );
+    expect(PROVIDER_LABELS.openrouter.scope).toBe("Models through OpenRouter");
+    expect(PROVIDER_LABELS.cerebras.scope).toBe("Cerebras models in OpenCode");
   });
 
   test("retains only browser-safe provider connection metadata", () => {

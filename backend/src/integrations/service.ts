@@ -44,11 +44,14 @@ import {
   slackNativeConnectionConfigFromEnv,
 } from "./slack-native-backend";
 import { publishOrgChange } from "../runs/org-signals";
+import { IntegrationServiceError } from "./errors";
 
 export interface ExecutableIntegrationAction {
   readonly connectionId: string;
   readonly entry: IntegrationActionCatalogEntry;
 }
+
+export { IntegrationServiceError };
 
 export interface IntegrationServiceDependencies {
   readonly managedBackends: readonly ManagedConnectionBackend[];
@@ -135,7 +138,13 @@ export function createIntegrationService(
     readonly callback?: IntegrationConnectCallback;
   }) {
     const backend = backendForBinding(input.session.runtimeBindingId);
-    if (!backend) throw new Error("integration backend is unavailable");
+    if (!backend) {
+      throw new IntegrationServiceError(
+        503,
+        "integration_backend_unavailable",
+        "integration backend is unavailable",
+      );
+    }
     try {
       const result = await backend.completeConnect({
         orgId: input.session.orgId,
@@ -151,7 +160,13 @@ export function createIntegrationService(
         claimToken: input.claimToken,
         result,
       });
-      if (!connection) throw new Error("integration connect session was already consumed");
+      if (!connection) {
+        throw new IntegrationServiceError(
+          409,
+          "connect_session_consumed",
+          "integration connect session was already consumed",
+        );
+      }
       publishOrgChange(input.session.orgId, {
         type: "integration_connection",
         action: "created",
@@ -302,10 +317,23 @@ export function createIntegrationService(
         | { readonly type: "user"; readonly userId: string };
     }) {
       const backend = backendForNewConnect(input.provider);
-      if (!backend) throw new Error("integration provider is not connectable");
+      if (!backend) {
+        throw new IntegrationServiceError(
+          409,
+          "provider_not_connectable",
+          "integration provider is not connectable",
+        );
+      }
       const connectable = await backend.listConnectableProviders();
       if (!connectable.includes(input.provider)) {
-        throw new Error("integration provider OAuth is not configured");
+        const displayName = INTEGRATION_CATALOG.find(
+          (definition) => definition.provider === input.provider,
+        )?.displayName ?? input.provider;
+        throw new IntegrationServiceError(
+          503,
+          "provider_oauth_not_configured",
+          `${displayName} sign-in is not set up on this server. Ask the person who runs this server to set it up.`,
+        );
       }
       const state = createIntegrationConnectState();
       const started = await backend.startConnect({ ...input, state });
@@ -336,7 +364,13 @@ export function createIntegrationService(
         actorUserId: input.userId,
         state: input.state,
       });
-      if (!claimed) throw new Error("integration connect session is invalid, busy, or expired");
+      if (!claimed) {
+        throw new IntegrationServiceError(
+          400,
+          "connect_session_unavailable",
+          "integration connect session is invalid, busy, or expired. Start connecting again from Settings.",
+        );
+      }
       return completeClaimedConnect({
         state: input.state,
         claimToken: claimed.claimToken,
@@ -356,13 +390,23 @@ export function createIntegrationService(
         state: input.state,
         actorUserId: input.actorUserId,
       });
-      if (!claimed) throw new Error("integration connect session is invalid, busy, or expired");
+      if (!claimed) {
+        throw new IntegrationServiceError(
+          400,
+          "connect_session_unavailable",
+          "integration connect session is invalid, busy, or expired. Start connecting again from Settings.",
+        );
+      }
       if (claimed.session.provider !== input.provider) {
         await releaseIntegrationConnectSessionClaim({
           sessionId: claimed.session.id,
           claimToken: claimed.claimToken,
         });
-        throw new Error("integration provider mismatch");
+        throw new IntegrationServiceError(
+          400,
+          "integration_provider_mismatch",
+          "integration provider mismatch",
+        );
       }
       const connection = await completeClaimedConnect({
         state: input.state,
@@ -382,16 +426,34 @@ export function createIntegrationService(
         ...input,
         id: input.connectionId,
       });
-      if (!record) throw new Error("integration connection not found");
+      if (!record) {
+        throw new IntegrationServiceError(
+          404,
+          "integration_connection_not_found",
+          "integration connection not found",
+        );
+      }
       if (input.provider && record.provider !== input.provider) {
-        throw new Error("integration provider mismatch");
+        throw new IntegrationServiceError(
+          400,
+          "integration_provider_mismatch",
+          "integration provider mismatch",
+        );
       }
       if (record.ownerType === "org" && !input.allowOrgOwner) {
-        throw new Error("organization admin route required");
+        throw new IntegrationServiceError(
+          403,
+          "org_admin_route_required",
+          "organization admin route required",
+        );
       }
       const backend = backendForBinding(record.runtimeBindingId);
       if (!backend) {
-        throw new Error("integration backend is unavailable");
+        throw new IntegrationServiceError(
+          503,
+          "integration_backend_unavailable",
+          "integration backend is unavailable",
+        );
       }
       await backend.disconnect({ ...input, connection: record });
       const owner = ownerForRecord(record);
@@ -404,7 +466,13 @@ export function createIntegrationService(
         externalConnectionName: record.externalConnectionName,
         lastVerifiedAt: record.lastVerifiedAt,
       });
-      if (!connection) throw new Error("integration connection not found");
+      if (!connection) {
+        throw new IntegrationServiceError(
+          404,
+          "integration_connection_not_found",
+          "integration connection not found",
+        );
+      }
       publishOrgChange(input.orgId, {
         type: "integration_connection",
         action: "revoked",
@@ -448,27 +516,51 @@ export function createIntegrationService(
         id: input.connectionId,
       });
       if (!record || record.status !== "connected") {
-        throw new Error("integration connection is not connected");
+        throw new IntegrationServiceError(
+          400,
+          "integration_not_connected",
+          "integration connection is not connected",
+        );
       }
       const backend = backendForBinding(record.runtimeBindingId);
       if (!backend) {
-        throw new Error("integration backend is unavailable");
+        throw new IntegrationServiceError(
+          503,
+          "integration_backend_unavailable",
+          "integration backend is unavailable",
+        );
       }
       const actions = await backend.listActions({ ...input, connection: record });
       const action = actions.find((entry) => entry.actionId === input.actionId);
       if (!action) {
-        throw new Error("integration action is not available for this connection");
+        throw new IntegrationServiceError(
+          400,
+          "integration_action_not_available",
+          "integration action is not available for this connection",
+        );
       }
       if (action.approval === "disabled") {
-        throw new Error("integration action is disabled by local policy");
+        throw new IntegrationServiceError(
+          400,
+          "integration_action_disabled",
+          "integration action is disabled by local policy",
+        );
       }
       if (action.approval === "interactive" && !input.approvalGranted) {
-        throw new Error("integration action requires an approval lane");
+        throw new IntegrationServiceError(
+          400,
+          "integration_action_requires_approval",
+          "integration action requires an approval lane",
+        );
       }
       const result = await backend.executeAction({ ...input, connection: record });
       const bytes = Buffer.byteLength(JSON.stringify(result), "utf8");
       if (bytes > action.maxResultBytes) {
-        throw new Error("integration action result exceeds its size limit");
+        throw new IntegrationServiceError(
+          400,
+          "integration_action_result_too_large",
+          "integration action result exceeds its size limit",
+        );
       }
       return result;
     },

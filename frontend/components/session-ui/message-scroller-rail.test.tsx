@@ -6,6 +6,7 @@ import {
   MessageScrollerRail,
   MIN_TURNS_FOR_SCROLLER,
   pickActiveTurnIndex,
+  revealTick,
   scrollerTickSnippet,
   shouldShowScrollerRail,
 } from "./message-scroller-rail";
@@ -91,5 +92,55 @@ describe("render gating", () => {
     expect(html).toContain('aria-label="Jump to message 4: fourth turn"');
     // First tick is active on first paint (activeIndex defaults to 0).
     expect(html).toContain('aria-current="true"');
+  });
+});
+
+describe("long threads", () => {
+  const thousand = Array.from({ length: 1000 }, (_, i) => `turn ${i + 1}`);
+  const html = renderToStaticMarkup(
+    <MessageScrollerRail turns={turnsOf(...thousand)} scrollRef={{ current: null }} />,
+  );
+  const navClass = html.match(/<nav[^>]*class="([^"]*)"/)?.[1] ?? "";
+  const buttonClasses = [...html.matchAll(/<button[^>]*class="([^"]*)"/g)].map((m) => m[1] ?? "");
+
+  test("renders a tick for every turn, the first and the newest included", () => {
+    expect(buttonClasses.length).toBe(1000);
+    expect(html).toContain('aria-label="Jump to message 1: turn 1"');
+    expect(html).toContain('aria-label="Jump to message 1000: turn 1000"');
+  });
+
+  test("the rail scrolls instead of clipping, and centers without justify-center", () => {
+    const classes = navClass.split(" ");
+    expect(classes).toContain("overflow-y-auto");
+    expect(classes).not.toContain("overflow-hidden");
+    // justify-center pushes an overflowing column's first ticks above the
+    // scroll origin, where no scroll can reach them.
+    expect(classes).not.toContain("justify-center");
+  });
+
+  test("ticks keep their size instead of shrinking past their content", () => {
+    for (const cls of buttonClasses) expect(cls.split(" ")).toContain("shrink-0");
+  });
+});
+
+describe("revealTick", () => {
+  const rail = () => ({ scrollTop: 100, clientHeight: 200 });
+
+  test("scrolls up to a tick above the visible window", () => {
+    const r = rail();
+    revealTick(r, { offsetTop: 40, offsetHeight: 18 });
+    expect(r.scrollTop).toBe(40);
+  });
+
+  test("scrolls down to a tick below the visible window, the newest one included", () => {
+    const r = rail();
+    revealTick(r, { offsetTop: 17982, offsetHeight: 18 });
+    expect(r.scrollTop).toBe(18000 - 200);
+  });
+
+  test("leaves the rail alone when the tick is already visible", () => {
+    const r = rail();
+    revealTick(r, { offsetTop: 150, offsetHeight: 18 });
+    expect(r.scrollTop).toBe(100);
   });
 });

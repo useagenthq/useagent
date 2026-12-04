@@ -1,7 +1,7 @@
 import { withoutSandboxVendor } from "./sandboxes/provider";
 import { markRunStarted, RunStoppedBeforeStartError } from "./runs/run-state";
 import { join } from "node:path";
-import { getRun, getThreadProviderSessionState, insertStep, updateStepCode } from "./runs/repo";
+import { getRun, getThreadProviderSessionState, insertStep, runExists, updateStepCode } from "./runs/repo";
 import { markRunPromptDelivered } from "./runs/thread-history";
 import type { ProviderSessionBinding } from "@useagent/agent-harness/canonical";
 import type { ExpectedSandboxBinding } from "./sandboxes/expected-binding";
@@ -10,7 +10,7 @@ import { resolveProviderRegistration, runProviderTurn } from "./engines";
 import { dispatchReadyForUser } from "./engines/sandbox-login";
 import type { EmitStep, EngineRunContext, PendingTurnContext, RunInputFile } from "./engines/types";
 import type { PreambleHashes } from "./engines/turn-prompt";
-import { classifyTurnFailure } from "./engines/turn-failure-classification";
+import { classifyTurnFailure, turnFailureLogMessage } from "./engines/turn-failure-classification";
 import { compactWaitTimeoutSummary } from "./engines/runtime-compact-contract";
 import { resolveScopedMemory } from "./memory/scope";
 import { isInternalRunOrigin } from "./runs/origin";
@@ -41,7 +41,6 @@ import { readTurnTimeLimits, turnTimeoutText } from "./runs/turn-time-limits";
 import { runMock } from "./worker-mock.js";
 import { bus, channel, RUN_SPAWNED, type BusEvent } from "./worker-events.js";
 import { strictOrgSecretRedactor } from "./secrets/store";
-import { errorMessage } from "./util/error-message";
 import { ensureRunWorkdir } from "./run-workdir";
 import { createProviderSessionSaver } from "./worker-provider-session";
 import { gatherTurnContext, TurnContextError } from "./worker-turn-context";
@@ -152,12 +151,34 @@ export async function beginEngineRun(
     runId,
     idx: 0,
     kind: "task",
-    label: "Preparing context and runtime…",
+    label: "Getting ready…",
     chip: "boot",
     code: { phase: "preparing" },
   });
   bus.emit(channel(runId), { type: "step", step } satisfies BusEvent);
   return 1;
+}
+
+export function createStepEmitter(
+  runId: string,
+  firstIdx: number,
+): (step: EmitStep) => Promise<string | undefined> {
+  let idx = firstIdx;
+  return async (step: EmitStep): Promise<string | undefined> => {
+    // Bail if the run vanished (e.g. deleted), which keeps the foreign key sane.
+    if (!(await runExists(runId))) return undefined;
+    const persisted = await insertStep({
+      runId,
+      idx,
+      kind: step.kind,
+      label: step.label,
+      chip: step.chip ?? null,
+      code: step.code_json ?? null,
+    });
+    idx += 1;
+    bus.emit(channel(runId), { type: "step", step: persisted } satisfies BusEvent);
+    return persisted.id;
+  };
 }
 
 async function runWorker(runId: string): Promise<void> {
@@ -249,9 +270,40 @@ async function runWorker(runId: string): Promise<void> {
       await runMock(runId, run.threadId, run.orgId, run.origin, ac.signal, wasCancelled);
       return;
     }
+    // The completed-turn capture is enqueued by runs/finalize.ts (transactionally,
+    // from the run row's scope) — not here — so it survives a crash in the old
+    // completeRun→enqueue gap and covers the mock + boot-reconcile paths too.
+    // The timeout aborts the SAME controller the user cancel does; the adapter's
+    // AbortSignal fires for either. `wasCancelled()` distinguishes them in
+    // runEngine's finalize path (cancel → "Stopped by user", else timed out).
+    //
+    // SLIDING INACTIVITY window, not wall-clock: an absolute cap killed a
+    // healthy 45-tool demo-recording turn at 10min while events were streaming
+    // (user-observed via Slack) — "busy" is not "hung". Every published run
+    // event resets the timer; the abort fires only after ENGINE_TIMEOUT_MS of
+    // SILENCE, or at the ENGINE_MAX_MS absolute ceiling (runaway safety). A
+    // chat turn and an engine turn answer to the same limits.
+    const watched = async (turn: (reportActivity: () => void) => Promise<void>): Promise<void> => {
+      const limits = readTurnTimeLimits(process.env);
+      const activity = createSlidingInactivityWatchdog(limits.silenceMs, timeOutAfter(limits.silenceMs));
+      const ceiling = Number.isFinite(limits.ceilingMs) ? setTimeout(timeOutAfter(limits.ceilingMs), limits.ceilingMs) : undefined;
+      const onBusEvent = (event: BusEvent): void => {
+        if (event.type === "step") activity.touch();
+      };
+      bus.on(channel(runId), onBusEvent);
+      const unsubscribeNativeActivity = subscribeNative(runId, activity.touch);
+      try {
+        await turn(activity.touch);
+      } finally {
+        bus.off(channel(runId), onBusEvent);
+        unsubscribeNativeActivity();
+        activity.dispose();
+        clearTimeout(ceiling);
+      }
+    };
     if (run.engine === "chat") {
       const bot = run.commandName ? NO_BOT_TURN_CONTEXT : await botContextForTurn({ orgId: run.orgId, threadId: run.threadId, engine: run.engine });
-      await runChat(run, skillContext, bot.identity, ac.signal, wasCancelled, timedOutAfter);
+      await watched((reportActivity) => runChat(run, skillContext, bot.identity, ac.signal, wasCancelled, timedOutAfter, reportActivity));
       return;
     }
 
@@ -270,33 +322,8 @@ async function runWorker(runId: string): Promise<void> {
     const engineSessionId = providerSession?.nativeSessionId ??
       providerSessionState.legacySessionId ?? undefined;
 
-    // The completed-turn capture is enqueued by runs/finalize.ts (transactionally,
-    // from the run row's scope) — not here — so it survives a crash in the old
-    // completeRun→enqueue gap and covers the mock + boot-reconcile paths too.
-    // The timeout aborts the SAME controller the user cancel does; the adapter's
-    // AbortSignal fires for either. `wasCancelled()` distinguishes them in
-    // runEngine's finalize path (cancel → "Stopped by user", else timed out).
-    //
-    // SLIDING INACTIVITY window, not wall-clock: an absolute cap killed a
-    // healthy 45-tool demo-recording turn at 10min while events were streaming
-    // (user-observed via Slack) — "busy" is not "hung". Every published run
-    // event resets the timer; the abort fires only after ENGINE_TIMEOUT_MS of
-    // SILENCE, or at the ENGINE_MAX_MS absolute ceiling (runaway safety).
-    const limits = readTurnTimeLimits(process.env);
-    const activity = createSlidingInactivityWatchdog(
-      limits.silenceMs,
-      timeOutAfter(limits.silenceMs),
-    );
-    const ceiling = Number.isFinite(limits.ceilingMs)
-      ? setTimeout(timeOutAfter(limits.ceilingMs), limits.ceilingMs)
-      : undefined;
-    const onBusEvent = (event: BusEvent): void => {
-      if (event.type === "step") activity.touch();
-    };
-    bus.on(channel(runId), onBusEvent);
-    const unsubscribeNativeActivity = subscribeNative(runId, activity.touch);
-    try {
-      await runEngine(
+    await watched((reportActivity) =>
+      runEngine(
         runId,
         run.engine,
         run.prompt,
@@ -320,14 +347,8 @@ async function runWorker(runId: string): Promise<void> {
         run.commandName ?? null, run.commandSessionId ?? null,
         run.commandProvider ?? null, run.commandCatalogRevision ?? null,
         firstEngineStep,
-        activity.touch,
-      );
-    } finally {
-      bus.off(channel(runId), onBusEvent);
-      unsubscribeNativeActivity();
-      activity.dispose();
-      clearTimeout(ceiling);
-    }
+        reportActivity,
+      ));
   } catch (err) {
     if (err instanceof RunStoppedBeforeStartError) {
       stoppedBeforeStart = true; // the Stop that settled the run owns its command, lease and pump
@@ -358,6 +379,8 @@ async function runChat(
   signal: AbortSignal,
   wasCancelled: () => string | null,
   timedOutAfter: () => number | null,
+  /** The turn's inactivity pulse: each streamed word restarts the silence window. */
+  reportActivity: () => void,
 ): Promise<void> {
   const startedAt = Date.now();
   if (!run.orgId) {
@@ -405,6 +428,7 @@ async function runChat(
       if (reason !== null) throw new Error(reason);
       answer += delta;
       turnStream.publish(run.id, delta);
+      reportActivity();
     }
 
     const finalText = answer.trim() || "chat completed";
@@ -534,25 +558,9 @@ async function runEngine(
     throw error;
   }
 
-  let idx = firstEngineStep;
   let summary: string | null = null;
   let summaryDuration: number | null = null;
-
-  const emit = async (step: EmitStep): Promise<string | undefined> => {
-    // Bail if the run vanished (e.g. deleted) — defensive, keeps FK sane.
-    if (!(await getRun(runId))) return undefined;
-    const persisted = await insertStep({
-      runId,
-      idx,
-      kind: step.kind,
-      label: step.label,
-      chip: step.chip ?? null,
-      code: step.code_json ?? null,
-    });
-    idx += 1;
-    bus.emit(channel(runId), { type: "step", step: persisted } satisfies BusEvent);
-    return persisted.id;
-  };
+  const emit = createStepEmitter(runId, firstEngineStep);
 
   // Perf Phase 0: stage timer for the adapter's startup phases. Same durable
   // lane as the worker spans (absolute epoch ms keeps the instances coherent).
@@ -655,7 +663,7 @@ async function runEngine(
     if (!cancelled && !compactTermination) {
       console.error(
         `[worker] engine ${engineId} run ${runId} failed:`,
-        redactFailureText(errorMessage(err)),
+        redactFailureText(turnFailureLogMessage(err)),
       );
     }
     const timeout = turnTimeoutText(timedOutAfter());

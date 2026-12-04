@@ -4,6 +4,8 @@ import { SANDBOX_NAME_PREFIX, SANDBOX_STATE_DIR, SANDBOX_STATE_HOME } from "../s
 
 export const DESKTOP_CDP_RELAY_PORT = 19_222;
 export const DESKTOP_CDP_RELAY_VERSION = "2";
+/** Chrome's loopback DevTools port; the relay embeds it, so changes require a DESKTOP_CDP_RELAY_VERSION bump to replace retained relays. */
+export const BROWSER_CDP_PORT = 9222;
 /** Loopback listener the sandbox's own browser tools use; it starts Chrome when it is not running. */
 export const DESKTOP_CDP_LOCAL_PORT = 9223;
 /** Where the desktop launcher writes the one-shot Chrome start script. */
@@ -42,7 +44,7 @@ function reject(response, status, body) {
 
 function browserAnswers() {
   return new Promise((resolve) => {
-    const probe = httpRequest({ hostname: "127.0.0.1", port: 9222, path: "/json/version", method: "GET", timeout: 1500 }, (res) => {
+    const probe = httpRequest({ hostname: "127.0.0.1", port: ${BROWSER_CDP_PORT}, path: "/json/version", method: "GET", timeout: 1500 }, (res) => {
       res.resume();
       resolve(res.statusCode === 200);
     });
@@ -72,7 +74,7 @@ function ensureBrowser() {
 }
 
 function proxyRequest(request, response) {
-  const upstream = httpRequest({ hostname: "127.0.0.1", port: 9222, path: request.url, method: "GET" }, (upstreamResponse) => {
+  const upstream = httpRequest({ hostname: "127.0.0.1", port: ${BROWSER_CDP_PORT}, path: request.url, method: "GET" }, (upstreamResponse) => {
     response.writeHead(upstreamResponse.statusCode ?? 502, { ...upstreamResponse.headers, ${JSON.stringify(RELAY_VERSION_HEADER)}: VERSION });
     upstreamResponse.pipe(response);
   });
@@ -81,14 +83,14 @@ function proxyRequest(request, response) {
 }
 
 function proxyUpgrade(request, socket, head) {
-  const upstream = connect(9222, "127.0.0.1", () => {
+  const upstream = connect(${BROWSER_CDP_PORT}, "127.0.0.1", () => {
     const headers = [];
     for (let index = 0; index < request.rawHeaders.length; index += 2) {
       const name = request.rawHeaders[index];
       if (["authorization", "host"].includes(name.toLowerCase())) continue;
       headers.push(name + ": " + request.rawHeaders[index + 1]);
     }
-    upstream.write("GET " + request.url + " HTTP/1.1\r\nHost: 127.0.0.1:9222\r\n" + headers.join("\r\n") + "\r\n\r\n");
+    upstream.write("GET " + request.url + " HTTP/1.1\r\nHost: 127.0.0.1:${BROWSER_CDP_PORT}\r\n" + headers.join("\r\n") + "\r\n\r\n");
     if (head.length > 0) upstream.write(head);
     upstream.pipe(socket);
     socket.pipe(upstream);
@@ -151,8 +153,9 @@ export function desktopCdpRelayProbeCommand(): string {
   );
 }
 
-export function providerCdpRelayProbeCommand(): string {
-  return 'awk \'$2 == "00000000:4B16" && $4 == "0A" { found=1 } END { exit found ? 0 : 1 }\' /proc/net/tcp';
+export function providerCdpRelayProbeCommand(port = DESKTOP_CDP_RELAY_PORT): string {
+  const portHex = port.toString(16).toUpperCase().padStart(4, "0");
+  return `awk '$2 == "00000000:${portHex}" && $4 == "0A" { found=1 } END { exit found ? 0 : 1 }' /proc/net/tcp`;
 }
 
 export async function ensureDesktopCdpRelayFiles(

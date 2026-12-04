@@ -9,6 +9,19 @@ The session view at `/session/:id` is where you watch and steer a run. It render
 the canonical event log through a consistent visual grammar, and hosts the panes
 that show the run's environment.
 
+<div style={{ background: "#ffffff", border: "1px solid #ebebeb", borderRadius: "12px", padding: "12px", margin: "16px 0 8px" }}>
+  <img
+    src="/screenshots/session-view.png"
+    alt="A finished thread named Draft a launch checklist, with the agent's work summary, a launch-checklist.docx document, and the Terminal pane."
+    style={{ display: "block", width: "100%", height: "auto" }}
+    width="1280"
+    height="800"
+  />
+</div>
+
+A thread opens at its newest turn. `/session/:id?message=:runId` opens it at
+that turn instead; picking a message match in the Cmd K search goes there.
+
 ## The timeline grammar
 
 Nothing in the timeline is raw JSON. Every step renders as a purpose-built card or
@@ -73,6 +86,27 @@ also carries Editor and Workspace tabs:
     PDF, read-only for a produced artifact or live with save and export.
   </Card>
 </CardGroup>
+
+## Export a thread
+
+At the top of the conversation column, open the vertical three-dot **Thread
+actions** button next to **Feedback**. Choose **Export as Markdown** or
+**Export as JSON**. The browser saves the file as `thread-{threadId}.md` or
+`thread-{threadId}.json`, where the thread id is the thread's root run id (also
+the id in the Markdown title), even when you opened the page from a later run.
+The thread bar is part of the conversation column, so the button is not shown
+while the side rail is expanded.
+
+| Format | What it contains |
+| --- | --- |
+| Markdown | A human-readable transcript with the thread id as its title and one **Turn N** section per turn. Each loaded turn has **User** text, then, when the turn has them, **Assistant** text, **Steps** with each tool and, when available, its target, and **Files** with artifact download links and changed files (full path and change type, plus a diff link when a diff was recorded). |
+| JSON | The raw records held by the page: `threadId`, `unloadedRunIds`, `runs`, and an `events` list with one entry per run (`runId`, `steps`, `nativeFrames`, `canonicalEvents`, `canonicalComplete`, `canonicalDegraded`, `liveText`, `liveReasoning`). |
+
+Both formats cover what the page has loaded when you export. A thread with more
+than 60 turns first loads its first turn, its newest turns and any turn that is
+queued or running; the turns in between load as you scroll to them. The
+Markdown notes which turns have not loaded and when a turn is still in
+progress, and the JSON lists their run ids in `unloadedRunIds`.
 
 ## Live updates and recovery
 

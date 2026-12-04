@@ -26,6 +26,7 @@ export interface CodexThreadSessionParts {
 export interface CodexThreadSession<P extends CodexThreadSessionParts = CodexThreadSessionParts> {
   readonly key: string;
   readonly userKey: string;
+  readonly threadId: string;
   readonly parts: P;
 }
 
@@ -67,6 +68,7 @@ export function claimCodexThreadSession<P extends CodexThreadSessionParts>(key: 
 export function keepCodexThreadSession<P extends CodexThreadSessionParts>(
   key: string,
   userKey: string,
+  threadId: string,
   parts: P,
 ): CodexThreadSession<P> | null {
   const previous = entries.get(key);
@@ -76,9 +78,9 @@ export function keepCodexThreadSession<P extends CodexThreadSessionParts>(
     if (!victim) return null;
     evict(victim, "capacity");
   }
-  const session: CodexThreadSession<P> = { key, userKey, parts };
+  const session: CodexThreadSession<P> = { key, userKey, threadId, parts };
   entries.set(key, { session, active: true, lastUsedAt: now(), idleTimer: null });
-  logLive("kept");
+  logLive("kept", threadId);
   return session;
 }
 
@@ -109,7 +111,7 @@ function evict(entry: Entry, reason: string): void {
   try {
     entry.session.parts.close();
   } finally {
-    logLive(`evicted (${reason})`);
+    logLive(`evicted (${reason})`, entry.session.threadId);
   }
 }
 
@@ -128,8 +130,8 @@ function leastRecentlyUsedIdle(userKey: string | null): Entry | null {
   return oldest;
 }
 
-function logLive(change: string): void {
-  console.log(`[codex-thread-sessions] ${change}; live=${entries.size}`);
+function logLive(change: string, threadId: string): void {
+  console.log(`[codex-thread-sessions] ${change}; live=${entries.size} thread=${threadId}`);
 }
 
 export function resetCodexThreadSessionsForTest(options: { readonly clock?: () => number; readonly idleMs?: number } = {}): void {

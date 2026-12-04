@@ -4,7 +4,7 @@ import { RunsList } from "./runs-list";
 
 export const metadata: Metadata = {
   title: "All threads",
-  description: "Live agent runs from the UseAgent orchestrator.",
+  description: "Live agent threads from the UseAgent orchestrator.",
 };
 
 // Always render fresh — the runs list is live data.
@@ -12,15 +12,22 @@ export const dynamic = "force-dynamic";
 
 export default async function AgentRunsPage() {
   let initialRuns: Run[] = [];
+  let initialNextCursor: string | null = null;
   let initialError = false;
 
   try {
-    initialRuns = await fetchRuns();
+    const page = await fetchRuns();
+    initialRuns = page.runs;
+    initialNextCursor = page.nextCursor;
   } catch {
     initialError = true;
   }
 
   return (
-    <RunsList initialRuns={initialRuns} initialError={initialError} />
+    <RunsList
+      initialRuns={initialRuns}
+      initialNextCursor={initialNextCursor}
+      initialError={initialError}
+    />
   );
 }
