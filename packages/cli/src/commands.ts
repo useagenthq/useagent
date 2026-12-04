@@ -67,9 +67,11 @@ export async function fanCommand(client: FleetClient, args: FanArgs, io: Command
   // A refused key fails every dispatch the same way: say so once, with the next step,
   // instead of writing one result line per task.
   const failures = outcomes.flatMap((outcome) => (outcome.ok ? [] : [outcome]));
-  if (failures.length === outcomes.length) {
-    const refused = failures.map((failure) => apiKeyFailure(failure.status, client.baseUrl)).find(Boolean);
-    if (refused) throw refused;
+  if (failures.length > 0 && failures.length === outcomes.length) {
+    // Only when the key is the reason for every failure: a batch that also failed for
+    // other reasons keeps its per-task lines, which name those reasons.
+    const refused = failures.map((failure) => apiKeyFailure(failure.status, client.baseUrl));
+    if (refused.every(Boolean)) throw refused[0];
   }
   const results: FanResultLine[] = await Promise.all(
     outcomes.map(async (outcome): Promise<FanResultLine> => {

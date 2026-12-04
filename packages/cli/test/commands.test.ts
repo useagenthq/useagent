@@ -146,6 +146,21 @@ describe("fanCommand", () => {
     expect(JSON.parse(printed[1]!)).toMatchObject({ status: "dispatch_error", error: "GET /api/runs -> HTTP 500" });
   });
 
+  test("keeps every result when all dispatches failed but only some for the key", async () => {
+    const io = captureIO(tasksFile);
+    const client = fakeClient({
+      dispatchMany: async (tasks) => [
+        { ok: false, task: tasks[0]!, error: "POST /api/runs -> HTTP 429", status: 429 },
+        { ok: false, task: tasks[1]!, error: "POST /api/runs -> HTTP 401", status: 401 },
+      ],
+    });
+    const code = await fanCommand(client, { file: "tasks.jsonl", parallel: 2 }, io);
+    expect(code).toBe(1);
+    const rows = io.stdout.join("\n").trimEnd().split("\n").map((line) => JSON.parse(line));
+    expect(rows.map((row) => row.status)).toEqual(["dispatch_error", "dispatch_error"]);
+    expect(rows[0].error).toContain("HTTP 429");
+  });
+
   test("keeps the results of a batch where only some dispatches got a 401", async () => {
     const io = captureIO(tasksFile);
     const client = fakeClient({
