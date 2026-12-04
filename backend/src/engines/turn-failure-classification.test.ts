@@ -166,6 +166,36 @@ describe("turn failure classification", () => {
     });
   });
 
+  test("names a model the account's zero data retention refused, never in OpenRouter's words", () => {
+    const failure = classifyTurnFailure(new Error(
+      'APIError: 404 {"error":{"message":"0 endpoints out of 1 requested are available matching your guardrail restrictions and data policy. ' +
+        'We removed them for the following reasons: ZDR violation (account settings): 1 endpoint excluded","code":404}}',
+    ));
+    expect(failure).toEqual({
+      kind: "provider",
+      resumable: false,
+      label: "Model blocked by privacy settings",
+      summary: "This model can't run under the privacy settings of the OpenRouter account this task uses: " +
+        "every service that hosts it may keep a copy of what you send. Pick another model.",
+    });
+    // A host the request itself ruled out is not that setting (the second reason's wording is illustrative).
+    const mixed = classifyTurnFailure(new Error(
+      "APIError: 404 0 endpoints out of 2 requested are available matching your guardrail restrictions and data policy. " +
+        "We removed them for the following reasons: ZDR violation (account settings): 1 endpoint excluded, Provider not in only list (request): 1 endpoint excluded",
+    ));
+    expect(mixed.label).toBe("Engine error");
+    // Nor is a request that asked for zero retention itself.
+    const requested = classifyTurnFailure(new Error(
+      "APIError: 404 0 endpoints out of 1 requested are available matching your guardrail restrictions and data policy. " +
+        "We removed them for the following reasons: ZDR violation (request): 1 endpoint excluded",
+    ));
+    expect(requested.label).toBe("Engine error");
+    // Words inside a secret the redactor takes out are not read.
+    const zdr = "0 endpoints out of 1 requested are available. We removed them for the following reasons: ZDR violation (account settings): 1 endpoint excluded";
+    const quoted = classifyTurnFailure(new Error(`invalid credential: token="${zdr}"`), (text) => text.replace(zdr, "[redacted]"));
+    expect(quoted.label).toBe("Engine error");
+  });
+
   test("falls back to a generic engine error for a message-less throw", () => {
     const failure = classifyTurnFailure(new Error(""));
     expect(failure.kind).toBe("provider");
