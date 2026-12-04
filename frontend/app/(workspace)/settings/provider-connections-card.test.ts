@@ -18,6 +18,7 @@ test("renders the provider connection summary and loading state before client ef
   expect(html).not.toContain("0 of 4");
   expect(html).not.toContain("set up");
   expect(html).toContain("Loading model keys.");
+  expect(html.split("data-skeleton-row")).toHaveLength(4);
   expect(html).toContain(">Refresh<");
   expect(html).not.toContain("Updates refresh from the org event stream");
 });

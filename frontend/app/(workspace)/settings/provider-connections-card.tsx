@@ -3,7 +3,6 @@
 import {
   RiCheckboxCircleLine,
   RiCloseCircleLine,
-  RiLoader4Line,
   RiRefreshLine,
 } from "@remixicon/react";
 import { useCallback, useMemo } from "react";
@@ -17,6 +16,7 @@ import {
   providerConnectionViews,
 } from "./provider-connections-data";
 import { useProviderConnections } from "./use-provider-connections";
+import { SettingsRowsLoading } from "./settings-loading";
 
 export function ProviderConnectionsCard() {
   const { connections, deploymentProviders, enabledSandboxEngines, error, load, loading, offeredProviders, refreshing } =
@@ -78,10 +78,7 @@ export function ProviderConnectionsCard() {
       </div>
 
       {loading ? (
-        <div className="flex items-center gap-2 py-6 text-body-2-regular text-text-secondary">
-          <RiLoader4Line aria-hidden className="size-4 animate-spin" />
-          Loading model keys.
-        </div>
+        <SettingsRowsLoading label="Loading model keys." rows={3} />
       ) : (
         views.map((view) => (
           <ProviderConnectionPanel

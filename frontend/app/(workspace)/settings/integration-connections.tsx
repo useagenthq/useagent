@@ -1,6 +1,6 @@
 "use client";
 
-import { RiCheckLine, RiLoader4Line, RiRefreshLine, RiShieldCheckLine } from "@remixicon/react";
+import { RiCheckLine, RiRefreshLine, RiShieldCheckLine } from "@remixicon/react";
 import { useId, useMemo } from "react";
 import { integrationVisual } from "@/app/(library)/apps/integrations";
 import { Chip } from "@/components/base/badges/chip";
@@ -22,6 +22,7 @@ import {
   integrationPermissionLabels,
 } from "./integration-connections-data";
 import { type IntegrationActionError, useIntegrations } from "./use-integrations";
+import { SettingsRowsLoading } from "./settings-loading";
 
 function Status({ integration }: { integration: IntegrationSummary }) {
   const state = integrationListState(integration);
@@ -228,12 +229,7 @@ export function IntegrationConnections({ query = "" }: { query?: string }) {
   }
 
   if (loading) {
-    return (
-      <div className="flex items-center gap-2 py-6 text-body-2-regular text-text-secondary">
-        <RiLoader4Line className="size-4 animate-spin" aria-hidden />
-        Loading apps...
-      </div>
-    );
+    return <SettingsRowsLoading label="Loading apps..." rows={4} columns />;
   }
 
   return (
