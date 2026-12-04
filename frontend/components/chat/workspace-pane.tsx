@@ -114,7 +114,7 @@ export function WorkpieceTabStrip({
               onClick={() => onClose(tab.id)}
               aria-label={`Close ${tab.name}`}
               title="Close"
-              className="tap-area grid size-5 place-items-center rounded text-foreground-icon-tertiary hover:bg-background-tertiary-default hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring"
+              className="tap-area grid size-5 place-items-center rounded text-foreground-icon-tertiary hover:bg-background-tertiary-default hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring pointer-coarse:ml-2.5"
             >
               <RiCloseLine aria-hidden className="size-3.5" />
             </button>

@@ -93,7 +93,7 @@ function Row({
           title="Remove from the queue"
           disabled={busy}
           onClick={() => void remove()}
-          className="tap-area flex size-6 shrink-0 items-center justify-center rounded-md text-text-tertiary transition-colors hover:bg-background-tertiary-hover hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring disabled:cursor-not-allowed disabled:opacity-60 pointer-coarse:ml-0.5"
+          className="tap-area flex size-6 shrink-0 items-center justify-center rounded-md text-text-tertiary transition-colors hover:bg-background-tertiary-hover hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring disabled:cursor-not-allowed disabled:opacity-60 pointer-coarse:ml-1"
         >
           <RiCloseLine className="size-4" aria-hidden />
         </button>
@@ -121,7 +121,7 @@ export function QueuedMessages({
     <ol
       data-session-ui="queued-messages"
       aria-label="Queued messages"
-      className="scrollbar-slim mb-1.5 flex max-h-40 flex-col gap-1 overflow-y-auto pointer-coarse:py-1.5"
+      className="scrollbar-slim mb-1.5 flex max-h-40 flex-col gap-1 overflow-y-auto pointer-coarse:gap-2 pointer-coarse:py-1.5"
     >
       {messages.map((message, index) => (
         <Row
