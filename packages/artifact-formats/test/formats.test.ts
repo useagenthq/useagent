@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setSystemTime, test } from "bun:test";
 import ExcelJS from "exceljs";
 import JSZip from "jszip";
 import PptxGenJS from "pptxgenjs";
@@ -565,6 +565,22 @@ describe("artifact native formats", () => {
     // Every page's drawn marker text survives the copy, none is lost.
     const streams = await decodedPdfStreams(reordered);
     for (const marker of ["<5031>", "<5032>", "<5033>"]) expect(streams).toContain(marker);
+  });
+
+  test("writes the same PDF bytes whatever the clock says", async () => {
+    const fixture = await threePageFixture();
+    const at = async (time: string) => {
+      setSystemTime(new Date(time));
+      try {
+        return {
+          edited: await applyPdfPageOperation(fixture, { type: "reorder", order: [2, 0, 1] }),
+          exported: (await renderArtifactExport({ pdfText: "page one" }, "pdf")).bytes,
+        };
+      } finally {
+        setSystemTime();
+      }
+    };
+    expect(await at("2026-10-16T00:00:00Z")).toEqual(await at("2027-01-01T12:34:56Z"));
   });
 
   test("deletes PDF pages, keeping count and remaining order", async () => {

@@ -9,9 +9,11 @@ import { IconButton } from "@/components/base/buttons/icon-button";
 import { Input } from "@/components/base/input/input";
 import * as Modal from "@/components/base/modal/modal";
 import { Select, SelectItem } from "@/components/base/select/select";
+import { Skeleton } from "@/components/base/skeleton/skeleton";
 import { ROLE_LABEL, useAuthConfig, useSession } from "@/lib/auth";
 import { AVATAR_GRADIENT } from "./general-card";
 import { relativeTime } from "@/utils/format";
+import { SettingsRowsLoading } from "./settings-loading";
 import {
   type AccessRequest,
   allowAccessRequest,
@@ -109,7 +111,12 @@ export function TeamCard() {
     );
   }
   if (team === null) {
-    return <p className="py-2.5 text-caption-1-regular text-text-tertiary">Loading members...</p>;
+    return (
+      <div className="flex flex-col gap-4">
+        <Skeleton className="h-4 w-24 rounded-lg" />
+        <SettingsRowsLoading label="Loading members..." rows={3} avatars />
+      </div>
+    );
   }
 
   return (
