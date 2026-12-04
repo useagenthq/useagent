@@ -31,6 +31,8 @@ export function ConversationAnnouncer({
   readonly gatewayApprovals: readonly GatewayApproval[] | undefined;
 }) {
   const latestTurn = turns.at(-1);
+  // The running turn, not the newest: a reply queued behind it is the newest.
+  const runningRunId = running ? (turns.find((turn) => turn.status === "running")?.run.id ?? null) : null;
   const outcome: TurnOutcome | null = running
     ? null
     : latestTurn?.status === "completed"
@@ -47,7 +49,7 @@ export function ConversationAnnouncer({
   return (
     <AgentAnnouncer
       key={turns[0]?.run.id}
-      running={running}
+      runningRunId={runningRunId}
       outcome={outcome}
       turnId={latestTurn?.run.id ?? null}
       approvalId={pendingApproval?.id ?? null}

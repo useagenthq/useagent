@@ -10,7 +10,8 @@
 export type TurnOutcome = "replied" | "stopped";
 
 export interface AgentActivity {
-  readonly running: boolean;
+  /** The turn running right now, null when none is. */
+  readonly runningRunId: string | null;
   /** Newest settled turn's outcome, or null while running or on a real failure. */
   readonly outcome: TurnOutcome | null;
   /** The newest turn's run id: two replies in a row are two events. */
@@ -45,12 +46,11 @@ function gatewayAppeared(prev: readonly string[] | null, next: readonly string[]
 
 /**
  * What to announce going from `prev` to `next`, or null if nothing's new. First
- * snapshot (prev === null) only says a run in progress, so opening an old
- * thread doesn't replay its last event while a new thread's first run is still
- * heard. Something the user has to act on wins over a settled turn or a start.
+ * snapshot (prev === null) stays quiet so opening an old thread doesn't replay
+ * its last event. Something the user has to act on wins over a settled turn.
  */
 export function agentAnnouncement(prev: AgentActivity | null, next: AgentActivity): string | null {
-  if (!prev) return next.running ? MESSAGES.working : null;
+  if (!prev) return null;
 
   // Waiting on the user comes first - that's what's blocking them now.
   if (
@@ -68,7 +68,18 @@ export function agentAnnouncement(prev: AgentActivity | null, next: AgentActivit
     return MESSAGES[next.outcome];
   }
 
-  if (next.running && !prev.running) return MESSAGES.working;
-
   return null;
+}
+
+/**
+ * The start of a run this thread has not said yet, also when the thread opens
+ * on it. Keyed by run id, never a running flag: the next run can start in the
+ * same snapshot the last one settles, and a reconnect can show an older
+ * snapshot for a moment without that being a new start.
+ */
+export function runStartAnnouncement(
+  runningRunId: string | null,
+  saidRunIds: ReadonlySet<string>,
+): string | null {
+  return runningRunId !== null && !saidRunIds.has(runningRunId) ? MESSAGES.working : null;
 }

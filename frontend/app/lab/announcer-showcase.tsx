@@ -10,7 +10,7 @@ import { type AgentActivity, agentAnnouncement } from "@/components/chat/agent-a
 import { AgentAnnouncer } from "@/components/chat/agent-announcer";
 
 const IDLE_ACTIVITY: AgentActivity = {
-  running: false,
+  runningRunId: null,
   outcome: null,
   turnId: null,
   approvalId: null,
@@ -19,7 +19,7 @@ const IDLE_ACTIVITY: AgentActivity = {
 };
 
 export function AnnouncerShowcase() {
-  const [activity, setActivity] = useState<AgentActivity>({ ...IDLE_ACTIVITY, running: true });
+  const [activity, setActivity] = useState<AgentActivity>({ ...IDLE_ACTIVITY, runningRunId: "run-1" });
   const [spoken, setSpoken] = useState<readonly string[]>([]);
   const nextApproval = useRef(0);
 
@@ -32,7 +32,7 @@ export function AnnouncerShowcase() {
   return (
     <div className="flex flex-col gap-3">
       <AgentAnnouncer
-        running={activity.running}
+        runningRunId={activity.runningRunId}
         outcome={activity.outcome}
         turnId={activity.turnId}
         approvalId={activity.approvalId}
@@ -59,7 +59,7 @@ export function AnnouncerShowcase() {
           size="small"
           onClick={() => {
             nextApproval.current += 1;
-            apply({ ...activity, running: true, approvalId: `ap${nextApproval.current}` });
+            apply({ ...activity, runningRunId: "run-1", approvalId: `ap${nextApproval.current}` });
           }}
         >
           New approval
@@ -67,14 +67,14 @@ export function AnnouncerShowcase() {
         <Button
           variant="secondary"
           size="small"
-          onClick={() => apply({ ...activity, running: true, questionId: "q1" })}
+          onClick={() => apply({ ...activity, runningRunId: "run-1", questionId: "q1" })}
         >
           New question
         </Button>
         <Button
           variant="ghost"
           size="small"
-          onClick={() => apply({ ...IDLE_ACTIVITY, running: true })}
+          onClick={() => apply({ ...IDLE_ACTIVITY, runningRunId: "run-1" })}
         >
           Clear (back to running)
         </Button>

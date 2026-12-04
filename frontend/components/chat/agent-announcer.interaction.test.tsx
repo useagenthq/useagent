@@ -18,7 +18,7 @@ import type { ComponentProps } from "react";
 type Props = ComponentProps<typeof AgentAnnouncer>;
 
 const IDLE: Props = {
-  running: false,
+  runningRunId: null,
   outcome: null,
   turnId: null,
   approvalId: null,
@@ -73,30 +73,30 @@ describe("AgentAnnouncer", () => {
   });
 
   test("says a run in progress once, however often it re-renders", () => {
-    mount({ ...IDLE, running: true });
+    mount({ ...IDLE, runningRunId: "r1" });
     const said = region().querySelector("span");
     expect(said?.textContent).toBe("The agent is working.");
-    rerender({ ...IDLE, running: true });
+    rerender({ ...IDLE, runningRunId: "r1" });
     // Same node, so the screen reader does not hear it again.
     expect(region().querySelector("span")).toBe(said);
   });
 
   test("announces a newly waiting approval, and never streams tokens", () => {
-    mount({ ...IDLE, running: true });
-    rerender({ ...IDLE, running: true, approvalId: "ap1" });
+    mount({ ...IDLE, runningRunId: "r1" });
+    rerender({ ...IDLE, runningRunId: "r1", approvalId: "ap1" });
     expect(region().textContent).toBe("The agent needs your approval.");
     // Resolving it does not re-announce or leave stale text as a new event.
-    rerender({ ...IDLE, running: true });
+    rerender({ ...IDLE, runningRunId: "r1" });
     expect(region().textContent).toBe("The agent needs your approval.");
   });
 
   test("a second identical approval is announced again (keyed remount)", () => {
-    mount({ ...IDLE, running: true });
-    rerender({ ...IDLE, running: true, approvalId: "ap1" });
+    mount({ ...IDLE, runningRunId: "r1" });
+    rerender({ ...IDLE, runningRunId: "r1", approvalId: "ap1" });
     const firstSpan = region().querySelector("span");
     expect(firstSpan?.textContent).toBe("The agent needs your approval.");
-    rerender({ ...IDLE, running: true });
-    rerender({ ...IDLE, running: true, approvalId: "ap2" });
+    rerender({ ...IDLE, runningRunId: "r1" });
+    rerender({ ...IDLE, runningRunId: "r1", approvalId: "ap2" });
     expect(region().textContent).toBe("The agent needs your approval.");
     // New DOM node the second time, so the screen reader reads it again.
     const secondSpan = region().querySelector("span");

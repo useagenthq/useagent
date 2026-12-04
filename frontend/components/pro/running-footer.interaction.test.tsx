@@ -28,7 +28,7 @@ function Thread({ running, startedAt }: { running: boolean; startedAt: string })
   return (
     <>
       <AgentAnnouncer
-        running={running}
+        runningRunId={running ? "r1" : null}
         outcome={null}
         turnId="r1"
         approvalId={null}
