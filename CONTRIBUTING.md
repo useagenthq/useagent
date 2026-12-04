@@ -76,5 +76,5 @@ to record your signature.
 
 ## Recognition
 
-After a merge, or for docs, design, translations, testing reports and bug reports, a maintainer comments `@all-contributors please add @<login> for <types>` on the issue.
-Merged pull requests are locked by the CLA action, so the bot can reply there only if a maintainer unlocks it first, as [`.github/workflows/thank.yml`](.github/workflows/thank.yml) does.
+After a merge, or for docs, design, translations, testing reports and bug reports, a maintainer adds the person to the wall: run `bunx all-contributors-cli@6.26.1 add <login> <types>` at the repository root and open a pull request with the updated `.all-contributorsrc` and `README.md`.
+If the All Contributors GitHub App is installed on the organization, commenting `@all-contributors please add @<login> for <types>` on the issue does the same. Merged pull requests are locked by the CLA action, so the app can reply there only if a maintainer unlocks it first, as [`.github/workflows/thank.yml`](.github/workflows/thank.yml) does.
