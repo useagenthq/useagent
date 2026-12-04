@@ -74,9 +74,10 @@ move the code they touch.
     Codex), with upstream's own generator; regenerate them on every Codex bump, or check the
     new protocol against them. Codex 0.172.0 runs on the 0.162.1 bindings: its schema
     (`codex app-server generate-json-schema --experimental`) removes no method the runtime
-    or the relay uses and adds no server request, every changed parameter or item gains only
-    optional fields, the generator already reads `planType`, hook event names and error codes
-    as open strings and accepts the image item's `fileId`, and the new `humanCommand`
+    or the relay uses and adds no server request, the parameters and items on the turn path
+    gain only optional fields (its other changes are in audio input, realtime, project and
+    account types a turn does not use), the generator already reads `planType`, hook event
+    names and error codes as open strings and accepts the image item's `fileId`, and the new `humanCommand`
     approval kind goes only to a client that declares `requiredHumanApproval`, which the
     runtime does not. The generator cannot read 0.172.0's schema as it is (an image item's
     `fileId`/`result` union inside a union), so regenerating needs a transform for that first.
