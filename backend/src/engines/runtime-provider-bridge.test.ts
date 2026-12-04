@@ -53,7 +53,7 @@ function isCodexConfigProbe(command: string): boolean {
 
 async function runColdClaudeBootstrap(
   binaryScript: (home: string) => string,
-  packageVersion = "2.1.296",
+  packageVersion = "2.1.333",
 ): Promise<{
   home: string;
   result: ReturnType<typeof Bun.spawnSync>;
@@ -149,7 +149,7 @@ async function runColdOpenCodeBootstrap(
 async function installFakeClaudePackage(
   home: string,
   script: string,
-  version = "2.1.296",
+  version = "2.1.333",
 ): Promise<void> {
   const packageDirectory = join(
     home,
@@ -384,7 +384,7 @@ describe("T3 provider bridge", () => {
     expect(command).toContain('useagent-claude-bun.XXXXXX');
     expect(command).toContain('BUN_INSTALL_GLOBAL_DIR="$NATIVE_GLOBAL_DIR"');
     expect(command).toContain('BUN_INSTALL_BIN="$NATIVE_PREFIX/bin"');
-    expect(command).toContain('@anthropic-ai/claude-code@2.1.296');
+    expect(command).toContain('@anthropic-ai/claude-code@2.1.333');
     expect(command).toContain('node_modules/@anthropic-ai/claude-code');
     expect(command).toContain('manifest.version!==expectedVersion');
     expect(command).toContain('allowedRoots.some');
@@ -570,9 +570,9 @@ describe("T3 provider bridge", () => {
     const engines = [
       {
         id: "codex" as const,
-        package: "@openai/codex@0.162.1",
+        package: "@openai/codex@0.172.0",
         binary: "codex",
-        version: "codex-cli 0.162.1",
+        version: "codex-cli 0.172.0",
       },
       {
         id: "opencode" as const,
@@ -622,13 +622,13 @@ describe("T3 provider bridge", () => {
           await Bun.write(packageBin, `#!/bin/sh\necho '${engine.version}'\n`);
           await Bun.write(join(packageDir, "package.json"), JSON.stringify({
             name: "@openai/codex",
-            version: "0.162.1",
+            version: "0.172.0",
             bin: { codex: "bin/codex.js" },
           }));
           await Bun.write(nativeBin, "native fixture");
           await Bun.write(join(platformDir, "package.json"), JSON.stringify({
             name: "@openai/codex",
-            version: `0.162.1-${platform.suffix}`,
+            version: `0.172.0-${platform.suffix}`,
           }));
           await Bun.$`chmod 700 ${packageBin} ${nativeBin}`;
           await symlink(packageBin, join(bin, engine.binary));
@@ -652,8 +652,8 @@ describe("T3 provider bridge", () => {
         expect(result.exitCode).toBe(0);
         expect(command).toContain(engine.package);
         for (const otherPackage of [
-          "@openai/codex@0.162.1",
-          "@anthropic-ai/claude-code@2.1.296",
+          "@openai/codex@0.172.0",
+          "@anthropic-ai/claude-code@2.1.333",
           "@opencode/cli@2.2.5",
         ]) {
           if (otherPackage !== engine.package) expect(command).not.toContain(otherPackage);
@@ -820,7 +820,7 @@ exit 17
       expect(run.result.exitCode).toBe(1);
       const output = `${run.result.stdout?.toString() ?? ""}${run.result.stderr?.toString() ?? ""}`;
       expect(output).toContain(
-        "useagent-native-version-probe: install_identity_mismatch expected=2.1.296",
+        "useagent-native-version-probe: install_identity_mismatch expected=2.1.333",
       );
       expect(output.length).toBeLessThan(160);
     } finally {
@@ -881,7 +881,7 @@ exit 17
         displayName: readiness.displayName,
         enabled: true,
         installed: true,
-        version: "2.1.296",
+        version: "2.1.333",
         status: "ready",
         auth: { status: "authenticated" },
         checkedAt: "2026-09-05T00:00:11.000Z",
@@ -987,8 +987,8 @@ exit 17
 
     const bootstraps = commands.filter((command) => command.includes("NATIVE_PACKAGE="));
     expect(bootstraps).toHaveLength(3);
-    expect(bootstraps[0]).toContain("@openai/codex@0.162.1");
-    expect(bootstraps[1]).toContain("@anthropic-ai/claude-code@2.1.296");
+    expect(bootstraps[0]).toContain("@openai/codex@0.172.0");
+    expect(bootstraps[1]).toContain("@anthropic-ai/claude-code@2.1.333");
     expect(bootstraps[2]).toContain("@opencode/cli@2.2.5");
     // Only OpenCode trusts its package scripts: its postinstall places the native binary.
     expect(bootstraps[2]).toContain("add --global --exact --trust --no-progress");
@@ -1046,7 +1046,7 @@ exit 17
 
     const bootstraps = commands.filter((command) => command.includes("NATIVE_PACKAGE="));
     expect(bootstraps).toHaveLength(2);
-    expect(bootstraps[0]).toContain("@openai/codex@0.162.1");
+    expect(bootstraps[0]).toContain("@openai/codex@0.172.0");
     expect(bootstraps[0]).not.toContain("providerInstances");
     expect(commands.some((command) => command.includes("exec-server"))).toBe(false);
     expect(commands.some((command) => command.includes("codex-relay"))).toBe(false);
@@ -1158,7 +1158,7 @@ exit 17
           if (command.includes("USEAGENT_LOGIN_CODEX")) {
             return { exitCode: 0, result: "/run/useagent/logins/codex/auth.json" };
           }
-          if (command.includes('NATIVE_PACKAGE="@openai/codex@0.162.1"')) {
+          if (command.includes('NATIVE_PACKAGE="@openai/codex@0.172.0"')) {
             bootstrapStarted.resolve();
             return await new Promise<never>(() => {});
           }
@@ -1215,7 +1215,7 @@ exit 17
       providerKind: "cube",
       process: {
         executeCommand: async (command: string) => {
-          if (command.includes('NATIVE_PACKAGE="@openai/codex@0.162.1"')) {
+          if (command.includes('NATIVE_PACKAGE="@openai/codex@0.172.0"')) {
             bootstraps += 1;
             bootstrapStarted.resolve();
             return await releaseBootstrap.promise;
@@ -1273,7 +1273,7 @@ exit 17
       providerKind: "cube",
       process: {
         executeCommand: async (command: string) => {
-          if (command.includes('NATIVE_PACKAGE="@openai/codex@0.162.1"')) {
+          if (command.includes('NATIVE_PACKAGE="@openai/codex@0.172.0"')) {
             bootstraps += 1;
             bootstrapStarted.resolve();
             return await releaseBootstrap.promise;
@@ -1344,7 +1344,7 @@ exit 17
       process: {
         executeCommand: async (command: string) => {
           commands.push(command);
-          if (command.includes('NATIVE_PACKAGE="@openai/codex@0.162.1"')) {
+          if (command.includes('NATIVE_PACKAGE="@openai/codex@0.172.0"')) {
             bootstraps += 1;
             identityValid = true;
             return { exitCode: 0, result: "" };
@@ -1452,7 +1452,7 @@ exit 17
       providerKind: "cube",
       process: {
         executeCommand: async (command: string) => {
-          if (command.includes('NATIVE_PACKAGE="@openai/codex@0.162.1"')) {
+          if (command.includes('NATIVE_PACKAGE="@openai/codex@0.172.0"')) {
             bootstraps += 1;
             return { exitCode: 0, result: "" };
           }
@@ -1551,7 +1551,7 @@ exit 17
       process: {
         executeCommand: async (command: string) => {
           const nativePackage = engine === "claude"
-            ? '@anthropic-ai/claude-code@2.1.296'
+            ? '@anthropic-ai/claude-code@2.1.333'
             : '@opencode/cli@2.2.5';
           if (command.includes(`NATIVE_PACKAGE="${nativePackage}"`)) {
             fullBootstraps += 1;

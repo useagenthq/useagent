@@ -152,3 +152,7 @@ carries no runtime state.
   sends none of the host-owned calls v0.1.13 added (config/read first among them, which closed
   the run relay before the first turn), and unsubscribes instead of archiving. A live Claude
   model change that fails is tried again, up to twice more, on the same process. Engines unchanged.
+- 2026-12-04: the same fork, with Codex 0.172.0 (was 0.162.1) and Claude Code 2.1.333 (was
+  2.1.296). Codex runs on the 0.162.1 bindings (`t3-upstream.md` item 12). Claude Code keeps
+  tool search off (`provider-gateway/sandbox-config.ts`). OpenCode stays on 2.2.5. Each engine is
+  the newest release at least 3 days old.
