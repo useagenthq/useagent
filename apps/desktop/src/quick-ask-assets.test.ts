@@ -106,33 +106,71 @@ test("the quick ask window is hardened, cursor-centered, hidden, and never puts 
 test("quick ask activation waits for verified navigation and load failures stay disabled", () => {
   const main = asset("src/main.ts");
   const restore = main.indexOf("const restored = await signIn.restore()");
-  const load = main.indexOf("await window.loadURL(restored ?", restore);
-  const menu = main.indexOf("refreshApplicationMenu()", load);
-  const shortcut = main.indexOf("if (quickAskAvailable) applyQuickAskShortcut()", load);
+  const load = main.indexOf("await desktopWindow.loadURL(restored ?", restore);
+  // The tray and the updater start before the first load, as on main, so a quick ask
+  // failure or an early return after the load never skips them.
+  const tray = main.indexOf("tray = new Tray(trayImage)", restore);
+  const updater = main.indexOf("configureUpdater(failures);", tray);
+  expect(tray).toBeGreaterThan(restore);
+  expect(updater).toBeGreaterThan(tray);
+  expect(load).toBeGreaterThan(updater);
+  expect(main.indexOf("tray = new Tray(trayImage)", load)).toBe(-1);
+  const firstStartupGuard = main.indexOf("if (quickAskStartupStopped()) return;", load);
+  const quickAskConstruction = main.indexOf("const startupQuickAskWindow = new BrowserWindow", firstStartupGuard);
+  const quickAskActivation = main.indexOf("await activateQuickAsk(startupQuickAskWindow)", quickAskConstruction);
+  const secondStartupGuard = main.indexOf("if (quickAskStartupStopped()) {", quickAskActivation);
+  const menu = main.indexOf("refreshApplicationMenu()", secondStartupGuard);
+  const shortcut = main.indexOf("if (quickAskAvailable) applyQuickAskShortcut()", menu);
   expect(restore).toBeGreaterThan(-1);
   expect(load).toBeGreaterThan(restore);
-  expect(menu).toBeGreaterThan(load);
-  expect(shortcut).toBeGreaterThan(load);
+  expect(firstStartupGuard).toBeGreaterThan(load);
+  expect(quickAskConstruction).toBeGreaterThan(firstStartupGuard);
+  expect(quickAskActivation).toBeGreaterThan(quickAskConstruction);
+  expect(secondStartupGuard).toBeGreaterThan(quickAskActivation);
+  expect(menu).toBeGreaterThan(secondStartupGuard);
+  expect(shortcut).toBeGreaterThan(menu);
+  expect(main).toContain("destroyingQuickAsk || quitting || !mainWindow || mainWindow.isDestroyed()");
   expect(main).toContain('console.error("quick ask window failed to load:", error)');
+  expect(main).toContain("if (!destroyingQuickAsk) console.error");
   expect(main).toContain("if (!quickAskAvailable) return");
 });
 
 test("closing the real main window destroys quick ask and clears the stale reference", () => {
   const main = asset("src/main.ts");
-  expect(main).toContain('window.on("close", (event) =>');
+  expect(main).toContain('desktopWindow.on("close", (event) =>');
   expect(main).toContain("shouldDestroyQuickAskWindow(keepRunningInBackground, quitting)");
   expect(main).toContain("destroyQuickAsk()");
-  expect(main).toContain('window.on("closed", () =>');
-  expect(main).toContain("if (mainWindow === window) mainWindow = undefined");
-  expect(main).toContain("!mainWindow || mainWindow.isDestroyed() || quickAskWindow.isDestroyed()");
+  expect(main).toContain('desktopWindow.on("closed", () =>');
+  expect(main).toContain("if (mainWindow === desktopWindow) mainWindow = undefined");
+  const submitHandler = main.indexOf("ipcMain.on(desktopChannels.quickAskSubmit");
+  const submitGuard = main.indexOf("|| !currentQuickAskWindow || currentQuickAskWindow.isDestroyed()) return;", submitHandler);
+  expect(submitHandler).toBeGreaterThan(-1);
+  expect(submitGuard).toBeGreaterThan(submitHandler);
+});
+
+test("quick ask teardown disables availability, refreshes the menu, and registers IPC once", () => {
+  const main = asset("src/main.ts");
+  const destroy = main.indexOf("const destroyQuickAsk = (): void =>");
+  const activation = main.indexOf("const activateQuickAsk = async");
+  const closeHandler = main.indexOf("ipcMain.on(desktopChannels.quickAskClose");
+  const submitHandler = main.indexOf("ipcMain.on(desktopChannels.quickAskSubmit");
+  expect(destroy).toBeGreaterThan(-1);
+  expect(main.indexOf("destroyingQuickAsk = true", destroy)).toBeGreaterThan(destroy);
+  expect(main.indexOf("quickAskAvailable = false", destroy)).toBeGreaterThan(destroy);
+  expect(main.indexOf("if (!quitting) refreshApplicationMenu()", destroy)).toBeGreaterThan(destroy);
+  expect(closeHandler).toBeGreaterThan(destroy);
+  expect(submitHandler).toBeGreaterThan(closeHandler);
+  expect(activation).toBeGreaterThan(submitHandler);
+  expect(main.indexOf("ipcMain.on(desktopChannels.quickAskClose", closeHandler + 1)).toBe(-1);
+  expect(main.indexOf("ipcMain.on(desktopChannels.quickAskSubmit", submitHandler + 1)).toBe(-1);
 });
 
 test("opening quick ask sends the open message before showing and focusing the window", () => {
   const main = asset("src/main.ts");
   const start = main.indexOf("const openQuickAsk = (): void =>");
-  const signal = main.indexOf("quickAskWindow.webContents.send(desktopChannels.quickAskOpen)", start);
-  const show = main.indexOf("quickAskWindow.show()", start);
-  const focus = main.indexOf("quickAskWindow.focus()", start);
+  const signal = main.indexOf("currentQuickAskWindow.webContents.send(desktopChannels.quickAskOpen)", start);
+  const show = main.indexOf("currentQuickAskWindow.show()", start);
+  const focus = main.indexOf("currentQuickAskWindow.focus()", start);
   expect(start).toBeGreaterThan(-1);
   expect(signal).toBeGreaterThan(start);
   expect(show).toBeGreaterThan(signal);
