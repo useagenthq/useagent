@@ -4,6 +4,7 @@ import { type SandboxHandle, sandboxProviderKind } from "../sandboxes/provider";
 import type { EngineRunContext, RunInputFile } from "../engines/types";
 import { artifactStorage } from "../artifacts/storage";
 import { resolveSandboxBindingForRun } from "../sandboxes/binding";
+import { shellQuote } from "../util/shell-quote";
 import type { RunLocation } from "@useagent/agent-client/wire";
 import { listRunUploads } from "./repo";
 
@@ -89,8 +90,8 @@ export async function materializeRunInputs(
     if (digest !== file.sha256) throw new Error(`upload digest mismatch: ${file.id}`);
     await sandbox.fs.uploadFile(Buffer.from(bytes), file.sandboxPath, 120);
     const secured = await sandbox.process.executeCommand(
-      `${owner ? `chown ${owner.uid}:${owner.gid} -- '${file.sandboxPath.replaceAll("'", "'\\''")}' && ` : ""}` +
-        `chmod 600 -- '${file.sandboxPath.replaceAll("'", "'\\''")}'`,
+      `${owner ? `chown ${owner.uid}:${owner.gid} -- ${shellQuote(file.sandboxPath)} && ` : ""}` +
+        `chmod 600 -- ${shellQuote(file.sandboxPath)}`,
       undefined,
       undefined,
       30,

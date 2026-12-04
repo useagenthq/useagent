@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import type { SandboxHandle, SandboxRuntimeLayout } from "../sandboxes/provider";
+import { shellQuote as q } from "../util/shell-quote";
 
 export const SANDBOX_BUN_VERSION = "1.3.14";
 
@@ -14,10 +15,6 @@ type BunArtifact = {
   readonly arch: "arm64" | "x64";
   readonly sha256: string;
 };
-
-function q(value: string): string {
-  return `'${value.replaceAll("'", "'\\''")}'`;
-}
 
 function linuxArch(value: string): BunArtifact["arch"] | null {
   if (value === "x64" || value === "x86_64" || value === "amd64") return "x64";

@@ -1,4 +1,5 @@
 import { SANDBOX_STATE_DIR } from "../sandboxes/sandbox-names";
+import { shellQuote as shq } from "../util/shell-quote";
 
 const RUNTIME_STATE_ROOT = `/root/${SANDBOX_STATE_DIR}`;
 const ROOT_TRAVERSAL_PATHS = new Set([
@@ -7,10 +8,6 @@ const ROOT_TRAVERSAL_PATHS = new Set([
   `${RUNTIME_STATE_ROOT}/t3`,
   `${RUNTIME_STATE_ROOT}/t3/userdata`,
 ]);
-
-function shq(value: string): string {
-  return `'${value.replaceAll("'", "'\\''")}'`;
-}
 
 function numericIdentity(value: number, label: string): number {
   if (!Number.isSafeInteger(value) || value !== 1000) {

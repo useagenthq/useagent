@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import manifest from "../../runtime-assets/manifest.json";
 import type { SandboxHandle, SandboxRuntimeLayout } from "../sandboxes/provider";
+import { shellQuote as q } from "../util/shell-quote";
 import { ensureSandboxBun, sandboxBunExecutable } from "./sandbox-bun";
 
 export const NATIVE_RUNTIME_ARTIFACT = manifest;
@@ -10,10 +11,6 @@ type ArtifactSandbox = {
   readonly process: Pick<SandboxHandle["process"], "executeCommand">;
   readonly fs?: Pick<SandboxHandle["fs"], "uploadFile">;
 };
-
-function q(value: string): string {
-  return `'${value.replaceAll("'", "'\\''")}'`;
-}
 
 export function nativeRuntimeExecutable(layout: SandboxRuntimeLayout): string {
   return `${layout.home}/.local/share/useagent/native-runtime/${manifest.sourceCommit}/bin/t3`;

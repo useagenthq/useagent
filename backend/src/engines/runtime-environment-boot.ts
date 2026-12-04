@@ -4,6 +4,7 @@
 
 import type { SandboxRuntimeLayout } from "../sandboxes/provider";
 import { SANDBOX_STATE_DIR } from "../sandboxes/sandbox-names";
+import { shellQuote as quoteShell } from "../util/shell-quote";
 import { buildDesktopReadinessCommand, DESKTOP_BOOT_MARKER_NAME } from "./desktop-workstation";
 import { buildRuntimeEnvironmentAuthenticationCommand, RUNTIME_COOKIE_JAR } from "./runtime-environment-client";
 import { sandboxBunExecutable } from "./sandbox-bun";
@@ -96,8 +97,4 @@ export function buildRuntimeEnvironmentBootScript(
     "exec sleep infinity",
     "",
   ].join("\n");
-}
-
-function quoteShell(value: string): string {
-  return `'${value.replaceAll("'", "'\\''")}'`;
 }

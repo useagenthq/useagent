@@ -8,6 +8,7 @@ import {
 } from "@useagent/artifact-workspace";
 import { resolveRunSandbox, resolveSandboxBindingForSandbox } from "../sandboxes/binding";
 import { awaitWithSignal } from "../util/abortable-operation";
+import { shellQuote } from "../util/shell-quote";
 
 type RunSandboxAuthority = Parameters<typeof resolveRunSandbox>[0];
 
@@ -42,13 +43,6 @@ export interface OfficePreviewInput {
  * throws for a conversion failure - a missing preview is a normal outcome. */
 export type OfficePreviewConverter = (input: OfficePreviewInput) => Promise<Uint8Array | null>;
 
-/** Shell-single-quote a path so an odd filename cannot break the soffice command.
- * The path already lives in the agent's own sandbox, so this is correctness (not a
- * privilege boundary - the agent can run any command there anyway). */
-function shellQuote(value: string): string {
-  return `'${value.replaceAll("'", "'\\''")}'`;
-}
-
 async function providerConvert(input: OfficePreviewInput): Promise<Uint8Array | null> {
   const sandbox = input.run
     ? await resolveRunSandbox(input.run)
@@ -73,6 +67,7 @@ async function providerConvert(input: OfficePreviewInput): Promise<Uint8Array | 
       sourcePath,
       input.timeoutSeconds,
     );
+    // These paths live in the agent's own sandbox; quoting is for correctness, not a privilege boundary.
     const command =
       `soffice --headless --nolockcheck ${shellQuote(`-env:UserInstallation=${profileUrl}`)} ` +
       `--convert-to pdf --outdir ${shellQuote(root)} ${shellQuote(sourcePath)}`;

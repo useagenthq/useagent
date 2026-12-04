@@ -36,6 +36,7 @@ import { claudeProviderGatewayEnvironment } from "../provider-gateway/sandbox-co
 import { BROWSER_LAUNCH_SCRIPT, desktopCdpRelaySource } from "../engines/desktop-cdp-relay";
 import { SANDBOX_STATE_DIR } from "./sandbox-names";
 import { buildDesktopLaunchScript, DESKTOP_REQUIRED_BINARIES } from "../engines/desktop-workstation";
+import { shellQuote as q } from "../util/shell-quote";
 
 /** Box accepts uploads of a few MB; larger files travel in parts and are joined in the sandbox. */
 const UPLOAD_PART_BYTES = 3 * 1024 * 1024;
@@ -65,10 +66,6 @@ export interface NativeImageStep {
   /** A complete `set -eu` script; exit 0 also when the step's probe already passes. */
   readonly command: string;
   readonly timeoutSeconds: number;
-}
-
-function q(value: string): string {
-  return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
 function sha256(bytes: Buffer | string): string {

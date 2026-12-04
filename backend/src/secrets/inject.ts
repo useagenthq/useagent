@@ -5,6 +5,7 @@ import { posix } from "node:path";
 import type { EngineRunContext } from "../engines/types";
 import { recordProviderEvent } from "../runs/provider-events";
 import { runtimeDevModeEnabled } from "../security/runtime-secrets";
+import { shellQuote } from "../util/shell-quote";
 import { isReservedSecretName } from "./crypto";
 import { decryptOrgSecrets, type DecryptedSecrets } from "./store";
 
@@ -191,11 +192,6 @@ export const PROVIDER_SECRET_NAMES = new Set([
   "OPENROUTER_API_KEY",
   "CODEX_ACCESS_TOKEN",
 ]);
-
-/** POSIX single-quote an opaque value. */
-function shellQuote(value: string): string {
-  return `'${value.replace(/'/g, "'\\''")}'`;
-}
 
 /** Render a validated sandbox path. `$HOME` paths use double quotes so the
  *  sandbox user's real home is resolved when Bash sources or executes it. */

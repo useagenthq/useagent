@@ -9,6 +9,7 @@
  * tool + outbox can be exercised without a live sandbox.
  */
 import { resolveRunSandbox, resolveSandboxBindingForSandbox } from "../sandboxes/binding";
+import { shellQuote } from "../util/shell-quote";
 
 export interface SandboxFile {
   bytes: Buffer;
@@ -28,10 +29,6 @@ export type SandboxPathResolver = (
   path: string,
   run?: RunSandboxAuthority,
 ) => Promise<string>;
-
-function shellQuote(value: string): string {
-  return `'${value.replace(/'/g, `'\\''`)}'`;
-}
 
 async function providerResolvePath(
   sandboxId: string,
