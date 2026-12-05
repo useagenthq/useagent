@@ -723,6 +723,12 @@ describe("POST /api/skills/import bounds", () => {
 
   test("542 reads at 350 ms each finish inside the deadline", async () => {
     const paths = Array.from({ length: 542 }, (_, index) => `skills/large-repo-${index}/SKILL.md`);
+    fixture.files = Object.fromEntries(
+      paths.map((path, index) => [
+        path,
+        { text: canonicalDoc(`LargeRepoSkill${index}`, `large repository skill ${index}`) },
+      ]),
+    );
     const { result: imported } = await withGithubClock({ readMs: 350 }, () =>
       json<any>(`/api/skills/import`, {
         method: "POST",
@@ -734,6 +740,7 @@ describe("POST /api/skills/import bounds", () => {
     expect(imported.status).toBe(200);
     expect(imported.body.results).toHaveLength(542);
     expect(contentsReads()).toHaveLength(542);
+    for (const result of imported.body.results) expect(result.action).toBe("created");
   });
 });
 
