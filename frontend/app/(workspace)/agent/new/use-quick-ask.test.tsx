@@ -200,6 +200,23 @@ describe("quick ask composer lifecycle", () => {
     expect(container.textContent).toBe("");
   });
 
+  test("a page leaving to start a quick ask takes nothing from a read still on its way", async () => {
+    const app = desktopApp();
+    const reply = app.delayTake();
+    await render(app.bridge, false);
+    const assign = spyOn(window.location, "assign").mockImplementation(() => {});
+    try {
+      await app.send("Start this from the shortcut");
+      expect(assign.mock.calls).toEqual([["/agent/new"]]);
+      await reply("Start this from the shortcut");
+    } finally {
+      assign.mockRestore();
+    }
+    expect(app.confirmed).toEqual([]);
+    expect(app.waiting()).toBe("Start this from the shortcut");
+    expect(container.textContent).toBe("");
+  });
+
   test("touching New thread before the composer is ready stops the automatic send", async () => {
     const app = desktopApp("Start this from the shortcut");
     await render(app.bridge, false);

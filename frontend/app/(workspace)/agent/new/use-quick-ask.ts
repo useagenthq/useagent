@@ -53,7 +53,10 @@ export function useQuickAskPrompt(
   }, [bridge, bridgeStateSet, setPrompt]);
   // A quick ask sent while this page is open: an untouched New thread loads fresh, and that page takes it.
   useEffect(() => bridge?.onQuickAsk?.(() => {
-    if (untouched()) window.location.assign("/agent/new");
+    if (!untouched()) return;
+    // Leaving: a read still on its way must not take the quick ask into this page.
+    touched.current = true;
+    window.location.assign("/agent/new");
   }), [bridge]);
   return pending;
 }
