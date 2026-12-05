@@ -66,12 +66,14 @@ export function isValidRepoRef(ref: string): boolean {
   return /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(ref);
 }
 
-/** One-shot git auth env (http.extraHeader, never written to .git/config). */
-function gitAuthEnv(token: string | null): NodeJS.ProcessEnv {
+/** One-shot git auth env (http.extraHeader, never written to .git/config). The
+ *  header is scoped to https://github.com/, so no other host (an LFS server, a
+ *  submodule or a test remote) ever receives the credential. */
+export function gitAuthEnv(token: string | null): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
   if (token) {
     env.GIT_CONFIG_COUNT = "1";
-    env.GIT_CONFIG_KEY_0 = "http.extraHeader";
+    env.GIT_CONFIG_KEY_0 = "http.https://github.com/.extraHeader";
     env.GIT_CONFIG_VALUE_0 = `Authorization: Basic ${Buffer.from(
       `x-access-token:${token}`,
     ).toString("base64")}`;

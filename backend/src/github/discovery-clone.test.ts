@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-import { cloneSkillFilesAtHead } from "../wiki-gen/clone";
+import { cloneSkillFilesAtHead, gitAuthEnv } from "../wiki-gen/clone";
 
 const exec = promisify(execFile);
 
@@ -205,4 +205,53 @@ describe("cloneSkillFilesAtHead", () => {
     }
   });
 
+  test("git applies the credential header to github.com URLs only", async () => {
+    const env = gitAuthEnv("ghp_scope_test_secret");
+    const github = await exec(
+      "git",
+      ["config", "--get-urlmatch", "http.extraHeader", "https://github.com/acme/skills.git"],
+      { env },
+    );
+    expect(github.stdout.trim()).toBe(
+      `Authorization: Basic ${Buffer.from("x-access-token:ghp_scope_test_secret").toString("base64")}`,
+    );
+    for (const url of ["http://127.0.0.1:9/acme/skills.git", "https://lfs.example.com/acme"]) {
+      await expect(
+        exec("git", ["config", "--get-urlmatch", "http.extraHeader", url], { env }),
+      ).rejects.toThrow();
+    }
+  });
+
+  test("sends the GitHub credential to no other host and keeps it out of the error", async () => {
+    const token = "ghp_scope_test_secret";
+    const authorizations: Array<string | null> = [];
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(request) {
+        authorizations.push(request.headers.get("authorization"));
+        return new Response("not found", { status: 404 });
+      },
+    });
+    try {
+      const failure = await cloneSkillFilesAtHead(
+        "local/fixture",
+        { orgId: "org-test", token, owner: "local", source: "pat", connectionId: null },
+        1000,
+        `http://127.0.0.1:${server.port}/local/fixture.git`,
+      ).then(
+        () => null,
+        (error: unknown) => error,
+      );
+
+      expect(failure).toBeInstanceOf(Error);
+      expect(authorizations.length).toBeGreaterThan(0);
+      expect(authorizations.filter((authorization) => authorization !== null)).toEqual([]);
+      const message = (failure as Error).message;
+      expect(message).not.toContain(token);
+      expect(message).not.toContain(Buffer.from(`x-access-token:${token}`).toString("base64"));
+    } finally {
+      await server.stop(true);
+    }
+  });
 });
