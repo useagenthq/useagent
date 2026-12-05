@@ -120,18 +120,23 @@ test("the package includes every quick ask asset and builds its preload", () => 
   expect(packageJson).toContain("dist/quick-ask-preload.cjs");
 });
 
-test("an open New thread hears about a quick ask instead of being reloaded; any other page loads New thread", () => {
+test("a quick ask never moves the main window off another page, such as an artifact with unsaved edits; it waits", () => {
   const main = asset("src/main.ts");
+  // No page is navigated away from: unsaved work there (an artifact being edited, a settings form) stays.
+  expect(main).not.toContain('loadURL(new URL("/agent/new", plane)');
   const submit = main.indexOf("ipcMain.handle(desktopChannels.quickAskSubmit");
-  const onNewThread = main.indexOf('if (showsNewThread(mainWindow.webContents.getURL(), new URL("/agent/new", plane))) {', submit);
-  const notify = main.indexOf("mainWindow.webContents.send(desktopChannels.quickAskWaiting);", onNewThread);
+  const keep = main.indexOf('if (!quickAskInbox.put(prompt)) return "busy";', submit);
+  // Off New thread: the window stays up with its waiting status, and the main window is left as it is.
+  const waits = main.indexOf('if (!showsNewThread(mainWindow.webContents.getURL(), new URL("/agent/new", plane))) return "accepted";', keep);
+  const hide = main.indexOf("currentQuickAskWindow.hide();", waits);
+  const notify = main.indexOf("mainWindow.webContents.send(desktopChannels.quickAskWaiting);", hide);
   const handedOver = main.indexOf('return "accepted";', notify);
-  const load = main.indexOf('void mainWindow.loadURL(new URL("/agent/new", plane).href)', handedOver);
   expect(submit).toBeGreaterThan(-1);
-  expect(onNewThread).toBeGreaterThan(submit);
-  expect(notify).toBeGreaterThan(onNewThread);
+  expect(keep).toBeGreaterThan(submit);
+  expect(waits).toBeGreaterThan(keep);
+  expect(hide).toBeGreaterThan(waits);
+  expect(notify).toBeGreaterThan(hide);
   expect(handedOver).toBeGreaterThan(notify);
-  expect(load).toBeGreaterThan(handedOver);
 });
 
 test("the page only reads the waiting quick ask; its confirm lets it go and clears the window", () => {
@@ -161,7 +166,7 @@ test("the quick ask window is hardened, cursor-centered, hidden, and never puts 
   expect(main).toContain("screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea");
   expect(main).toContain('if (process.platform === "darwin") app.focus({ steal: true });');
   expect(main).toContain("skipTransformProcessType: true");
-  expect(main).toContain('new URL("/agent/new", plane).href');
+  expect(main).toContain('showsNewThread(mainWindow.webContents.getURL(), new URL("/agent/new", plane))');
   expect(main).not.toContain("searchParams.set");
 });
 

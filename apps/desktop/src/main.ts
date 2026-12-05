@@ -251,17 +251,14 @@ async function startDesktop(logsDirectory: string, failures: MainProcessFailureR
     if (!prompt) return typeof value === "string" && value.trim() ? "too-long" : "refused";
     // An earlier quick ask the page has not taken yet is never overwritten; this one stays in the window.
     if (!quickAskInbox.put(prompt)) return "busy";
+    // The main window is never moved off a page, which may hold unsaved work (an artifact being edited):
+    // off New thread the window stays up saying the quick ask waits for the next New thread.
+    if (!showsNewThread(mainWindow.webContents.getURL(), new URL("/agent/new", plane))) return "accepted";
     currentQuickAskWindow.hide();
     mainWindow.show();
     mainWindow.focus();
-    // An open New thread is never reloaded from here: it decides, so nothing set up there is lost.
-    if (showsNewThread(mainWindow.webContents.getURL(), new URL("/agent/new", plane))) {
-      mainWindow.webContents.send(desktopChannels.quickAskWaiting);
-      return "accepted";
-    }
-    void mainWindow.loadURL(new URL("/agent/new", plane).href).catch((error: unknown) => {
-      console.error("quick ask navigation failed:", error);
-    });
+    // New thread decides: an untouched one loads fresh and starts it, any other keeps what it holds.
+    mainWindow.webContents.send(desktopChannels.quickAskWaiting);
     return "accepted";
   });
   // New thread holds the quick ask now: the app lets it go and the quick ask window clears it.
