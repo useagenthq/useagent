@@ -72,6 +72,11 @@ function text(): string {
   return (container?.querySelector('[role="status"]')?.textContent ?? "").trim();
 }
 
+/** The node holding the last sentence: a new node is a new announcement. */
+function spoken(): Element | null {
+  return container?.querySelector('[role="status"] span') ?? null;
+}
+
 afterEach(() => {
   if (root) act(() => root?.unmount());
   container?.remove();
@@ -98,12 +103,43 @@ describe("ConversationAnnouncer mapping", () => {
 
   test("a real failure stays silent (the error banner owns it)", () => {
     mount(RUNNING);
+    expect(text()).toBe("The agent is working.");
     rerender({
       ...RUNNING,
       running: false,
       turns: [turn("root", "failed", "The model returned an error.")],
     });
-    expect(text()).toBe("");
+    // Nothing new is said: the region keeps its last sentence.
+    expect(text()).toBe("The agent is working.");
+  });
+
+  test("a queued reply that starts as the last turn settles is a new start, said once", () => {
+    // One snapshot after a reconnect: root settled and r2 runs, with nothing idle between.
+    const before: Props = { ...RUNNING, turns: [turn("root", "running", null), turn("r2", "queued", null)] };
+    const after: Props = { ...RUNNING, turns: [turn("root", "completed", "Done."), turn("r2", "running", null)] };
+    mount(before);
+    const first = spoken();
+    expect(first?.textContent).toBe("The agent is working.");
+    rerender(after);
+    const second = spoken();
+    expect(second?.textContent).toBe("The agent is working.");
+    expect(second).not.toBe(first);
+    // A reconnect shows the server-rendered thread for a moment: neither start is said again.
+    rerender(before);
+    rerender(after);
+    expect(spoken()).toBe(second);
+  });
+
+  test("a reconnect that shows the running turn as queued for a moment does not say it again", () => {
+    // SessionView falls back to the server-rendered thread while a reset empties the store.
+    const queued: Props = { ...RUNNING, running: false, turns: [turn("root", "queued", null)] };
+    mount(queued);
+    rerender(RUNNING);
+    const said = spoken();
+    expect(said?.textContent).toBe("The agent is working.");
+    rerender(queued);
+    rerender(RUNNING);
+    expect(spoken()).toBe(said);
   });
 
   test("a newly pending gateway approval is announced", () => {

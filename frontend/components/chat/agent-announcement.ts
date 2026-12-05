@@ -1,14 +1,17 @@
-// #350: picks what a screen reader should hear - a reply finishing, a user
-// stop, or a new approval/question. Pure so we can unit-test it without a DOM.
-// Running and real failures are left out on purpose: the running footer and the
-// error banner already announce those.
+// #350: picks what a screen reader should hear - a run starting, a reply
+// finishing, a user stop, or a new approval/question. Pure so we can unit-test
+// it without a DOM. A run in progress is said here once: the running footer's
+// live region arrives already filled, which screen readers skip, so the footer
+// only speaks its later step changes. Real failures are left out on purpose:
+// the error banner already announces those.
 
 /** completed = "replied", a user cancel = "stopped". A real failure is left to
  *  the error banner, so it isn't here. */
 export type TurnOutcome = "replied" | "stopped";
 
 export interface AgentActivity {
-  readonly running: boolean;
+  /** The turn running right now, null when none is. */
+  readonly runningRunId: string | null;
   /** Newest settled turn's outcome, or null while running or on a real failure. */
   readonly outcome: TurnOutcome | null;
   /** The newest turn's run id: two replies in a row are two events. */
@@ -21,6 +24,7 @@ export interface AgentActivity {
 }
 
 const MESSAGES = {
+  working: "The agent is working.",
   replied: "The agent replied.",
   stopped: "The agent stopped.",
   approval: "The agent needs your approval.",
@@ -65,4 +69,17 @@ export function agentAnnouncement(prev: AgentActivity | null, next: AgentActivit
   }
 
   return null;
+}
+
+/**
+ * The start of a run this thread has not said yet, also when the thread opens
+ * on it. Keyed by run id, never a running flag: the next run can start in the
+ * same snapshot the last one settles, and a reconnect can show an older
+ * snapshot for a moment without that being a new start.
+ */
+export function runStartAnnouncement(
+  runningRunId: string | null,
+  saidRunIds: ReadonlySet<string>,
+): string | null {
+  return runningRunId !== null && !saidRunIds.has(runningRunId) ? MESSAGES.working : null;
 }

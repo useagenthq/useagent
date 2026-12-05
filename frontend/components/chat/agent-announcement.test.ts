@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { type AgentActivity, agentAnnouncement } from "./agent-announcement";
+import { type AgentActivity, agentAnnouncement, runStartAnnouncement } from "./agent-announcement";
 
 const IDLE: AgentActivity = {
-  running: false,
+  runningRunId: null,
   outcome: null,
   turnId: null,
   approvalId: null,
@@ -12,8 +12,21 @@ const IDLE: AgentActivity = {
 
 const running = (over: Partial<AgentActivity> = {}): AgentActivity => ({
   ...IDLE,
-  running: true,
+  runningRunId: "r1",
   ...over,
+});
+
+describe("runStartAnnouncement", () => {
+  test("says each run once, by id, also when the thread opens on it", () => {
+    // The running footer's live region arrives already filled, which screen
+    // readers skip, so the start is said here.
+    expect(runStartAnnouncement(null, new Set())).toBeNull();
+    expect(runStartAnnouncement("r1", new Set())).toBe("The agent is working.");
+    // Already said: a re-render, or a reconnect that showed it queued for a moment.
+    expect(runStartAnnouncement("r1", new Set(["r1"]))).toBeNull();
+    // The next run is a new start, even in the snapshot where the last one settles.
+    expect(runStartAnnouncement("r2", new Set(["r1"]))).toBe("The agent is working.");
+  });
 });
 
 describe("agentAnnouncement", () => {

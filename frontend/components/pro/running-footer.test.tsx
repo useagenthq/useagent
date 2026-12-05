@@ -1,8 +1,16 @@
 import { expect, test } from "bun:test";
+import { Window } from "happy-dom";
 import { renderToStaticMarkup } from "react-dom/server";
 import { RunningFooter } from "./running-footer";
 import { deriveRunningStartedAt, type RunningStatus } from "./running-phase";
 import type { ApiStep } from "@/components/chat/types";
+
+function parseMarkup(html: string) {
+  const window = new Window();
+  const template = window.document.createElement("template");
+  template.innerHTML = html;
+  return template.content;
+}
 
 const status: RunningStatus = {
   phase: "working",
@@ -30,11 +38,33 @@ test("renders the phase chip, the current step, the elapsed time and the Stop co
   expect(html).toContain("ai-loading-pixel");
 });
 
+test("keeps the ticking clock and Stop control outside the status region", () => {
+  const startedAt = new Date(Date.now() - 65_000).toISOString();
+  const html = renderToStaticMarkup(
+    <RunningFooter status={status} model="Claude Sonnet 5" startedAt={startedAt} onStop={() => {}} />,
+  );
+  const markup = parseMarkup(html);
+  const statusRegions = markup.querySelectorAll('[role="status"]');
+  const statusRegion = statusRegions.item(0);
+
+  expect(statusRegions.length).toBe(1);
+  expect(statusRegion?.textContent).toContain("Working");
+  expect(statusRegion?.textContent).toContain("bun run typecheck");
+  expect(statusRegion?.textContent).not.toContain("1m 5s");
+  expect(statusRegion?.textContent).not.toContain("Stopping this task");
+  expect(statusRegion?.outerHTML).not.toContain('aria-label="Stop this task"');
+  expect(html).toContain("1m 5s");
+  expect(html).toContain('aria-label="Stop this task"');
+});
+
 test("stopping disables the control and says so; no elapsed without a start time", () => {
   const html = renderToStaticMarkup(<RunningFooter status={status} model="m" onStop={() => {}} stopping />);
+  const statusRegion = parseMarkup(html).querySelector('[role="status"]');
+
   expect(html).toContain('aria-label="Stopping this task"');
   expect(html).toContain("disabled");
   expect(html).not.toContain("font-mono");
+  expect(statusRegion?.textContent).toContain("Stopping this task");
 });
 
 test("running elapsed excludes minutes in the queue and stays stable on reload", () => {
