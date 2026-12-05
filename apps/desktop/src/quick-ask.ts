@@ -4,7 +4,6 @@ import { basename, dirname } from "node:path";
 
 export const QUICK_ASK_PROMPT_MAX_CHARS = 64_000;
 export const QUICK_ASK_PROMPT_MAX_BYTES = 128 * 1024;
-export const QUICK_ASK_INBOX_TTL_MS = 60_000;
 export const DEFAULT_QUICK_ASK_SHORTCUT = "CommandOrControl+Shift+Space";
 
 export const quickAskShortcutValues = [
@@ -80,22 +79,20 @@ export function validateQuickAskPrompt(value: unknown): string | null {
   return prompt;
 }
 
-export function createQuickAskInbox(
-  ttlMs = QUICK_ASK_INBOX_TTL_MS,
-  now: () => number = Date.now,
-) {
-  let pending: { text: string; expiresAt: number } | null = null;
+/** Holds a quick ask until New thread takes it, however long that takes (a sign-in, for example). */
+export function createQuickAskInbox() {
+  let pending: string | null = null;
   return {
     /** Keeps the text unless an earlier quick ask is still waiting for the page; false refuses it. */
     put(text: string): boolean {
-      if (pending && now() < pending.expiresAt) return false;
-      pending = { text, expiresAt: now() + ttlMs };
+      if (pending !== null) return false;
+      pending = text;
       return true;
     },
     take(): string | null {
       const value = pending;
       pending = null;
-      return value && now() < value.expiresAt ? value.text : null;
+      return value;
     },
   };
 }

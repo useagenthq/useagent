@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setSystemTime, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -170,37 +170,32 @@ describe("quick ask prompt and inbox", () => {
     expect(validateQuickAskPrompt("😀".repeat(Math.floor(QUICK_ASK_PROMPT_MAX_BYTES / 4) + 1))).toBeNull();
   });
 
-  test("returns pending text once before expiry", () => {
-    let now = 10;
-    const inbox = createQuickAskInbox(60_000, () => now);
+  test("returns pending text once", () => {
+    const inbox = createQuickAskInbox();
     inbox.put("once");
-    now = 60_009;
     expect(inbox.take()).toBe("once");
     expect(inbox.take()).toBeNull();
   });
 
   test("never overwrites a prompt the page has not taken; takes the next one after", () => {
-    let now = 10;
-    const inbox = createQuickAskInbox(60_000, () => now);
+    const inbox = createQuickAskInbox();
     expect(inbox.put("first")).toBe(true);
     expect(inbox.put("second")).toBe(false);
     expect(inbox.take()).toBe("first");
     expect(inbox.put("second")).toBe(true);
     expect(inbox.take()).toBe("second");
-    expect(inbox.put("stale")).toBe(true);
-    now = 60_010;
-    expect(inbox.put("after expiry")).toBe(true);
-    expect(inbox.take()).toBe("after expiry");
   });
 
-  test("drops text at expiry and clears it", () => {
-    let now = 10;
-    const inbox = createQuickAskInbox(60_000, () => now);
-    inbox.put("stale");
-    now = 60_010;
-    expect(inbox.take()).toBeNull();
-    now = 10;
-    expect(inbox.take()).toBeNull();
+  test("keeps a quick ask until New thread takes it, however long a sign-in takes", () => {
+    const inbox = createQuickAskInbox();
+    expect(inbox.put("Ask this once I sign in")).toBe(true);
+    setSystemTime(new Date(Date.now() + 60 * 60_000));
+    try {
+      expect(inbox.put("A second ask")).toBe(false);
+      expect(inbox.take()).toBe("Ask this once I sign in");
+    } finally {
+      setSystemTime();
+    }
   });
 });
 
