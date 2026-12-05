@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -143,4 +143,66 @@ describe("cloneSkillFilesAtHead", () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+
+  test("refuses large blobs listed under many skill paths before any checkout", async () => {
+    const root = await mkdtemp(join(tmpdir(), "skill-size-cap-test-"));
+    const source = join(root, "source");
+    const bare = join(root, "remote.git");
+    const scratch = join(root, "scratch");
+    const trace = join(root, "git-trace.log");
+    const saved = { SCRATCH_DIR: process.env.SCRATCH_DIR, GIT_TRACE: process.env.GIT_TRACE };
+    try {
+      await mkdir(scratch, { recursive: true });
+      await exec("git", ["init", "-q", "-b", "main", source]);
+      await exec("git", ["-C", source, "config", "user.name", "Test User"]);
+      await exec("git", ["-C", source, "config", "user.email", "test@example.com"]);
+      // Two 2 MiB blobs, each under 35 SKILL.md paths: 140 MiB on disk if checked out.
+      const blobs: string[] = [];
+      for (const fill of [0x61, 0x62]) {
+        const file = join(root, `large-${fill}.md`);
+        await writeFile(file, Buffer.alloc(2 * 1024 * 1024, fill));
+        blobs.push((await exec("git", ["-C", source, "hash-object", "-w", file])).stdout.trim());
+      }
+      await exec("git", [
+        "-C",
+        source,
+        "update-index",
+        "--add",
+        ...Array.from({ length: 70 }, (_, index) => [
+          "--cacheinfo",
+          `100644,${blobs[index % 2]},skills/${index}/SKILL.md`,
+        ]).flat(),
+      ]);
+      await exec("git", ["-C", source, "commit", "-q", "-m", "fixture"]);
+      await exec("git", ["clone", "-q", "--bare", source, bare]);
+      await exec("git", ["-C", bare, "config", "uploadpack.allowFilter", "true"]);
+      await exec("git", ["-C", bare, "config", "uploadpack.allowAnySHA1InWant", "true"]);
+
+      process.env.SCRATCH_DIR = scratch;
+      process.env.GIT_TRACE = trace;
+      await expect(
+        cloneSkillFilesAtHead(
+          "local/fixture",
+          { orgId: "org-test", token: null, owner: "local", source: "pat", connectionId: null },
+          1000,
+          pathToFileURL(bare).href,
+        ),
+      ).rejects.toThrow(
+        "local/fixture is too large to scan (its SKILL.md files total 140 MB; the limit is 128 MB).",
+      );
+      const gitTrace = await readFile(trace, "utf8");
+      expect(gitTrace).toContain("built-in: git clone");
+      // Both blobs arrive in one fetch, not one lazy fetch per blob.
+      expect(gitTrace.match(/built-in: git fetch/g)).toHaveLength(1);
+      expect(gitTrace).not.toContain("built-in: git checkout");
+      expect(await readdir(scratch)).toEqual([]);
+    } finally {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
 });

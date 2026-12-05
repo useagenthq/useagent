@@ -4,6 +4,7 @@ import {
   cloneSkillFilesAtHead,
   EmptyRepositoryError,
   resolveRemoteHeadSha,
+  SkillCheckoutTooLargeError,
 } from "../wiki-gen/clone";
 import type { GithubRepositoryAccess } from "./auth";
 import { isSkillPath } from "./skill-path";
@@ -242,6 +243,7 @@ export async function discoverSkillFiles(
   try {
     cloned = await cloneSkillFilesAtHead(repo, access, MAX_CANDIDATES);
   } catch (e) {
+    if (e instanceof SkillCheckoutTooLargeError) throw new DiscoveryError(e.message, "too_large");
     throw new DiscoveryError(errorMessage(e), "upstream");
   }
   try {
