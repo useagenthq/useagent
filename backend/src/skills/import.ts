@@ -10,6 +10,7 @@ import {
 import type { GithubRepositoryAccess } from "../github/auth";
 import type { SkillContent } from "./format";
 import { importSkillFromSource, listImportedPaths } from "./import-repo";
+import { findOutboundSends, type OutboundSummary } from "./outbound";
 
 // ---------------------------------------------------------------------------
 // Turn a repo's SKILL.md files into versioned org skills (import).
@@ -32,6 +33,8 @@ export interface SkillCandidate {
   sizeBytes: number;
   /** A skill with this repository identity and source_path exists in the org. */
   alreadyImported: boolean;
+  /** Lines of SKILL.md that link or send data outside. See outbound.ts. */
+  outbound: OutboundSummary;
 }
 
 export interface SkippedFile {
@@ -213,6 +216,23 @@ export function deriveFallbackName(path: string, repo: string): string {
   return repo.split("/")[1] ?? repo;
 }
 
+/** Build the scan response for one readable SKILL.md file. */
+export function buildSkillCandidate(
+  file: { path: string; text: string; sizeBytes: number },
+  repo: string,
+  importedPaths: ReadonlySet<string>,
+): SkillCandidate {
+  const parsed = parseSkillMarkdown(file.text, deriveFallbackName(file.path, repo));
+  return {
+    path: file.path,
+    name: parsed.name,
+    description: parsed.description,
+    sizeBytes: file.sizeBytes,
+    alreadyImported: importedPaths.has(file.path),
+    outbound: findOutboundSends(file.text),
+  };
+}
+
 /** Scan a repo for importable SKILL.md files, marking which are already imported
  *  into this org. Throws DiscoveryError (mapped to a status by the route). */
 export async function scanSkillCandidates(
@@ -233,14 +253,7 @@ export async function scanSkillCandidates(
       skipped.push({ path: file.path, sizeBytes: file.sizeBytes, reason: "too_large" });
       continue;
     }
-    const parsed = parseSkillMarkdown(file.text, deriveFallbackName(file.path, repo));
-    candidates.push({
-      path: file.path,
-      name: parsed.name,
-      description: parsed.description,
-      sizeBytes: file.sizeBytes,
-      alreadyImported: importedPaths.has(file.path),
-    });
+    candidates.push(buildSkillCandidate({ ...file, text: file.text }, repo, importedPaths));
   }
   return {
     repo,
