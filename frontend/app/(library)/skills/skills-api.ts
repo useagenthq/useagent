@@ -144,13 +144,37 @@ export interface SkillScanResult {
   truncated: boolean;
 }
 
+export class SkillImportRequestError extends Error {
+  public readonly responseMessage: string | null;
+
+  constructor(
+    public readonly status: number,
+    message?: string,
+  ) {
+    super(message ?? `skill import request failed with status ${status}`);
+    this.name = "SkillImportRequestError";
+    this.responseMessage = message ?? null;
+  }
+}
+
+async function importRequestError(res: Response): Promise<SkillImportRequestError> {
+  let message: string | undefined;
+  try {
+    const body = (await res.json()) as { error?: unknown };
+    if (typeof body.error === "string") message = body.error;
+  } catch {
+    // Keep the status fallback when the response is not JSON.
+  }
+  return new SkillImportRequestError(res.status, message);
+}
+
 /** The SKILL.md files a repo offers (GET /api/skills/import/scan). */
 export async function scanSkillImports(repo: string): Promise<SkillScanResult> {
   const res = await backendFetch(
     `/api/skills/import/scan?repo=${encodeURIComponent(repo)}`,
     { cache: "no-store" },
   );
-  if (!res.ok) throw new Error(`scan skills ${res.status}`);
+  if (!res.ok) throw await importRequestError(res);
   return (await res.json()) as SkillScanResult;
 }
 
@@ -180,7 +204,7 @@ export async function importSkillPaths(
     headers: jsonHeaders,
     body: JSON.stringify({ repo, paths }),
   });
-  if (!res.ok) throw new Error(`import skills ${res.status}`);
+  if (!res.ok) throw await importRequestError(res);
   return (await res.json()) as {
     repo: string;
     sha: string;

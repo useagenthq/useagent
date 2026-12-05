@@ -45,10 +45,28 @@ export interface GithubAuth {
  * instead of re-resolving deployment credentials between list/clone/read calls. */
 export interface GithubRepositoryAccess {
   readonly orgId: string;
-  readonly token: string;
+  readonly token: string | null;
   readonly owner: string | null;
   readonly source: GithubAuthSource;
   readonly connectionId: string | null;
+}
+
+export class GithubIntegrationRevokedError extends Error {
+  constructor() {
+    super("GitHub integration has been revoked for this organization");
+    this.name = "GithubIntegrationRevokedError";
+  }
+}
+
+export class GithubNotConnectedError extends Error {
+  constructor(message = "GitHub is not connected for this organization") {
+    super(message);
+    this.name = "GithubNotConnectedError";
+  }
+}
+
+export function isGithubConnectionForbiddenError(error: unknown): boolean {
+  return error instanceof GithubIntegrationRevokedError || error instanceof GithubNotConnectedError;
 }
 
 async function resolveTenantGithubAuth(orgId: string): Promise<{
@@ -68,7 +86,7 @@ async function resolveTenantGithubAuth(orgId: string): Promise<{
       runtimeBindingId: GITHUB_NATIVE_RUNTIME_BINDING_ID,
     });
     if (latest?.status === "revoked") {
-      throw new Error("GitHub integration has been revoked for this organization");
+      throw new GithubIntegrationRevokedError();
     }
     return null;
   }
@@ -105,7 +123,7 @@ export async function resolveGithubRepositoryAccess(
   // credentials, and only permits legacy auth when explicitly assigned to this
   // exact product org.
   const auth = await resolveGithubCatalogAuth(orgId);
-  if (!auth.token) throw new Error("GitHub is not connected for this organization");
+  if (!auth.token) throw new GithubNotConnectedError();
   return {
     orgId,
     token: auth.token,
@@ -147,13 +165,15 @@ export async function resolveGithubCatalogAuth(orgId?: string): Promise<GithubAu
     if (githubConfig().token || githubAppConfig()) {
       const legacyTenantOrgId = githubTenantOrgId();
       if (!legacyTenantOrgId) {
-        throw new Error(
+        throw new GithubNotConnectedError(
           "GitHub is connected but not assigned to a product organization; set " +
             "GITHUB_TENANT_ORG_ID to the owning organization id and retry",
         );
       }
       if (legacyTenantOrgId !== orgId) {
-        throw new Error("GitHub repository access is not available to this organization");
+        throw new GithubNotConnectedError(
+          "GitHub repository access is not available to this organization",
+        );
       }
     }
   }

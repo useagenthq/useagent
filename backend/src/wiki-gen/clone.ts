@@ -10,12 +10,13 @@
  * an App token (a Bearer header is API-only). Same convention as the sandbox
  * clone in src/engines/opencode-server.ts.
  */
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { GithubRepositoryAccess } from "../github/auth";
+import { isSkillPath } from "../github/skill-path";
 
 const exec = promisify(execFile);
 const CLONE_TIMEOUT_MS = 120_000;
@@ -24,6 +25,7 @@ export const LEGACY_REPOSITORY_SCRATCH_PREFIXES = ["skynet-wiki-", "skynet-read-
 const REPOSITORY_SCRATCH_PREFIXES = [
   "useagent-wiki-",
   "useagent-read-",
+  "useagent-skill-scan-",
   ...LEGACY_REPOSITORY_SCRATCH_PREFIXES,
 ] as const;
 
@@ -64,12 +66,14 @@ export function isValidRepoRef(ref: string): boolean {
   return /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(ref);
 }
 
-/** One-shot git auth env (http.extraHeader, never written to .git/config). */
-function gitAuthEnv(token: string | null): NodeJS.ProcessEnv {
+/** One-shot git auth env (http.extraHeader, never written to .git/config). The
+ *  header is scoped to https://github.com/, so no other host (an LFS server, a
+ *  submodule or a test remote) ever receives the credential. */
+export function gitAuthEnv(token: string | null): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
   if (token) {
     env.GIT_CONFIG_COUNT = "1";
-    env.GIT_CONFIG_KEY_0 = "http.extraHeader";
+    env.GIT_CONFIG_KEY_0 = "http.https://github.com/.extraHeader";
     env.GIT_CONFIG_VALUE_0 = `Authorization: Basic ${Buffer.from(
       `x-access-token:${token}`,
     ).toString("base64")}`;
@@ -167,6 +171,267 @@ export async function cloneRepoToTemp(
 
 export interface ClonedRepoAtHead extends ClonedRepo {
   commitSha: string;
+}
+
+export interface ClonedSkillFilesAtHead extends ClonedRepoAtHead {
+  paths: string[];
+  truncated: boolean;
+}
+
+/** Total bytes of SKILL.md files one scan may check out. Above GitHub's 100 MiB
+ *  file limit, so one oversized file is still only reported as skipped, and
+ *  1,000 files at the 64 KiB skill cap (62.5 MiB) fit. */
+const MAX_SKILL_CHECKOUT_BYTES = 128 * 1024 * 1024;
+
+/** The SKILL.md files a scan would check out are larger in total than the cap. */
+export class SkillCheckoutTooLargeError extends Error {
+  constructor(repo: string, bytes: number) {
+    super(
+      `${repo} is too large to scan (its SKILL.md files total ${Math.ceil(bytes / 1024 / 1024)} MB; ` +
+        `the limit is ${MAX_SKILL_CHECKOUT_BYTES / 1024 / 1024} MB).`,
+    );
+    this.name = "SkillCheckoutTooLargeError";
+  }
+}
+
+/** SKILL.md paths in HEAD's tree with their blob ids, sorted. Listing stops at
+ *  `limit` paths, so a small tree that repeats one subtree many times cannot
+ *  fill memory; past the limit the listing keeps tree order. */
+async function listSkillPathsInTree(
+  dir: string,
+  timeoutMs: number,
+  limit: number,
+): Promise<Array<{ path: string; blobId: string }>> {
+  return await new Promise((resolve, reject) => {
+    const child = spawn("git", ["-C", dir, "ls-tree", "-r", "-z", "HEAD"], {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const decoder = new TextDecoder("utf-8", { fatal: true });
+    const skills: Array<{ path: string; blobId: string }> = [];
+    let pending: Buffer<ArrayBufferLike> = Buffer.alloc(0);
+    let stderr = "";
+    let timedOut = false;
+    let full = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGKILL");
+    }, timeoutMs);
+
+    const addRecord = (record: Buffer) => {
+      const tab = record.indexOf(0x09);
+      if (tab === -1) return;
+      const [mode, type, blobId] = record.subarray(0, tab).toString("ascii").split(" ");
+      if ((mode !== "100644" && mode !== "100755") || type !== "blob" || !blobId) return;
+      let path: string;
+      try {
+        path = decoder.decode(record.subarray(tab + 1));
+      } catch {
+        return;
+      }
+      if (!isSkillPath(path)) return;
+      skills.push({ path, blobId });
+      if (skills.length >= limit) {
+        full = true;
+        child.kill("SIGKILL");
+      }
+    };
+
+    child.stdout.on("data", (chunk: Buffer) => {
+      if (full) return;
+      pending = pending.length === 0 ? chunk : Buffer.concat([pending, chunk]);
+      let nul = pending.indexOf(0);
+      while (nul !== -1 && !full) {
+        addRecord(pending.subarray(0, nul));
+        pending = pending.subarray(nul + 1);
+        nul = pending.indexOf(0);
+      }
+    });
+    child.stderr.on("data", (chunk: Buffer) => {
+      if (stderr.length < 8_192) stderr += chunk.toString("utf8");
+    });
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      if (timedOut) {
+        reject(new Error("git ls-tree timed out"));
+      } else if (code !== 0 && !full) {
+        reject(new Error(`git ls-tree failed: ${stderr.trim().slice(0, 200)}`));
+      } else {
+        resolve(skills.sort((a, b) => a.path.localeCompare(b.path)));
+      }
+    });
+  });
+}
+
+function remainingCloneTime(deadline: number, timeoutMs: number): number {
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) throw new Error(`timed out after ${timeoutMs} ms`);
+  return remaining;
+}
+
+function cloneTimedOut(error: unknown, deadline: number): boolean {
+  return (
+    Date.now() >= deadline ||
+    (typeof error === "object" && error !== null && "killed" in error && error.killed === true) ||
+    (error instanceof Error && error.message.includes("timed out"))
+  );
+}
+
+/** Clone tree metadata first, size the SKILL.md blobs, then materialize only
+ *  those files. Throws {@link SkillCheckoutTooLargeError} above the size cap. */
+export async function cloneSkillFilesAtHead(
+  repo: string,
+  access: GithubRepositoryAccess,
+  maxCandidates: number,
+  remoteUrl?: string,
+  timeoutMs: number = CLONE_TIMEOUT_MS,
+): Promise<ClonedSkillFilesAtHead> {
+  const deadline = Date.now() + timeoutMs;
+  if (!isValidRepoRef(repo)) throw new Error(`invalid repo ref: ${repo}`);
+  const url = remoteUrl ?? `https://github.com/${repo}.git`;
+  const dir = await mkdtemp(join(repositoryScratchRoot(), "useagent-skill-scan-"));
+  const cleanup = async () => {
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+  };
+  const env = gitAuthEnv(access.token);
+
+  try {
+    await exec("git", ["clone", "--depth", "1", "--filter=blob:none", "--no-checkout", url, dir], {
+      env,
+      timeout: remainingCloneTime(deadline, timeoutMs),
+      killSignal: "SIGKILL",
+      maxBuffer: 16 * 1024 * 1024,
+    });
+    const { stdout: shaOutput } = await exec("git", ["-C", dir, "rev-parse", "HEAD"], {
+      timeout: remainingCloneTime(deadline, timeoutMs),
+      killSignal: "SIGKILL",
+    });
+    const { stdout: branchOutput } = await exec(
+      "git",
+      ["-C", dir, "rev-parse", "--abbrev-ref", "HEAD"],
+      {
+        timeout: remainingCloneTime(deadline, timeoutMs),
+        killSignal: "SIGKILL",
+      },
+    );
+    const skills = await listSkillPathsInTree(
+      dir,
+      remainingCloneTime(deadline, timeoutMs),
+      maxCandidates + 1,
+    );
+    const commitSha = shaOutput.trim();
+    if (!/^[0-9a-f]{40}$/.test(commitSha)) {
+      throw new Error(`clone of ${repo} has no HEAD commit`);
+    }
+    const truncated = skills.length > maxCandidates;
+    const kept = skills.slice(0, maxCandidates);
+    const paths = kept.map((skill) => skill.path);
+    if (kept.length > 0) {
+      // Size the files before any checkout: fetch each distinct blob once into
+      // the object store, then sum the tree's size for every path the checkout
+      // below will write, so a blob listed under many paths counts each time.
+      const blobIds = [...new Set(kept.map((skill) => skill.blobId))];
+      await exec(
+        "git",
+        [
+          "-C",
+          dir,
+          "-c",
+          "fetch.negotiationAlgorithm=noop",
+          "fetch",
+          "--no-tags",
+          "--no-write-fetch-head",
+          "--recurse-submodules=no",
+          "--filter=blob:none",
+          "origin",
+          ...blobIds,
+        ],
+        {
+          env,
+          timeout: remainingCloneTime(deadline, timeoutMs),
+          killSignal: "SIGKILL",
+          maxBuffer: 16 * 1024 * 1024,
+        },
+      );
+      let checkoutBytes = 0;
+      for (let index = 0; index < paths.length; index += 100) {
+        const { stdout } = await exec(
+          "git",
+          [
+            "--literal-pathspecs",
+            "-C",
+            dir,
+            "ls-tree",
+            "-l",
+            "-z",
+            "HEAD",
+            "--",
+            ...paths.slice(index, index + 100),
+          ],
+          {
+            env,
+            timeout: remainingCloneTime(deadline, timeoutMs),
+            killSignal: "SIGKILL",
+            maxBuffer: 16 * 1024 * 1024,
+          },
+        );
+        // Each record is "<mode> <type> <blob> <size>\t<path>".
+        for (const record of stdout.split("\0")) {
+          if (record) checkoutBytes += Number(record.split(/\s+/)[3]);
+        }
+      }
+      if (!Number.isSafeInteger(checkoutBytes)) {
+        throw new Error(`could not read the SKILL.md sizes of ${repo}`);
+      }
+      if (checkoutBytes > MAX_SKILL_CHECKOUT_BYTES) {
+        throw new SkillCheckoutTooLargeError(repo, checkoutBytes);
+      }
+    }
+    for (let index = 0; index < paths.length; index += 100) {
+      await exec(
+        "git",
+        [
+          "--literal-pathspecs",
+          "-c",
+          "core.symlinks=true",
+          "-C",
+          dir,
+          "checkout",
+          "HEAD",
+          "--",
+          ...paths.slice(index, index + 100),
+        ],
+        {
+          env,
+          timeout: remainingCloneTime(deadline, timeoutMs),
+          killSignal: "SIGKILL",
+          maxBuffer: 16 * 1024 * 1024,
+        },
+      );
+    }
+    return {
+      dir,
+      defaultBranch: branchOutput.trim() || "main",
+      commitSha,
+      paths,
+      truncated,
+      cleanup,
+    };
+  } catch (e) {
+    await cleanup();
+    if (e instanceof SkillCheckoutTooLargeError) throw e;
+    if (cloneTimedOut(e, deadline)) {
+      throw new Error(`failed to clone ${repo}: timed out after ${timeoutMs} ms`);
+    }
+    const msg =
+      e instanceof Error
+        ? e.message.replace(/x-access-token:[^@\s]+/g, "x-access-token:***")
+        : String(e);
+    throw new Error(`failed to clone ${repo}: ${msg.slice(0, 200)}`);
+  }
 }
 
 /** Shallow-clone and pin the checked-out HEAD commit sha (skill discovery reads

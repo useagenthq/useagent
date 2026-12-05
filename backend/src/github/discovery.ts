@@ -1,7 +1,13 @@
-import { readdir, readFile, stat } from "node:fs/promises";
+import { lstat, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { cloneRepoAtHead, EmptyRepositoryError, resolveRemoteHeadSha } from "../wiki-gen/clone";
+import {
+  cloneSkillFilesAtHead,
+  EmptyRepositoryError,
+  resolveRemoteHeadSha,
+  SkillCheckoutTooLargeError,
+} from "../wiki-gen/clone";
 import type { GithubRepositoryAccess } from "./auth";
+import { isSkillPath } from "./skill-path";
 import { errorMessage } from "../util/error-message";
 
 // ---------------------------------------------------------------------------
@@ -29,7 +35,8 @@ export const MAX_SKILL_BYTES = 64 * 1024;
  *  local shallow clone (cheap disk I/O, not per-file API calls), so this only
  *  bounds the response payload; a repo with more is reported `truncated`.
  *  Sized above the largest real skill repo (542 files) with headroom. */
-const MAX_CANDIDATES = 1000;
+export const MAX_CANDIDATES = 1000;
+export const MAX_PUBLIC_SCAN_REPO_KB = 1024 * 1024;
 
 /** One discovered SKILL.md. `text` is null when the file is over the size cap
  *  (still surfaced so the caller can report the skip honestly). */
@@ -54,13 +61,17 @@ export type FetchedSkillFile =
   | { path: string; sizeBytes: number; text: string }
   | { path: string; sizeBytes: number; text: null; tooLarge: true };
 
-/** A discovery failure with a routing hint so the HTTP layer maps it to the
- *  right status: a bad ref / unconfigured backend is the client's problem (400),
- *  a GitHub error is upstream (502). */
+/** A discovery failure with a routing hint for the HTTP layer. */
 export class DiscoveryError extends Error {
   constructor(
     message: string,
-    readonly kind: "bad_request" | "not_configured" | "upstream" | "empty_repository",
+    readonly kind:
+      | "bad_request"
+      | "not_configured"
+      | "upstream"
+      | "empty_repository"
+      | "rate_limited"
+      | "too_large",
   ) {
     super(message);
     this.name = "DiscoveryError";
@@ -74,11 +85,6 @@ export function parseRepoRef(repo: string): { owner: string; name: string } | nu
   return owner && name ? { owner, name } : null;
 }
 
-/** Is this tree path a SKILL.md (case-insensitive filename, any directory)? */
-function isSkillPath(path: string): boolean {
-  return (path.split("/").pop() ?? "").toLowerCase() === "skill.md";
-}
-
 function ghHeaders(token: string | null): Record<string, string> {
   const h: Record<string, string> = {
     Accept: "application/vnd.github+json",
@@ -89,14 +95,45 @@ function ghHeaders(token: string | null): Record<string, string> {
   return h;
 }
 
-/** GET with a bounded timeout. A non-2xx is an upstream DiscoveryError naming the
- *  endpoint + status; a 404 is treated specially by callers that need it. */
+/** GET with a bounded timeout that also covers reading the body. A non-2xx is
+ *  an upstream DiscoveryError naming the endpoint + status; a 404 is treated
+ *  specially by callers that need it. */
 async function ghGet(url: string, token: string | null): Promise<Response> {
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), FETCH_TIMEOUT_MS);
   try {
-    return await fetch(url, { headers: ghHeaders(token), signal: ac.signal });
+    const response = await fetch(url, { headers: ghHeaders(token), signal: ac.signal });
+    if (
+      response.status === 429 ||
+      (response.status === 403 &&
+        (response.headers.get("x-ratelimit-remaining") === "0" ||
+          response.headers.has("retry-after")))
+    ) {
+      const reset = response.headers.get("x-ratelimit-reset");
+      const resetSeconds = reset && /^\d+$/.test(reset) ? Number(reset) : Number.NaN;
+      const retryAfter = response.headers.get("retry-after");
+      const retryAfterSeconds =
+        retryAfter && /^\d+$/.test(retryAfter) ? Number(retryAfter) : Number.NaN;
+      const resetDate = Number.isFinite(resetSeconds)
+        ? new Date(resetSeconds * 1000)
+        : Number.isFinite(retryAfterSeconds)
+          ? new Date(Date.now() + retryAfterSeconds * 1000)
+          : null;
+      const resetTime =
+        resetDate && !Number.isNaN(resetDate.getTime()) ? resetDate.toISOString() : "a few minutes";
+      throw new DiscoveryError(
+        `GitHub's rate limit for this organization's GitHub connection was reached. Try again after ${resetTime}.`,
+        "rate_limited",
+      );
+    }
+    // Read the body before the timer is cleared, so a body that stalls is cut off too.
+    const body = await response.arrayBuffer();
+    return new Response(body.byteLength > 0 ? body : null, {
+      status: response.status,
+      headers: response.headers,
+    });
   } catch (err) {
+    if (err instanceof DiscoveryError) throw err;
     throw new DiscoveryError(
       `GitHub request failed: ${err instanceof Error ? err.message : "network error"}`,
       "upstream",
@@ -106,12 +143,93 @@ async function ghGet(url: string, token: string | null): Promise<Response> {
   }
 }
 
-/** Recursively list SKILL.md paths (repo-relative) inside a clone, `.git` excluded. */
-export async function listSkillPathsInDir(dir: string): Promise<string[]> {
-  const all = (await readdir(dir, { recursive: true })) as string[];
-  return all
-    .filter((p) => !p.startsWith(".git/") && p !== ".git" && isSkillPath(p))
-    .sort((a, b) => a.localeCompare(b));
+/** Return GitHub's canonical full name when a repository is publicly visible.
+ * Private, internal, and missing repositories fail closed. */
+export interface PublicRepoInfo {
+  fullName: string;
+  sizeKb: number;
+}
+
+export async function publicRepoInfo(
+  repo: string,
+  access: GithubRepositoryAccess,
+): Promise<PublicRepoInfo | null> {
+  const ref = parseRepoRef(repo);
+  if (!ref) throw new DiscoveryError(`invalid repo ref "${repo}"`, "bad_request");
+
+  const res = await ghGet(`${GITHUB_API}/repos/${ref.owner}/${ref.name}`, access.token);
+  if (res.status === 404) return null;
+  if (!res.ok) {
+    throw new DiscoveryError(
+      `GitHub repository visibility read failed for ${repo}: HTTP ${res.status}`,
+      "upstream",
+    );
+  }
+  if (res.status !== 200) {
+    throw new DiscoveryError(
+      `GitHub repository visibility read returned an unreadable response for ${repo}`,
+      "upstream",
+    );
+  }
+  let body: unknown;
+  try {
+    body = await res.json();
+  } catch {
+    throw new DiscoveryError(
+      `GitHub repository visibility read returned an unreadable response for ${repo}`,
+      "upstream",
+    );
+  }
+  if (typeof body !== "object" || body === null) {
+    throw new DiscoveryError(
+      `GitHub repository visibility read returned an unreadable response for ${repo}`,
+      "upstream",
+    );
+  }
+  const repoInfo = body as {
+    full_name?: unknown;
+    private?: unknown;
+    visibility?: unknown;
+    size?: unknown;
+  };
+  if (typeof repoInfo.full_name !== "string" || !parseRepoRef(repoInfo.full_name)) {
+    throw new DiscoveryError(
+      `GitHub repository visibility read returned an unreadable response for ${repo}`,
+      "upstream",
+    );
+  }
+  if (repoInfo.private !== false || repoInfo.visibility !== "public") return null;
+  if (typeof repoInfo.size !== "number" || !Number.isFinite(repoInfo.size) || repoInfo.size < 0) {
+    throw new DiscoveryError(
+      `GitHub repository visibility read returned an unreadable response for ${repo}`,
+      "upstream",
+    );
+  }
+  return { fullName: repoInfo.full_name, sizeKb: repoInfo.size };
+}
+
+/** Read only regular SKILL.md files from a cloned repository. */
+export async function readSkillFiles(
+  dir: string,
+  paths: string[],
+): Promise<DiscoveredSkillFile[]> {
+  const files = await Promise.all(
+    paths.map(async (path): Promise<DiscoveredSkillFile | null> => {
+      try {
+        const abs = join(dir, path);
+        const info = await lstat(abs);
+        if (!info.isFile()) return null;
+        const sizeBytes = info.size;
+        if (sizeBytes > MAX_SKILL_BYTES) return { path, sizeBytes, text: null };
+        return { path, sizeBytes, text: await readFile(abs, "utf8") };
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (code === "ENOENT" || code === "ENOTDIR") return null;
+        throw error;
+      }
+    }),
+  );
+  return files.filter((file): file is DiscoveredSkillFile => file !== null);
 }
 
 /**
@@ -127,26 +245,16 @@ export async function discoverSkillFiles(
   const ref = parseRepoRef(repo);
   if (!ref) throw new DiscoveryError(`invalid repo ref "${repo}"`, "bad_request");
 
-  let cloned: Awaited<ReturnType<typeof cloneRepoAtHead>>;
+  let cloned: Awaited<ReturnType<typeof cloneSkillFilesAtHead>>;
   try {
-    cloned = await cloneRepoAtHead(repo, access);
+    cloned = await cloneSkillFilesAtHead(repo, access, MAX_CANDIDATES);
   } catch (e) {
+    if (e instanceof SkillCheckoutTooLargeError) throw new DiscoveryError(e.message, "too_large");
     throw new DiscoveryError(errorMessage(e), "upstream");
   }
   try {
-    const paths = await listSkillPathsInDir(cloned.dir);
-    const truncated = paths.length > MAX_CANDIDATES;
-    const chosen = paths.slice(0, MAX_CANDIDATES);
-
-    const files = await Promise.all(
-      chosen.map(async (path): Promise<DiscoveredSkillFile> => {
-        const abs = join(cloned.dir, path);
-        const sizeBytes = (await stat(abs)).size;
-        if (sizeBytes > MAX_SKILL_BYTES) return { path, sizeBytes, text: null };
-        return { path, sizeBytes, text: await readFile(abs, "utf8") };
-      }),
-    );
-    return { commitSha: cloned.commitSha, files, truncated };
+    const files = await readSkillFiles(cloned.dir, cloned.paths);
+    return { commitSha: cloned.commitSha, files, truncated: cloned.truncated };
   } finally {
     await cloned.cleanup();
   }

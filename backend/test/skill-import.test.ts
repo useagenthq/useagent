@@ -26,10 +26,20 @@ interface Fixture {
   defaultBranch: string;
   commitSha: string;
   files: Record<string, FakeFile>;
+  scanPaths: string[];
 }
 
 // Module-scoped so the fetch mock (installed once) always reads the current one.
 let fixture: Fixture;
+const visibilityRequests: string[] = [];
+const githubRequests: Array<{ path: string; authorization: string | null }> = [];
+const cloneTokens: Array<string | null> = [];
+/** Run on every visibility check and contents read; the deadline tests use them
+ *  to advance a fake clock. */
+let onVisibilityRead: () => void = () => {};
+let onContentsRead: () => void = () => {};
+/** GitHub's current name for pub/old; the rename test changes it. */
+let pubOldFullName = "pub/old";
 
 function canonicalDoc(name: string, description: string): string {
   return `---
@@ -62,6 +72,11 @@ function defaultFixture(): Fixture {
       "docs/big/SKILL.md": { text: "x", size: 70_000 }, // over the 64KB cap
       "README.md": { text: "not a skill" }, // ignored
     },
+    scanPaths: [
+      ".claude/skills/deploy/SKILL.md",
+      "skills/lint/SKILL.md",
+      "docs/big/SKILL.md",
+    ],
   };
 }
 
@@ -80,6 +95,10 @@ function installGithubMock(): void {
     const url = new URL(String(input instanceof Request ? input.url : input));
     if (url.hostname !== "api.github.com") return realFetch(input as never, init);
     const p = url.pathname;
+    githubRequests.push({
+      path: p,
+      authorization: new Headers(init?.headers).get("authorization"),
+    });
 
     if (p === "/user/repos") {
       return json200([
@@ -97,9 +116,62 @@ function installGithubMock(): void {
       })));
     }
 
-    const contents = /^\/repos\/[^/]+\/[^/]+\/contents\/(.+)$/.exec(p);
+    const repository = /^\/repos\/([^/]+\/[^/]+)$/.exec(p)?.[1];
+    if (repository) {
+      visibilityRequests.push(repository);
+      onVisibilityRead();
+      if (repository === "pub/skills") {
+        return json200({ full_name: "Pub/Skills", private: false, visibility: "public", size: 12 });
+      }
+      if (repository === "pub/changed") {
+        return json200({ full_name: "pub/changed", private: false, visibility: "public", size: 12 });
+      }
+      if (repository === "pub/old") {
+        return json200({ full_name: pubOldFullName, private: false, visibility: "public", size: 12 });
+      }
+      if (repository === "pub/novis") {
+        return json200({ full_name: "pub/novis", private: false });
+      }
+      if (repository === "acme/hidden") {
+        return json200({
+          full_name: "acme/hidden",
+          private: true,
+          visibility: "private",
+        });
+      }
+      if (repository === "pub/failing") {
+        return new Response(JSON.stringify({ message: "Server Error" }), { status: 500 });
+      }
+      if (repository === "pub/limited") {
+        return new Response(JSON.stringify({ message: "rate limit" }), {
+          status: 403,
+          headers: {
+            "x-ratelimit-remaining": "0",
+            "x-ratelimit-reset": "1893456000",
+          },
+        });
+      }
+      if (repository === "pub/huge") {
+        return json200({
+          full_name: "pub/huge",
+          private: false,
+          visibility: "public",
+          size: 2_000_000,
+        });
+      }
+      if (repository === "pub/unreadable") {
+        return json200({ private: false, visibility: "public" });
+      }
+      return new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
+    }
+
+    const contents = /^\/repos\/([^/]+\/[^/]+)\/contents\/(.+)$/.exec(p);
     if (contents) {
-      const path = decodeURIComponent(contents[1]);
+      onContentsRead();
+      if (contents[1]?.toLowerCase() === "pub/changed") {
+        return new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
+      }
+      const path = decodeURIComponent(contents[2]!);
       const f = fixture.files[path];
       if (!f) return new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
       return json200({
@@ -127,24 +199,30 @@ async function materializeFixtureClone(): Promise<string> {
   return dir;
 }
 
-const realClone = await import("../src/wiki-gen/clone");
+const realClone = { ...(await import("../src/wiki-gen/clone")) };
 
 function installCloneMock(): void {
   mock.module("../src/wiki-gen/clone", () => ({
     ...realClone,
-    cloneRepoAtHead: async (repo: string) => {
+    cloneSkillFilesAtHead: async (repo: string, access: { token: string | null }) => {
       if (!realClone.isValidRepoRef(repo)) throw new Error(`invalid repo ref: ${repo}`);
+      cloneTokens.push(access.token);
       const dir = await materializeFixtureClone();
       return {
         dir,
         defaultBranch: fixture.defaultBranch,
         commitSha: fixture.commitSha,
+        paths: fixture.scanPaths,
+        truncated: false,
         cleanup: async () => {
           await rm(dir, { recursive: true, force: true });
         },
       };
     },
-    resolveRemoteHeadSha: async () => fixture.commitSha,
+    resolveRemoteHeadSha: async (_repo: string, access: { token: string | null }) => {
+      cloneTokens.push(access.token);
+      return fixture.commitSha;
+    },
   }));
 }
 
@@ -172,6 +250,12 @@ afterAll(() => {
 
 beforeEach(() => {
   fixture = defaultFixture();
+  visibilityRequests.length = 0;
+  githubRequests.length = 0;
+  cloneTokens.length = 0;
+  onVisibilityRead = () => {};
+  onContentsRead = () => {};
+  pubOldFullName = "pub/old";
 });
 
 const DEPLOY = ".claude/skills/deploy/SKILL.md";
@@ -199,9 +283,239 @@ describe("GET /api/skills/import/scan", () => {
     expect(scan.body.skipped).toEqual([{ path: BIG, sizeBytes: 70_000, reason: "too_large" }]);
   });
 
+  test("scans and imports a case-insensitive skill.md basename", async () => {
+    const path = "skills/lower/skill.md";
+    fixture.files[path] = { text: canonicalDoc("Lower case", "Keeps existing imports working") };
+    fixture.scanPaths.push("skills/lower/skill.md");
+
+    const scan = await json<any>(`/api/skills/import/scan?repo=acme/tools`, {
+      cookies: A.cookies,
+    });
+    expect(scan.status).toBe(200);
+    expect(scan.body.candidates.map((candidate: any) => candidate.path)).toContain(path);
+
+    const imported = await json<any>(`/api/skills/import`, {
+      method: "POST",
+      cookies: A.cookies,
+      body: { repo: "acme/tools", paths: [path] },
+    });
+    expect(imported.status).toBe(200);
+    expect(imported.body.results).toEqual([
+      expect.objectContaining({ path, action: "created" }),
+    ]);
+  });
+
   test("a malformed repo ref is a 400 before any lookup", async () => {
     const bad = await json<any>(`/api/skills/import/scan?repo=notaref`, { cookies: A.cookies });
     expect(bad.status).toBe(400);
+  });
+
+  test("an unlisted public repository can be scanned and imported", async () => {
+    const publicSkill = "pub/public-skill/SKILL.md";
+    fixture = {
+      defaultBranch: "main",
+      commitSha: "sha-public1",
+      files: {
+        [publicSkill]: { text: canonicalDoc("PublicSkill", "from a public repo") },
+      },
+      scanPaths: ["pub/public-skill/SKILL.md"],
+    };
+    const repo = "pub/skills";
+    const scan = await json<any>(`/api/skills/import/scan?repo=${repo}`, { cookies: A.cookies });
+    expect(scan.status).toBe(200);
+    expect(scan.body.repo).toBe("Pub/Skills");
+    expect(scan.body.candidates.map((candidate: any) => candidate.path)).toEqual([publicSkill]);
+
+    const imported = await json<any>(`/api/skills/import`, {
+      method: "POST",
+      cookies: A.cookies,
+      body: { repo, paths: [publicSkill] },
+    });
+    expect(imported.status).toBe(200);
+    expect(imported.body.repo).toBe("Pub/Skills");
+    expect(imported.body.results[0].action).toBe("created");
+
+    const publicReads = githubRequests.filter(
+      (request) =>
+        request.path === "/repos/pub/skills" ||
+        request.path.startsWith("/repos/Pub/Skills/contents/"),
+    );
+    expect(publicReads.map((request) => request.authorization)).toEqual([
+      "Bearer ghp_faketest_import",
+      "Bearer ghp_faketest_import",
+      "Bearer ghp_faketest_import",
+    ]);
+    expect(cloneTokens).toEqual(["ghp_faketest_import", "ghp_faketest_import"]);
+
+    const listed = await json<any>(`/api/skills/import`, {
+      method: "POST",
+      cookies: A.cookies,
+      body: { repo: "acme/tools", paths: [publicSkill] },
+    });
+    expect(listed.status).toBe(200);
+    const listedContents = githubRequests.filter((request) =>
+      request.path.startsWith("/repos/acme/tools/contents/"),
+    );
+    expect(listedContents.map((request) => request.authorization)).toEqual([
+      "Bearer ghp_faketest_import",
+    ]);
+  });
+
+  test("a resync after a rename updates the skill imported under the old name", async () => {
+    const path = "skills/renamed/SKILL.md";
+    fixture.files = { [path]: { text: canonicalDoc("RenamedSkill", "before the rename") } };
+    const first = await json<any>(`/api/skills/import`, {
+      method: "POST",
+      cookies: A.cookies,
+      body: { repo: "pub/old", paths: [path] },
+    });
+    expect(first.body.results[0].action).toBe("created");
+
+    pubOldFullName = "pub/new";
+    fixture.files[path] = { text: canonicalDoc("RenamedSkill", "after the rename") };
+    const resync = await json<any>(`/api/skills/import`, {
+      method: "POST",
+      cookies: A.cookies,
+      body: { repo: "pub/old", paths: [path] },
+    });
+
+    expect(resync.status).toBe(200);
+    expect(resync.body.repo).toBe("pub/old");
+    expect(resync.body.results[0].action).toBe("updated");
+    const list = await json<{ skills: Array<{ name: string }> }>(`/api/skills`, {
+      cookies: A.cookies,
+    });
+    expect(list.body.skills.filter((skill) => skill.name === "RenamedSkill")).toHaveLength(1);
+  });
+
+  test("a repository without explicit public visibility is forbidden", async () => {
+    const scan = await json<any>(`/api/skills/import/scan?repo=pub/novis`, {
+      cookies: A.cookies,
+    });
+    expect(scan.status).toBe(403);
+    expect(scan.body.error).toBe("repository is not available to this organization");
+  });
+
+  test("a public repository whose contents become unavailable skips the file", async () => {
+    const path = "skills/visibility-changed/SKILL.md";
+    fixture = {
+      defaultBranch: "main",
+      commitSha: "sha-changed1",
+      files: { [path]: { text: canonicalDoc("VisibilityChanged", "must fail closed") } },
+      scanPaths: ["skills/visibility-changed/SKILL.md"],
+    };
+
+    const imported = await json<any>(`/api/skills/import`, {
+      method: "POST",
+      cookies: A.cookies,
+      body: { repo: "pub/changed", paths: [path] },
+    });
+
+    expect(imported.status).toBe(200);
+    expect(imported.body.results).toEqual([
+      { path, action: "skipped", reason: "not_found" },
+    ]);
+    const reads = githubRequests.filter((request) => request.path.startsWith("/repos/pub/changed"));
+    expect(reads.map((request) => request.authorization)).toEqual([
+      "Bearer ghp_faketest_import",
+      "Bearer ghp_faketest_import",
+    ]);
+    expect(cloneTokens).toEqual(["ghp_faketest_import"]);
+  });
+
+  test("an unlisted private repository is forbidden for scan and import", async () => {
+    const scan = await json<any>(`/api/skills/import/scan?repo=acme/hidden`, {
+      cookies: A.cookies,
+    });
+    expect(scan.status).toBe(403);
+    expect(scan.body.error).toBe("repository is not available to this organization");
+
+    const imported = await json<any>(`/api/skills/import`, {
+      method: "POST",
+      cookies: A.cookies,
+      body: { repo: "acme/hidden", paths: [DEPLOY] },
+    });
+    expect(imported.status).toBe(403);
+    expect(imported.body.error).toBe("repository is not available to this organization");
+    expect(
+      githubRequests
+        .filter((request) => request.path === "/repos/acme/hidden")
+        .map((request) => request.authorization),
+    ).toEqual(["Bearer ghp_faketest_import", "Bearer ghp_faketest_import"]);
+    expect(cloneTokens).toEqual([]);
+  });
+
+  test("a rate-limited visibility read is a 429", async () => {
+    const scan = await json<any>(`/api/skills/import/scan?repo=pub/limited`, {
+      cookies: A.cookies,
+    });
+    expect(scan.status).toBe(429);
+    expect(scan.body.error).toBe(
+      "GitHub's rate limit for this organization's GitHub connection was reached. Try again after 2030-01-01T00:00:00.000Z.",
+    );
+    expect(cloneTokens).toEqual([]);
+  });
+
+  test("an oversized public repository is a 413 before cloning", async () => {
+    const scan = await json<any>(`/api/skills/import/scan?repo=pub/huge`, {
+      cookies: A.cookies,
+    });
+    expect(scan.status).toBe(413);
+    expect(scan.body.error).toBe(
+      "pub/huge is too large to scan (1954 MB; the limit is 1024 MB).",
+    );
+    expect(cloneTokens).toEqual([]);
+  });
+
+  test("an oversized public repository can still import a single file", async () => {
+    const path = "skills/huge-repo-import/SKILL.md";
+    fixture = {
+      defaultBranch: "main",
+      commitSha: "sha-huge-import1",
+      files: {
+        [path]: { text: canonicalDoc("HugeRepoImport", "imports through the contents API") },
+      },
+      scanPaths: ["skills/huge-repo-import/SKILL.md"],
+    };
+
+    const imported = await json<any>(`/api/skills/import`, {
+      method: "POST",
+      cookies: A.cookies,
+      body: { repo: "pub/huge", paths: [path] },
+    });
+
+    expect(imported.status).toBe(200);
+    expect(imported.body.results).toEqual([
+      expect.objectContaining({ path, action: "created" }),
+    ]);
+  });
+
+  test("a missing unlisted repository is forbidden", async () => {
+    const scan = await json<any>(`/api/skills/import/scan?repo=pub/missing`, {
+      cookies: A.cookies,
+    });
+    expect(scan.status).toBe(403);
+    expect(scan.body.error).toBe("repository is not available to this organization");
+  });
+
+  test("a GitHub failure during the visibility check is a 502", async () => {
+    const scan = await json<any>(`/api/skills/import/scan?repo=pub/failing`, {
+      cookies: A.cookies,
+    });
+    expect(scan.status).toBe(502);
+    expect(scan.body.error).toBe(
+      "GitHub repository visibility read failed for pub/failing: HTTP 500",
+    );
+  });
+
+  test("an unreadable successful visibility response is a 502", async () => {
+    const scan = await json<any>(`/api/skills/import/scan?repo=pub/unreadable`, {
+      cookies: A.cookies,
+    });
+    expect(scan.status).toBe(502);
+    expect(scan.body.error).toBe(
+      "GitHub repository visibility read returned an unreadable response for pub/unreadable",
+    );
   });
 });
 
@@ -277,9 +591,10 @@ describe("POST /api/skills/import — created / updated / unchanged idempotency"
     const noPaths = await json<any>(`/api/skills/import`, {
       method: "POST",
       cookies: A.cookies,
-      body: { repo: "acme/tools", paths: [] },
+      body: { repo: "pub/skills", paths: [] },
     });
     expect(noPaths.status).toBe(400);
+    expect(visibilityRequests).toEqual([]);
     const badRepo = await json<any>(`/api/skills/import`, {
       method: "POST",
       cookies: A.cookies,
@@ -289,12 +604,146 @@ describe("POST /api/skills/import — created / updated / unchanged idempotency"
   });
 });
 
+describe("POST /api/skills/import bounds", () => {
+  const contentsReads = () =>
+    githubRequests.filter((request) => request.path.includes("/contents/"));
+  const importedNames = async (): Promise<string[]> => {
+    const list = await json<{ skills: Array<{ name: string }> }>(`/api/skills`, {
+      cookies: A.cookies,
+    });
+    return list.body.skills.map((skill) => skill.name);
+  };
+
+  test("1,001 paths are refused before any file read; 1,000 are read", async () => {
+    const paths = Array.from({ length: 1001 }, (_, index) => `skills/bound-${index}/SKILL.md`);
+    const over = await json<any>(`/api/skills/import`, {
+      method: "POST",
+      cookies: A.cookies,
+      body: { repo: "pub/skills", paths },
+    });
+    expect(over.status).toBe(413);
+    expect(over.body.error).toBe("Import at most 1000 skills at a time (this request has 1001).");
+    expect(contentsReads()).toEqual([]);
+    expect(cloneTokens).toEqual([]);
+
+    const atCap = await json<any>(`/api/skills/import`, {
+      method: "POST",
+      cookies: A.cookies,
+      body: { repo: "pub/skills", paths: paths.slice(0, 1000) },
+    });
+    expect(atCap.status).toBe(200);
+    expect(atCap.body.results).toHaveLength(1000);
+    expect(contentsReads()).toHaveLength(1000);
+  });
+
+  test("files over the byte cap are refused and nothing is imported", async () => {
+    const small = "skills/bytes-small/SKILL.md";
+    const largeA = "skills/bytes-large-a/SKILL.md";
+    const largeB = "skills/bytes-large-b/SKILL.md";
+    fixture.files = {
+      [small]: { text: canonicalDoc("BytesCapSmall", "read before the cap") },
+      [largeA]: { text: "x", size: 70 * 1024 * 1024 },
+      [largeB]: { text: "x", size: 70 * 1024 * 1024 },
+    };
+
+    const imported = await json<any>(`/api/skills/import`, {
+      method: "POST",
+      cookies: A.cookies,
+      body: { repo: "pub/skills", paths: [small, largeA, largeB] },
+    });
+
+    expect(imported.status).toBe(413);
+    expect(imported.body.error).toBe(
+      "The selected skill files total more than 128 MB, so nothing was imported. Select fewer skills and try again.",
+    );
+    expect(await importedNames()).not.toContain("BytesCapSmall");
+  });
+
+  /** Advance Date.now on every GitHub visibility check and contents read while
+   *  `run` runs; returns its result and the simulated time it took. */
+  const withGithubClock = async <T>(
+    steps: { visibilityMs?: number; readMs: number },
+    run: () => Promise<T>,
+  ): Promise<{ result: T; elapsedMs: number }> => {
+    const realNow = Date.now;
+    let offsetMs = 0;
+    Date.now = () => realNow() + offsetMs;
+    onVisibilityRead = () => {
+      offsetMs += steps.visibilityMs ?? 0;
+    };
+    onContentsRead = () => {
+      offsetMs += steps.readMs;
+    };
+    try {
+      return { result: await run(), elapsedMs: offsetMs };
+    } finally {
+      Date.now = realNow;
+    }
+  };
+  const deadlineMessage =
+    "Reading the selected skills from GitHub took longer than 3.5 minutes, so nothing was imported. Select fewer skills and try again.";
+
+  test("a read that ends past the deadline imports nothing", async () => {
+    const paths = ["a", "b"].map((name) => `skills/deadline-${name}/SKILL.md`);
+    fixture.files = Object.fromEntries(
+      paths.map((path, index) => [path, { text: canonicalDoc(`DeadlineSkill${index}`, "slow") }]),
+    );
+    // Each read takes 150 s on this clock: the second ends at 300 s, past 3.5 minutes.
+    const { result: imported } = await withGithubClock({ readMs: 150_000 }, () =>
+      json<any>(`/api/skills/import`, {
+        method: "POST",
+        cookies: A.cookies,
+        body: { repo: "pub/skills", paths },
+      }),
+    );
+
+    expect(imported.status).toBe(413);
+    expect(imported.body.error).toBe(deadlineMessage);
+    expect(contentsReads()).toHaveLength(2);
+    expect((await importedNames()).filter((name) => name.startsWith("DeadlineSkill"))).toEqual([]);
+  });
+
+  test("the deadline counts from the request, so a slow one is refused well inside 255 s", async () => {
+    const paths = Array.from({ length: 40 }, (_, index) => `skills/slow-read-${index}/SKILL.md`);
+    // The visibility check and every read take 7.9 s, just under their 8 s timeout.
+    const { result: imported, elapsedMs } = await withGithubClock(
+      { visibilityMs: 7_900, readMs: 7_900 },
+      () =>
+        json<any>(`/api/skills/import`, {
+          method: "POST",
+          cookies: A.cookies,
+          body: { repo: "pub/skills", paths },
+        }),
+    );
+
+    expect(imported.status).toBe(413);
+    expect(imported.body.error).toBe(deadlineMessage);
+    expect(elapsedMs).toBeLessThanOrEqual(240_000);
+  });
+
+  test("542 reads at 350 ms each finish inside the deadline", async () => {
+    const paths = Array.from({ length: 542 }, (_, index) => `skills/large-repo-${index}/SKILL.md`);
+    const { result: imported } = await withGithubClock({ readMs: 350 }, () =>
+      json<any>(`/api/skills/import`, {
+        method: "POST",
+        cookies: A.cookies,
+        body: { repo: "pub/skills", paths },
+      }),
+    );
+
+    expect(imported.status).toBe(200);
+    expect(imported.body.results).toHaveLength(542);
+    expect(contentsReads()).toHaveLength(542);
+  });
+});
+
 describe("org isolation", () => {
   test("only the organization owning the GitHub connection can scan or import", async () => {
     fixture = {
       defaultBranch: "main",
       commitSha: "sha-iso1",
       files: { "pkg/iso/SKILL.md": { text: canonicalDoc("IsoSkill", "only A at first") } },
+      scanPaths: ["pkg/iso/SKILL.md"],
     };
     const repo = "iso/repo";
     const P = "pkg/iso/SKILL.md";
@@ -323,5 +772,14 @@ describe("org isolation", () => {
       body: { repo, paths: [P] },
     });
     expect(impB.status).toBe(403);
+  });
+
+  test("an org without a GitHub connection cannot probe a public repository", async () => {
+    const scan = await json<any>(`/api/skills/import/scan?repo=pub/skills`, {
+      cookies: B.cookies,
+    });
+    expect(scan.status).toBe(403);
+    expect(scan.body.error).toBe("repository is not available to this organization");
+    expect(visibilityRequests).toEqual([]);
   });
 });

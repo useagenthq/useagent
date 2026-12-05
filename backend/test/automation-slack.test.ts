@@ -8,6 +8,8 @@
  * Zero live Slack: outbound calls are recorded via setSlackClientForTest.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { sql } from "drizzle-orm";
+import { db } from "../src/db/client";
 import { fireScheduleWithOutcome, firingKey } from "../src/schedules/fire";
 import { getScheduleForOrg, type ApiSchedule } from "../src/schedules/repo";
 import { slackConfig } from "../src/env";
@@ -40,7 +42,11 @@ const SLACK_ENV_OVERRIDES: Record<string, string | undefined> = {
 };
 const savedSlackEnv: Record<string, string | undefined> = {};
 
-beforeAll(() => {
+beforeAll(async () => {
+  // Start from an empty outbox. The test preload sets a one-hour relay tick, so
+  // only kicks drain it, 20 oldest rows per pass: rows other files left pending
+  // would be claimed ahead of this file's rows until its waits time out.
+  await db.execute(sql`delete from slack_outbox`);
   for (const [k, v] of Object.entries(SLACK_ENV_OVERRIDES)) {
     savedSlackEnv[k] = process.env[k];
     if (v === undefined) delete process.env[k];

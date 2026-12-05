@@ -27,14 +27,20 @@ appends an immutable revision; runs pinned to an older version are never mutated
 
 ## Skill import
 
-Skills are imported from `SKILL.md` files in the org's GitHub repos. The GitHub
-credential stays server-side. A bad ref or unconfigured backend is `400`; a GitHub
-upstream failure is `502`; a repo not available to the org is `403`.
+Skills are imported from `SKILL.md` files in repositories from the org's GitHub
+listing, or from any public GitHub repository when the org has a GitHub
+connection. A listed repository is read with the org's credential, which stays
+server-side; unlisted public repositories use the same org connection for the
+visibility check and every read. A bad ref is `400`; an unlisted repository that
+is unavailable to the org is `403`; credential-resolution and visibility-check
+failures while admitting an unlisted repository are `502`. GitHub API rate-limit
+responses are `429`. During a scan, unlisted public repositories above 1024 MB
+are refused with `413` before cloning.
 
 | Method | Path | Description | Notes |
 | --- | --- | --- | --- |
-| GET | `/api/skills/import/scan` | List the `SKILL.md` files a repo offers, each tagged already-imported. | Query `repo` (required, `"owner/name"`). |
-| POST | `/api/skills/import` | Import selected paths at repo HEAD into org skills. | Body: `repo` (required), `paths[]` (required, non-empty). Returns a per-path outcome (unchanged is a no-op). |
+| GET | `/api/skills/import/scan` | List the `SKILL.md` files an accepted repo offers, each tagged already-imported. | Query `repo` (required, `"owner/name"`). Accepted when listed for the org, or public while the org has a GitHub connection. An unavailable unlisted repo is `403`; GitHub quota exhaustion is `429`; an unlisted public repo above 1024 MB, or `SKILL.md` files totalling more than 128 MB, is `413` before any checkout. |
+| POST | `/api/skills/import` | Import selected paths at repo HEAD into org skills. | Body: `repo` (required), `paths[]` (required, non-empty, at most 1000 distinct). The repo must be listed for the org, or public while the org has a GitHub connection. An unavailable unlisted repo is `403`; GitHub quota exhaustion is `429`. Every path is read before any is written: more than 1000 paths, more than 128 MB of files, or reads still running 3.5 minutes after the request arrived is `413` and imports nothing. Returns a per-path outcome (unchanged is a no-op). |
 
 ## Skill proposals
 
