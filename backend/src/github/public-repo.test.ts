@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import type { GithubRepositoryAccess } from "./auth";
-import { DiscoveryError, publicRepoFullName } from "./discovery";
+import { DiscoveryError, publicRepoInfo } from "./discovery";
 
 const originalFetch = globalThis.fetch;
 const access: GithubRepositoryAccess = {
@@ -15,7 +15,7 @@ afterEach(() => {
   globalThis.fetch = originalFetch;
 });
 
-describe("publicRepoFullName", () => {
+describe("publicRepoInfo", () => {
   test("accepts a public repository without authorization", async () => {
     const authorizations: Array<string | null> = [];
     globalThis.fetch = (async (
@@ -23,23 +23,31 @@ describe("publicRepoFullName", () => {
       init?: Parameters<typeof fetch>[1],
     ) => {
       authorizations.push(new Headers(init?.headers).get("authorization"));
-      return Response.json({ full_name: "Pub/Skills", private: false, visibility: "public" });
+      return Response.json({
+        full_name: "Pub/Skills",
+        private: false,
+        visibility: "public",
+        size: 12,
+      });
     }) as unknown as typeof fetch;
 
-    expect(await publicRepoFullName("pub/skills", access)).toBe("Pub/Skills");
+    expect(await publicRepoInfo("pub/skills", access)).toEqual({
+      fullName: "Pub/Skills",
+      sizeKb: 12,
+    });
     expect(authorizations).toEqual([null]);
   });
 
   test("rejects a repository when visibility is absent", async () => {
     globalThis.fetch = (async () =>
       Response.json({ full_name: "pub/skills", private: false })) as unknown as typeof fetch;
-    expect(await publicRepoFullName("pub/skills", access)).toBeNull();
+    expect(await publicRepoInfo("pub/skills", access)).toBeNull();
   });
 
   test("rejects a private repository", async () => {
     globalThis.fetch = (async () =>
       Response.json({ full_name: "acme/hidden", private: true })) as unknown as typeof fetch;
-    expect(await publicRepoFullName("acme/hidden", access)).toBeNull();
+    expect(await publicRepoInfo("acme/hidden", access)).toBeNull();
   });
 
   test("rejects an internal repository", async () => {
@@ -49,18 +57,18 @@ describe("publicRepoFullName", () => {
         private: false,
         visibility: "internal",
       })) as unknown as typeof fetch;
-    expect(await publicRepoFullName("acme/internal", access)).toBeNull();
+    expect(await publicRepoInfo("acme/internal", access)).toBeNull();
   });
 
   test("returns null for a missing repository", async () => {
     globalThis.fetch = (async () =>
       new Response("not found", { status: 404 })) as unknown as typeof fetch;
-    expect(await publicRepoFullName("pub/missing", access)).toBeNull();
+    expect(await publicRepoInfo("pub/missing", access)).toBeNull();
   });
 
   test("throws upstream for an unexpected successful status", async () => {
     globalThis.fetch = (async () => new Response(null, { status: 204 })) as unknown as typeof fetch;
-    await expect(publicRepoFullName("pub/empty", access)).rejects.toMatchObject({
+    await expect(publicRepoInfo("pub/empty", access)).rejects.toMatchObject({
       kind: "upstream",
     });
   });
@@ -70,14 +78,14 @@ describe("publicRepoFullName", () => {
       new Response("{", {
         headers: { "content-type": "application/json" },
       })) as unknown as typeof fetch;
-    await expect(publicRepoFullName("pub/malformed", access)).rejects.toMatchObject({
+    await expect(publicRepoInfo("pub/malformed", access)).rejects.toMatchObject({
       kind: "upstream",
     });
   });
 
   test("throws upstream for a non-object successful response", async () => {
     globalThis.fetch = (async () => Response.json(null)) as unknown as typeof fetch;
-    await expect(publicRepoFullName("pub/no-object", access)).rejects.toMatchObject({
+    await expect(publicRepoInfo("pub/no-object", access)).rejects.toMatchObject({
       kind: "upstream",
     });
   });
@@ -85,7 +93,7 @@ describe("publicRepoFullName", () => {
   test("throws upstream when a successful response has no canonical full name", async () => {
     globalThis.fetch = (async () =>
       Response.json({ private: false, visibility: "public" })) as unknown as typeof fetch;
-    await expect(publicRepoFullName("pub/no-name", access)).rejects.toMatchObject({
+    await expect(publicRepoInfo("pub/no-name", access)).rejects.toMatchObject({
       kind: "upstream",
     });
   });
@@ -97,7 +105,7 @@ describe("publicRepoFullName", () => {
         private: false,
         visibility: "public",
       })) as unknown as typeof fetch;
-    await expect(publicRepoFullName("pub/bad-name", access)).rejects.toMatchObject({
+    await expect(publicRepoInfo("pub/bad-name", access)).rejects.toMatchObject({
       kind: "upstream",
     });
   });
@@ -106,12 +114,66 @@ describe("publicRepoFullName", () => {
     globalThis.fetch = (async () =>
       new Response("failed", { status: 500 })) as unknown as typeof fetch;
     try {
-      await publicRepoFullName("pub/failing", access);
-      throw new Error("expected publicRepoFullName to throw");
+      await publicRepoInfo("pub/failing", access);
+      throw new Error("expected publicRepoInfo to throw");
     } catch (error) {
       expect(error).toBeInstanceOf(DiscoveryError);
       expect((error as DiscoveryError).kind).toBe("upstream");
     }
+  });
+
+  test("classifies an exhausted 403 with its UTC reset time", async () => {
+    globalThis.fetch = (async () =>
+      new Response("limited", {
+        status: 403,
+        headers: {
+          "x-ratelimit-remaining": "0",
+          "x-ratelimit-reset": "1893456000",
+        },
+      })) as unknown as typeof fetch;
+    await expect(publicRepoInfo("pub/limited", access)).rejects.toMatchObject({
+      kind: "rate_limited",
+      message:
+        "GitHub's rate limit for this organization's GitHub connection was reached. Try again after 2030-01-01T00:00:00.000Z.",
+    });
+  });
+
+  test("classifies a 403 with retry-after as rate limited", async () => {
+    const originalNow = Date.now;
+    Date.now = () => 1_893_455_940_000;
+    globalThis.fetch = (async () =>
+      new Response("limited", {
+        status: 403,
+        headers: { "retry-after": "60" },
+      })) as unknown as typeof fetch;
+    try {
+      await expect(publicRepoInfo("pub/limited", access)).rejects.toMatchObject({
+        kind: "rate_limited",
+        message:
+          "GitHub's rate limit for this organization's GitHub connection was reached. Try again after 2030-01-01T00:00:00.000Z.",
+      });
+    } finally {
+      Date.now = originalNow;
+    }
+  });
+
+  test("classifies any 429 as rate limited", async () => {
+    globalThis.fetch = (async () =>
+      new Response("limited", { status: 429 })) as unknown as typeof fetch;
+    await expect(publicRepoInfo("pub/limited", access)).rejects.toMatchObject({
+      kind: "rate_limited",
+      message:
+        "GitHub's rate limit for this organization's GitHub connection was reached. Try again after a few minutes.",
+    });
+  });
+
+  test("keeps a plain 403 as an upstream error", async () => {
+    globalThis.fetch = (async () =>
+      new Response("forbidden", { status: 403 })) as unknown as typeof fetch;
+    await expect(publicRepoInfo("pub/forbidden", access)).rejects.toMatchObject({
+      kind: "upstream",
+      message: "GitHub repository visibility read failed for pub/forbidden: HTTP 403",
+    });
   });
 
   test("rejects a malformed repository reference before fetching", async () => {
@@ -121,8 +183,8 @@ describe("publicRepoFullName", () => {
       return Response.json({ full_name: "pub/skills", private: false });
     }) as unknown as typeof fetch;
     try {
-      await publicRepoFullName("not-a-repo", access);
-      throw new Error("expected publicRepoFullName to throw");
+      await publicRepoInfo("not-a-repo", access);
+      throw new Error("expected publicRepoInfo to throw");
     } catch (error) {
       expect(error).toBeInstanceOf(DiscoveryError);
       expect((error as DiscoveryError).kind).toBe("bad_request");

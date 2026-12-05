@@ -10,12 +10,13 @@
  * an App token (a Bearer header is API-only). Same convention as the sandbox
  * clone in src/engines/opencode-server.ts.
  */
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { GithubRepositoryAccess } from "../github/auth";
+import { isSkillPath } from "../github/skill-path";
 
 const exec = promisify(execFile);
 const CLONE_TIMEOUT_MS = 120_000;
@@ -24,6 +25,7 @@ export const LEGACY_REPOSITORY_SCRATCH_PREFIXES = ["skynet-wiki-", "skynet-read-
 const REPOSITORY_SCRATCH_PREFIXES = [
   "useagent-wiki-",
   "useagent-read-",
+  "useagent-skill-scan-",
   ...LEGACY_REPOSITORY_SCRATCH_PREFIXES,
 ] as const;
 
@@ -167,6 +169,179 @@ export async function cloneRepoToTemp(
 
 export interface ClonedRepoAtHead extends ClonedRepo {
   commitSha: string;
+}
+
+export interface ClonedSkillFilesAtHead extends ClonedRepoAtHead {
+  paths: string[];
+  truncated: boolean;
+}
+
+async function listSkillPathsInTree(
+  dir: string,
+  timeoutMs: number,
+): Promise<{ paths: string[]; count: number }> {
+  return await new Promise((resolve, reject) => {
+    const child = spawn("git", ["-C", dir, "ls-tree", "-r", "-z", "HEAD"], {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const decoder = new TextDecoder("utf-8", { fatal: true });
+    const paths: string[] = [];
+    let matchingCount = 0;
+    let pending: Buffer<ArrayBufferLike> = Buffer.alloc(0);
+    let stderr = "";
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGKILL");
+    }, timeoutMs);
+
+    const addRecord = (record: Buffer) => {
+      const tab = record.indexOf(0x09);
+      if (tab === -1) return;
+      const [mode, type] = record.subarray(0, tab).toString("ascii").split(" ");
+      if ((mode !== "100644" && mode !== "100755") || type !== "blob") return;
+      let path: string;
+      try {
+        path = decoder.decode(record.subarray(tab + 1));
+      } catch {
+        return;
+      }
+      if (isSkillPath(path)) {
+        matchingCount += 1;
+        paths.push(path);
+      }
+    };
+
+    child.stdout.on("data", (chunk: Buffer) => {
+      pending = pending.length === 0 ? chunk : Buffer.concat([pending, chunk]);
+      let nul = pending.indexOf(0);
+      while (nul !== -1) {
+        addRecord(pending.subarray(0, nul));
+        pending = pending.subarray(nul + 1);
+        nul = pending.indexOf(0);
+      }
+    });
+    child.stderr.on("data", (chunk: Buffer) => {
+      if (stderr.length < 8_192) stderr += chunk.toString("utf8");
+    });
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      if (timedOut) {
+        reject(new Error("git ls-tree timed out"));
+      } else if (code !== 0) {
+        reject(new Error(`git ls-tree failed: ${stderr.trim().slice(0, 200)}`));
+      } else {
+        resolve({ paths: paths.sort((a, b) => a.localeCompare(b)), count: matchingCount });
+      }
+    });
+  });
+}
+
+function remainingCloneTime(deadline: number, timeoutMs: number): number {
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) throw new Error(`timed out after ${timeoutMs} ms`);
+  return remaining;
+}
+
+function cloneTimedOut(error: unknown, deadline: number): boolean {
+  return (
+    Date.now() >= deadline ||
+    (typeof error === "object" && error !== null && "killed" in error && error.killed === true) ||
+    (error instanceof Error && error.message.includes("timed out"))
+  );
+}
+
+/** Clone tree metadata first, then materialize only SKILL.md blobs. */
+export async function cloneSkillFilesAtHead(
+  repo: string,
+  access: GithubRepositoryAccess,
+  maxCandidates: number,
+  remoteUrl?: string,
+  timeoutMs: number = CLONE_TIMEOUT_MS,
+): Promise<ClonedSkillFilesAtHead> {
+  const deadline = Date.now() + timeoutMs;
+  if (!isValidRepoRef(repo)) throw new Error(`invalid repo ref: ${repo}`);
+  const url = remoteUrl ?? `https://github.com/${repo}.git`;
+  const dir = await mkdtemp(join(repositoryScratchRoot(), "useagent-skill-scan-"));
+  const cleanup = async () => {
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+  };
+  const env = gitAuthEnv(access.token);
+
+  try {
+    await exec("git", ["clone", "--depth", "1", "--filter=blob:none", "--no-checkout", url, dir], {
+      env,
+      timeout: remainingCloneTime(deadline, timeoutMs),
+      killSignal: "SIGKILL",
+      maxBuffer: 16 * 1024 * 1024,
+    });
+    const { stdout: shaOutput } = await exec("git", ["-C", dir, "rev-parse", "HEAD"], {
+      timeout: remainingCloneTime(deadline, timeoutMs),
+      killSignal: "SIGKILL",
+    });
+    const { stdout: branchOutput } = await exec(
+      "git",
+      ["-C", dir, "rev-parse", "--abbrev-ref", "HEAD"],
+      {
+        timeout: remainingCloneTime(deadline, timeoutMs),
+        killSignal: "SIGKILL",
+      },
+    );
+    const candidates = await listSkillPathsInTree(
+      dir,
+      remainingCloneTime(deadline, timeoutMs),
+    );
+    const commitSha = shaOutput.trim();
+    if (!/^[0-9a-f]{40}$/.test(commitSha)) {
+      throw new Error(`clone of ${repo} has no HEAD commit`);
+    }
+    const truncated = candidates.count > maxCandidates;
+    const paths = candidates.paths.slice(0, maxCandidates);
+    for (let index = 0; index < paths.length; index += 100) {
+      await exec(
+        "git",
+        [
+          "--literal-pathspecs",
+          "-c",
+          "core.symlinks=true",
+          "-C",
+          dir,
+          "checkout",
+          "HEAD",
+          "--",
+          ...paths.slice(index, index + 100),
+        ],
+        {
+          env,
+          timeout: remainingCloneTime(deadline, timeoutMs),
+          killSignal: "SIGKILL",
+          maxBuffer: 16 * 1024 * 1024,
+        },
+      );
+    }
+    return {
+      dir,
+      defaultBranch: branchOutput.trim() || "main",
+      commitSha,
+      paths,
+      truncated,
+      cleanup,
+    };
+  } catch (e) {
+    await cleanup();
+    if (cloneTimedOut(e, deadline)) {
+      throw new Error(`failed to clone ${repo}: timed out after ${timeoutMs} ms`);
+    }
+    const msg =
+      e instanceof Error
+        ? e.message.replace(/x-access-token:[^@\s]+/g, "x-access-token:***")
+        : String(e);
+    throw new Error(`failed to clone ${repo}: ${msg.slice(0, 200)}`);
+  }
 }
 
 /** Shallow-clone and pin the checked-out HEAD commit sha (skill discovery reads

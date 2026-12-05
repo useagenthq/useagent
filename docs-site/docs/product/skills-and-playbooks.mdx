@@ -41,8 +41,11 @@ public GitHub repository. A periodic resync only sweeps the organization's own
 repositories and re-imports new or changed skills through the same path; it is
 off by default, enabled by an operator-set interval.
 
-- Discovery runs over a server-side shallow clone, resolving the head with
-  `git ls-remote`.
+- Public repository reads use the organization's GitHub connection. GitHub API
+  quota exhaustion returns `429`, and unlisted public repositories above 1024
+  MB return `413` before cloning.
+- Discovery uses a shallow partial clone and checks out only regular files whose
+  basename matches `SKILL.md` case-insensitively.
 - Imports are pinned to a commit and idempotent by source, so re-importing never
   duplicates. The resync skips any repository whose head is unchanged since its
   last sync on a single `git ls-remote`.

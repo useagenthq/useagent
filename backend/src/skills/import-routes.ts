@@ -1,10 +1,16 @@
 import { Hono } from "hono";
-import { DiscoveryError, parseRepoRef, publicRepoFullName } from "../github/discovery";
 import {
   isGithubConnectionForbiddenError,
   resolveGithubRepositoryAccess,
   type GithubRepositoryAccess,
 } from "../github/auth";
+import {
+  DiscoveryError,
+  MAX_PUBLIC_SCAN_REPO_KB,
+  type PublicRepoInfo,
+  parseRepoRef,
+  publicRepoInfo,
+} from "../github/discovery";
 import { isKnownRepo } from "../github/repos";
 import type { AppEnv } from "../http";
 import { orgScope } from "../middleware/org";
@@ -14,24 +20,22 @@ import { importSkills, scanSkillCandidates } from "./import";
 // ---------------------------------------------------------------------------
 // GitHub skill import routes ("import Skills from a repo"). Mounted
 // at /api/skills/import, org-scoped like the rest of the skills surface. The
-// GitHub credential stays server-side; a bad ref / unconfigured backend is a 400
-// (client's problem) and a GitHub failure is a 502 (upstream), so the caller can
-// tell "you asked wrong" from "GitHub is down". A repository is accepted when it
-// is in the org's listing or GitHub says it is public; anything else is a 403.
+// GitHub credential stays server-side. A bad ref / unconfigured backend is a
+// 400, GitHub rate limits are 429, oversized public repository scans are 413,
+// and other GitHub failures are 502. A repository is accepted when it is in
+// the org's listing or GitHub says it is public; anything else is a 403.
 // ---------------------------------------------------------------------------
 
 export const skillImportRoutes = new Hono<AppEnv>();
 
 skillImportRoutes.use("*", orgScope);
 
-/** A bad ref / unconfigured backend is the caller's problem (400); a GitHub
- *  failure is upstream (502). */
-function discoveryErrorStatus(e: DiscoveryError): 400 | 502 {
-  return e.kind === "upstream" ? 502 : 400;
-}
-
-export function publicReadAccess(access: GithubRepositoryAccess): GithubRepositoryAccess {
-  return { ...access, token: null };
+/** Map discovery failures to the import API's explicit status codes. */
+function discoveryErrorStatus(e: DiscoveryError): 400 | 413 | 429 | 502 {
+  if (e.kind === "upstream") return 502;
+  if (e.kind === "rate_limited") return 429;
+  if (e.kind === "too_large") return 413;
+  return 400;
 }
 
 export async function resolveUnlistedImportAccess(
@@ -42,7 +46,8 @@ export async function resolveUnlistedImportAccess(
   resolvePublicRepo: (
     repo: string,
     access: GithubRepositoryAccess,
-  ) => Promise<string | null> = publicRepoFullName,
+  ) => Promise<PublicRepoInfo | null> = publicRepoInfo,
+  enforceScanSizeLimit = false,
 ): Promise<{ access: GithubRepositoryAccess; repo: string } | null> {
   let access: GithubRepositoryAccess;
   try {
@@ -54,9 +59,16 @@ export async function resolveUnlistedImportAccess(
       "upstream",
     );
   }
-  const anonymousAccess = publicReadAccess(access);
-  const canonicalRepo = await resolvePublicRepo(repo, anonymousAccess);
-  return canonicalRepo ? { access: anonymousAccess, repo: canonicalRepo } : null;
+  const publicRepo = await resolvePublicRepo(repo, access);
+  if (!publicRepo) return null;
+  if (enforceScanSizeLimit && publicRepo.sizeKb > MAX_PUBLIC_SCAN_REPO_KB) {
+    const sizeMb = Math.ceil(publicRepo.sizeKb / 1024);
+    throw new DiscoveryError(
+      `${publicRepo.fullName} is too large to scan (${sizeMb} MB; the limit is ${MAX_PUBLIC_SCAN_REPO_KB / 1024} MB).`,
+      "too_large",
+    );
+  }
+  return { access, repo: publicRepo.fullName };
 }
 
 /** Resolve the request's one org-scoped credential and admit either a listed
@@ -64,11 +76,18 @@ export async function resolveUnlistedImportAccess(
 async function resolveImportAccess(
   repo: string,
   orgId: string,
+  enforceScanSizeLimit = false,
 ): Promise<{ access: GithubRepositoryAccess; repo: string } | null> {
   const known = await isKnownRepo(repo, orgId);
   if (known) return { access: await resolveGithubRepositoryAccess(orgId), repo };
 
-  return resolveUnlistedImportAccess(repo, orgId);
+  return resolveUnlistedImportAccess(
+    repo,
+    orgId,
+    resolveGithubRepositoryAccess,
+    publicRepoInfo,
+    enforceScanSizeLimit,
+  );
 }
 
 // GET /api/skills/import/scan?repo=owner/name — the SKILL.md files the repo
@@ -79,7 +98,7 @@ skillImportRoutes.get("/scan", async (c) => {
     return c.json({ error: "repo query param must be owner/name" }, 400);
   }
   try {
-    const resolved = await resolveImportAccess(repo, c.get("orgId"));
+    const resolved = await resolveImportAccess(repo, c.get("orgId"), true);
     if (!resolved) {
       return c.json({ error: "repository is not available to this organization" }, 403);
     }

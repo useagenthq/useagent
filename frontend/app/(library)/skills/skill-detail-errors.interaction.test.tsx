@@ -142,4 +142,21 @@ describe("SkillDetailDialog failures", () => {
       "Could not resync this skill. Restore access to its source repository, then try again.",
     );
   });
+
+  test("uses the connection message when a 502 error text ends in HTTP 403", async () => {
+    resyncResponse = () =>
+      Response.json(
+        { error: "GitHub repository visibility read failed: HTTP 403" },
+        { status: 502 },
+      );
+    await mount();
+    await click(button("Resync from source"));
+
+    expect(dialog().textContent).toContain(
+      "Could not resync this skill. Check your connection and try again.",
+    );
+    expect(dialog().textContent).not.toContain(
+      "Restore access to its source repository",
+    );
+  });
 });

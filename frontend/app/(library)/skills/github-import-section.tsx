@@ -61,12 +61,18 @@ export function GithubImportSection({
   const [scanning, setScanning] = useState(false);
   const [scan, setScan] = useState<SkillScanResult | null>(null);
   const [scanErrorStatus, setScanErrorStatus] = useState<number | null>(null);
+  const [scanErrorMessage, setScanErrorMessage] = useState("");
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [importing, setImporting] = useState(false);
-  const [importError, setImportError] = useState(false);
+  const [activeImportRepo, setActiveImportRepo] = useState<string | null>(null);
+  const [importErrorStatus, setImportErrorStatus] = useState<number | null>(null);
+  const [importErrorMessage, setImportErrorMessage] = useState("");
   const [outcomes, setOutcomes] = useState<Record<string, SkillImportOutcome>>({});
   const currentRepo = useRef("");
-  const requestGeneration = useRef(0);
+  const repoGeneration = useRef(0);
+  const scanGeneration = useRef(0);
+  const importGeneration = useRef(0);
+  const importInFlight = useRef(false);
 
   // The org's real repos (GET /api/repos - the GitHub credential stays
   // server-side). Empty when unconfigured, so the section states that honestly.
@@ -109,16 +115,19 @@ export function GithubImportSection({
   );
 
   const selectRepo = (next: string) => {
-    requestGeneration.current += 1;
+    repoGeneration.current += 1;
+    scanGeneration.current += 1;
+    importGeneration.current += 1;
     currentRepo.current = next;
     setRepo(next);
     setScanning(false);
-    setImporting(false);
     setScan(null);
     setScanErrorStatus(null);
+    setScanErrorMessage("");
     setSelected(new Set());
     setOutcomes({});
-    setImportError(false);
+    setImportErrorStatus(null);
+    setImportErrorMessage("");
   };
 
   const onPickRepo = (next: string) => {
@@ -139,15 +148,18 @@ export function GithubImportSection({
   const onScan = async () => {
     if (!repo) return;
     const scannedRepo = repo;
-    const generation = ++requestGeneration.current;
+    const generation = ++scanGeneration.current;
+    importGeneration.current += 1;
     setScanning(true);
     setScanErrorStatus(null);
+    setScanErrorMessage("");
     setScan(null);
     setOutcomes({});
-    setImportError(false);
+    setImportErrorStatus(null);
+    setImportErrorMessage("");
     try {
       const result = await scanSkillImports(scannedRepo);
-      if (requestGeneration.current !== generation || currentRepo.current !== scannedRepo) return;
+      if (scanGeneration.current !== generation || currentRepo.current !== scannedRepo) return;
       setScan(result);
       // Pre-select what is new; already-imported paths stay opt-in (re-import
       // is a resync and unchanged content is a no-op).
@@ -155,10 +167,13 @@ export function GithubImportSection({
         new Set(result.candidates.filter((c) => !c.alreadyImported).map((c) => c.path)),
       );
     } catch (error) {
-      if (requestGeneration.current !== generation || currentRepo.current !== scannedRepo) return;
+      if (scanGeneration.current !== generation || currentRepo.current !== scannedRepo) return;
       setScanErrorStatus(error instanceof SkillImportRequestError ? error.status : 0);
+      setScanErrorMessage(
+        error instanceof SkillImportRequestError ? (error.responseMessage ?? "") : "",
+      );
     } finally {
-      if (requestGeneration.current === generation && currentRepo.current === scannedRepo) {
+      if (scanGeneration.current === generation && currentRepo.current === scannedRepo) {
         setScanning(false);
       }
     }
@@ -174,41 +189,54 @@ export function GithubImportSection({
   };
 
   const onImport = async () => {
-    if (!scan || selected.size === 0) return;
+    if (!scan || selected.size === 0 || importInFlight.current) return;
     const importingRepo = repo;
-    const generation = ++requestGeneration.current;
+    const importingRepoGeneration = repoGeneration.current;
+    const generation = ++importGeneration.current;
+    importInFlight.current = true;
     setImporting(true);
-    setImportError(false);
+    setActiveImportRepo(importingRepo);
+    setImportErrorStatus(null);
+    setImportErrorMessage("");
     try {
       const { results } = await importSkillPaths(scan.repo, [...selected]);
-      if (requestGeneration.current !== generation || currentRepo.current !== importingRepo) return;
-      const byPath: Record<string, SkillImportOutcome> = {};
-      for (const outcome of results) byPath[outcome.path] = outcome;
-      setOutcomes(byPath);
-      // Reflect the new reality in the scan list without a rescan.
-      setScan((prev) =>
-        prev
-          ? {
-              ...prev,
-              candidates: prev.candidates.map((c) =>
-                byPath[c.path] && byPath[c.path].action !== "skipped"
-                  ? { ...c, alreadyImported: true }
-                  : c,
-              ),
-            }
-          : prev,
-      );
-      setSelected(new Set());
+      if (importGeneration.current === generation && currentRepo.current === importingRepo) {
+        const byPath: Record<string, SkillImportOutcome> = {};
+        for (const outcome of results) byPath[outcome.path] = outcome;
+        setOutcomes(byPath);
+        // Reflect the new reality in the scan list without a rescan.
+        setScan((prev) =>
+          prev
+            ? {
+                ...prev,
+                candidates: prev.candidates.map((c) =>
+                  byPath[c.path] && byPath[c.path].action !== "skipped"
+                    ? { ...c, alreadyImported: true }
+                    : c,
+                ),
+              }
+            : prev,
+        );
+        setSelected(new Set());
+      }
       if (results.some((r) => r.action === "created" || r.action === "updated")) {
         await onImported();
       }
-    } catch {
-      if (requestGeneration.current !== generation || currentRepo.current !== importingRepo) return;
-      setImportError(true);
-    } finally {
-      if (requestGeneration.current === generation && currentRepo.current === importingRepo) {
-        setImporting(false);
+    } catch (error) {
+      if (
+        repoGeneration.current !== importingRepoGeneration ||
+        currentRepo.current !== importingRepo
+      ) {
+        return;
       }
+      setImportErrorStatus(error instanceof SkillImportRequestError ? error.status : 0);
+      setImportErrorMessage(
+        error instanceof SkillImportRequestError ? (error.responseMessage ?? "") : "",
+      );
+    } finally {
+      importInFlight.current = false;
+      setImporting(false);
+      setActiveImportRepo(null);
     }
   };
 
@@ -258,9 +286,13 @@ export function GithubImportSection({
 
       {scanErrorStatus !== null && (
         <p className="mt-3 text-caption-1-regular text-text-error-primary">
-          {scanErrorStatus === 403 && publicRepoInput.length > 0
-            ? `${repo} was not found, is private, or GitHub is not connected for this organization.`
-            : `Could not scan ${repo}. Try again in a moment.`}
+          {scanErrorStatus === 429
+            ? scanErrorMessage || "GitHub rate limit was reached. Try again later."
+            : scanErrorStatus === 413
+              ? scanErrorMessage || `${repo} is too large to scan.`
+              : scanErrorStatus === 403 && publicRepoInput.length > 0
+                ? `${repo} was not found, is private, or GitHub is not connected for this organization.`
+                : `Could not scan ${repo}. Try again in a moment.`}
         </p>
       )}
 
@@ -325,13 +357,15 @@ export function GithubImportSection({
               disabled={selected.size === 0 || importing}
               onClick={onImport}
             >
-              {importing
+              {importing && activeImportRepo === repo
                 ? "Importing..."
                 : `Import selected${selected.size > 0 ? ` (${selected.size})` : ""}`}
             </Button>
-            {importError && (
+            {importErrorStatus !== null && (
               <p className="text-caption-1-regular text-text-error-primary">
-                Could not import the selected skills. Try again in a moment.
+                {importErrorStatus === 429
+                  ? importErrorMessage || "GitHub rate limit was reached. Try again later."
+                  : "Could not import the selected skills. Try again in a moment."}
               </p>
             )}
           </div>
