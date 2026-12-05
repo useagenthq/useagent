@@ -123,8 +123,13 @@ describe("publicRepoInfo", () => {
   });
 
   test("classifies an exhausted 403 with its UTC reset time", async () => {
+    let cancelled = false;
     globalThis.fetch = (async () =>
-      new Response("limited", {
+      new Response(new ReadableStream({
+        cancel() {
+          cancelled = true;
+        },
+      }), {
         status: 403,
         headers: {
           "x-ratelimit-remaining": "0",
@@ -136,6 +141,7 @@ describe("publicRepoInfo", () => {
       message:
         "GitHub's rate limit for this organization's GitHub connection was reached. Try again after 2030-01-01T00:00:00.000Z.",
     });
+    expect(cancelled).toBe(true);
   });
 
   test("classifies a 403 with retry-after as rate limited", async () => {
@@ -158,13 +164,70 @@ describe("publicRepoInfo", () => {
   });
 
   test("classifies any 429 as rate limited", async () => {
+    let cancelled = false;
     globalThis.fetch = (async () =>
-      new Response("limited", { status: 429 })) as unknown as typeof fetch;
+      new Response(new ReadableStream({
+        cancel() {
+          cancelled = true;
+        },
+      }), { status: 429 })) as unknown as typeof fetch;
     await expect(publicRepoInfo("pub/limited", access)).rejects.toMatchObject({
       kind: "rate_limited",
       message:
         "GitHub's rate limit for this organization's GitHub connection was reached. Try again after a few minutes.",
     });
+    expect(cancelled).toBe(true);
+  });
+
+  test("keeps the rate-limit error when cancelling the response body fails", async () => {
+    let cancelled = false;
+    globalThis.fetch = (async () =>
+      new Response(new ReadableStream({
+        cancel() {
+          cancelled = true;
+          return Promise.reject(new Error("cancel failed"));
+        },
+      }), { status: 429 })) as unknown as typeof fetch;
+    await expect(publicRepoInfo("pub/limited", access)).rejects.toMatchObject({
+      kind: "rate_limited",
+      message:
+        "GitHub's rate limit for this organization's GitHub connection was reached. Try again after a few minutes.",
+    });
+    expect(cancelled).toBe(true);
+  });
+
+  test("does not wait for response body cancellation before reporting a rate limit", async () => {
+    let cancelled = false;
+    globalThis.fetch = (async () =>
+      new Response(new ReadableStream({
+        cancel() {
+          cancelled = true;
+          return new Promise<void>(() => {});
+        },
+      }), { status: 429 })) as unknown as typeof fetch;
+    let deadline: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const result = await Promise.race([
+        publicRepoInfo("pub/limited", access).then(
+          () => ({ kind: "resolved" as const }),
+          (error: unknown) => ({ kind: "rejected" as const, error }),
+        ),
+        new Promise<{ kind: "deadline" }>((resolve) => {
+          deadline = setTimeout(() => resolve({ kind: "deadline" }), 50);
+        }),
+      ]);
+      expect(result.kind).toBe("rejected");
+      if (result.kind === "rejected") {
+        expect(result.error).toMatchObject({
+          kind: "rate_limited",
+          message:
+            "GitHub's rate limit for this organization's GitHub connection was reached. Try again after a few minutes.",
+        });
+      }
+    } finally {
+      if (deadline) clearTimeout(deadline);
+    }
+    expect(cancelled).toBe(true);
   });
 
   test("keeps a plain 403 as an upstream error", async () => {

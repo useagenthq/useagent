@@ -117,12 +117,27 @@ function appJwtHeaders(jwt: string): Record<string, string> {
   };
 }
 
-/** Fetch with a bounded timeout; the caller turns a throw into an honest error. */
+/** Fetch with a bounded timeout that also covers reading the body. Callers get
+ *  a buffered copy so the deadline remains active until the body is read. */
 async function ghFetch(url: string, init: RequestInit): Promise<Response> {
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), FETCH_TIMEOUT_MS);
   try {
-    return await fetch(url, { ...init, signal: ac.signal });
+    const response = await fetch(url, { ...init, signal: ac.signal });
+    let body: ArrayBuffer;
+    try {
+      body = await response.arrayBuffer();
+    } catch (error) {
+      if (response.ok) throw error;
+      return new Response(null, {
+        status: response.status,
+        headers: response.headers,
+      });
+    }
+    return new Response(body.byteLength > 0 ? body : null, {
+      status: response.status,
+      headers: response.headers,
+    });
   } finally {
     clearTimeout(timer);
   }
