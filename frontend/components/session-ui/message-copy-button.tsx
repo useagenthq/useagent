@@ -10,8 +10,8 @@
 // Port notes:
 // - lucide CopyIcon/CheckIcon -> @remixicon/react RiFileCopyLine/RiCheckLine.
 // - Their useCopyToClipboard hook + anchoredToastManager "Copied!" toast -> a
-//   local copied flag on navigator.clipboard.writeText with the same 1s reset;
-//   a copy failure simply leaves the idle icon (no toast system here).
+//   shared local clipboard state with the same 1s reset and polite success or
+//   failure announcement (no toast system here).
 // - Their shadcn Button + base-ui Tooltip -> a plain tokened button + the
 //   BoardUI tooltip (react-aria; the plain button is wrapped in Focusable so
 //   TooltipTrigger can attach hover/focus behavior). The size/variant props
@@ -20,10 +20,11 @@
 // - The outline border is dropped: a bare icon with a neutral hover, the way
 //   their current message footer draws it beside the timestamp.
 
-import { RiCheckLine, RiFileCopyLine } from "@remixicon/react";
-import { memo, useEffect, useRef, useState } from "react";
+import { RiCheckLine, RiErrorWarningLine, RiFileCopyLine } from "@remixicon/react";
+import { memo } from "react";
 import { Focusable } from "react-aria-components";
 import { Tooltip, TooltipTrigger } from "@/components/base/tooltip/tooltip";
+import { useCopyToClipboard } from "./use-copy-to-clipboard";
 
 const COPIED_RESET_MS = 1000;
 
@@ -38,25 +39,8 @@ export const MessageCopyButton = memo(function MessageCopyButton({
   /** The accessible name; "Copy message" for the settled answer. */
   label?: string;
 }) {
-  const [copied, setCopied] = useState(false);
-  const resetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(
-    () => () => {
-      if (resetTimer.current) clearTimeout(resetTimer.current);
-    },
-    [],
-  );
-
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(text);
-    } catch {
-      return; // nothing was copied - keep the idle icon
-    }
-    setCopied(true);
-    if (resetTimer.current) clearTimeout(resetTimer.current);
-    resetTimer.current = setTimeout(() => setCopied(false), COPIED_RESET_MS);
-  };
+  const { state, copy } = useCopyToClipboard(COPIED_RESET_MS);
+  const tooltipText = state === "copied" ? "Copied" : state === "failed" ? "Couldn't copy" : "Copy to clipboard";
 
   return (
     <TooltipTrigger delay={200}>
@@ -65,18 +49,19 @@ export const MessageCopyButton = memo(function MessageCopyButton({
           type="button"
           data-session-ui="message-copy-button"
           aria-label={label}
-          disabled={copied}
-          onClick={() => void copy()}
+          onClick={() => void copy(text)}
           className="tap-area flex size-6 items-center justify-center rounded-md text-text-tertiary outline-none transition-colors hover:bg-background-secondary-hover hover:text-text-primary focus-visible:ring-2 focus-visible:ring-border-focus-ring"
         >
-          {copied ? (
+          {state === "copied" ? (
             <RiCheckLine className="size-3.5 text-lime-600" />
+          ) : state === "failed" ? (
+            <RiErrorWarningLine className="size-3.5 text-text-error-primary" />
           ) : (
             <RiFileCopyLine className="size-3.5" />
           )}
         </button>
       </Focusable>
-      <Tooltip size="sm">Copy to clipboard</Tooltip>
+      <Tooltip size="sm">{tooltipText}</Tooltip>
     </TooltipTrigger>
   );
 });
