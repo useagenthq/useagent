@@ -16,7 +16,8 @@ test("quick ask page has local assets, strict policy, and literal copy", () => {
   expect(html).toContain('href="quick-ask.css"');
   expect(html).toContain('placeholder="Ask UseAgent"');
   expect(html).toContain('<p id="status" role="status">Enter to start, Esc to close</p>');
-  expect(html).toContain('maxlength="64000"');
+  // No maxlength: a long paste stays whole and the window says it is too long, instead of cutting it silently.
+  expect(html).not.toContain("maxlength");
   expect(html).not.toContain("<script>");
   expect(html).not.toContain("<style>");
 });
@@ -47,7 +48,7 @@ test("the window keeps an accepted quick ask, says it is waiting, and clears onc
   let onTaken: ((text: string) => void) | undefined;
   let onKeyDown: ((event: unknown) => Promise<void>) | undefined;
   let focusCalls = 0;
-  let accept = false;
+  let answer = "busy";
   const submitted: string[] = [];
   const prompt = {
     value: "draft from before I switched apps",
@@ -56,7 +57,7 @@ test("the window keeps an accepted quick ask, says it is waiting, and clears onc
   };
   const status = { textContent: "Enter to start, Esc to close" };
   const quickAsk = {
-    submit: async (text: string) => { submitted.push(text); return accept; },
+    submit: async (text: string) => { submitted.push(text); return answer; },
     close: () => undefined,
     onOpen: (callback: () => void) => { onOpen = callback; },
     onTaken: (callback: (text: string) => void) => { onTaken = callback; },
@@ -71,14 +72,20 @@ test("the window keeps an accepted quick ask, says it is waiting, and clears onc
   expect(prompt.value).toBe("draft from before I switched apps");
   expect(focusCalls).toBe(1);
 
-  // Refused (an earlier quick ask is still waiting): the text stays to send again.
+  // Refused while an earlier quick ask waits: the text stays, and the status line says why.
   await onKeyDown?.(enter);
   expect(submitted).toEqual(["draft from before I switched apps"]);
   expect(prompt.value).toBe("draft from before I switched apps");
-  expect(status.textContent).toBe("Enter to start, Esc to close");
+  expect(status.textContent).toBe("Not sent yet. An earlier quick ask is still waiting for New thread.");
+
+  // Too long: the whole text stays, and the status line says so.
+  answer = "too-long";
+  await onKeyDown?.(enter);
+  expect(prompt.value).toBe("draft from before I switched apps");
+  expect(status.textContent).toBe("Too long to send. Shorten it and press Enter again.");
 
   // Accepted: the text stays, and the status line says it waits for New thread.
-  accept = true;
+  answer = "accepted";
   await onKeyDown?.(enter);
   expect(prompt.value).toBe("draft from before I switched apps");
   expect(status.textContent).toBe("Waiting for New thread. It starts the next time New thread opens.");
@@ -118,7 +125,7 @@ test("an open New thread hears about a quick ask instead of being reloaded; any 
   const submit = main.indexOf("ipcMain.handle(desktopChannels.quickAskSubmit");
   const onNewThread = main.indexOf('if (showsNewThread(mainWindow.webContents.getURL(), new URL("/agent/new", plane))) {', submit);
   const notify = main.indexOf("mainWindow.webContents.send(desktopChannels.quickAskWaiting);", onNewThread);
-  const handedOver = main.indexOf("return true;", notify);
+  const handedOver = main.indexOf('return "accepted";', notify);
   const load = main.indexOf('void mainWindow.loadURL(new URL("/agent/new", plane).href)', handedOver);
   expect(submit).toBeGreaterThan(-1);
   expect(onNewThread).toBeGreaterThan(submit);
@@ -198,8 +205,11 @@ test("closing the real main window destroys quick ask and clears the stale refer
   expect(main).toContain('desktopWindow.on("closed", () =>');
   expect(main).toContain("if (mainWindow === desktopWindow) mainWindow = undefined");
   const submitHandler = main.indexOf("ipcMain.handle(desktopChannels.quickAskSubmit");
-  const submitGuard = main.indexOf("|| !currentQuickAskWindow || currentQuickAskWindow.isDestroyed()) return false;", submitHandler);
-  const keepWaiting = main.indexOf("if (!quickAskInbox.put(prompt)) return false;", submitGuard);
+  const submitGuard = main.indexOf('|| !currentQuickAskWindow || currentQuickAskWindow.isDestroyed()) return "refused";', submitHandler);
+  // Too long or busy: the window hears why, and keeps the text.
+  const tooLong = main.indexOf('if (!prompt) return typeof value === "string" && value.trim() ? "too-long" : "refused";', submitGuard);
+  const keepWaiting = main.indexOf('if (!quickAskInbox.put(prompt)) return "busy";', tooLong);
+  expect(tooLong).toBeGreaterThan(submitGuard);
   const hide = main.indexOf("currentQuickAskWindow.hide();", keepWaiting);
   expect(submitHandler).toBeGreaterThan(-1);
   expect(submitGuard).toBeGreaterThan(submitHandler);

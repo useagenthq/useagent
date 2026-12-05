@@ -51,6 +51,7 @@ import {
   showsNewThread,
   trustedQuickAskSender,
   type QuickAskShortcut,
+  type QuickAskSubmitResult,
   validateQuickAskPrompt,
   writeQuickAskShortcut,
 } from "./quick-ask";
@@ -241,26 +242,27 @@ async function startDesktop(logsDirectory: string, failures: MainProcessFailureR
     }
   });
   // Answers whether the app accepted the text; the window keeps it until New thread takes it.
-  ipcMain.handle(desktopChannels.quickAskSubmit, (event, value: unknown): boolean => {
-    if (!trustedQuickAsk(event)) return false;
+  ipcMain.handle(desktopChannels.quickAskSubmit, (event, value: unknown): QuickAskSubmitResult => {
+    if (!trustedQuickAsk(event)) return "refused";
     const prompt = validateQuickAskPrompt(value);
     const currentQuickAskWindow = quickAskWindow;
-    if (!prompt || !mainWindow || mainWindow.isDestroyed()
-      || !currentQuickAskWindow || currentQuickAskWindow.isDestroyed()) return false;
+    if (!mainWindow || mainWindow.isDestroyed()
+      || !currentQuickAskWindow || currentQuickAskWindow.isDestroyed()) return "refused";
+    if (!prompt) return typeof value === "string" && value.trim() ? "too-long" : "refused";
     // An earlier quick ask the page has not taken yet is never overwritten; this one stays in the window.
-    if (!quickAskInbox.put(prompt)) return false;
+    if (!quickAskInbox.put(prompt)) return "busy";
     currentQuickAskWindow.hide();
     mainWindow.show();
     mainWindow.focus();
     // An open New thread is never reloaded from here: it decides, so nothing set up there is lost.
     if (showsNewThread(mainWindow.webContents.getURL(), new URL("/agent/new", plane))) {
       mainWindow.webContents.send(desktopChannels.quickAskWaiting);
-      return true;
+      return "accepted";
     }
     void mainWindow.loadURL(new URL("/agent/new", plane).href).catch((error: unknown) => {
       console.error("quick ask navigation failed:", error);
     });
-    return true;
+    return "accepted";
   });
   // New thread holds the quick ask now: the app lets it go and the quick ask window clears it.
   ipcMain.on(desktopChannels.confirmQuickAsk, (event, value: unknown) => {

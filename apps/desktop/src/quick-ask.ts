@@ -15,6 +15,9 @@ export const quickAskShortcutValues = [
 
 export type QuickAskShortcut = (typeof quickAskShortcutValues)[number];
 
+/** What the app answers the quick ask window, so it can say why a quick ask was not sent. */
+export type QuickAskSubmitResult = "accepted" | "busy" | "too-long" | "refused";
+
 export type QuickAskShortcutChoice = {
   value: QuickAskShortcut;
   label: string;

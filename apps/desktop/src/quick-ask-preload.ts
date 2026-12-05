@@ -1,8 +1,9 @@
 import { contextBridge, ipcRenderer } from "electron";
 import { desktopChannels } from "./desktop-api";
+import type { QuickAskSubmitResult } from "./quick-ask";
 
 contextBridge.exposeInMainWorld("useagentQuickAsk", {
-  submit: (text: unknown): Promise<boolean> => ipcRenderer.invoke(desktopChannels.quickAskSubmit, text),
+  submit: (text: unknown): Promise<QuickAskSubmitResult> => ipcRenderer.invoke(desktopChannels.quickAskSubmit, text),
   close: () => ipcRenderer.send(desktopChannels.quickAskClose),
   onOpen: (callback: () => void) => {
     ipcRenderer.on(desktopChannels.quickAskOpen, () => callback());
