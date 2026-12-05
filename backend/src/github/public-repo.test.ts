@@ -176,6 +176,33 @@ describe("publicRepoInfo", () => {
     });
   });
 
+  test("a response body that stalls fails as upstream instead of hanging", async () => {
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      // Never close the stalled response from this side; only the client may give up.
+      idleTimeout: 0,
+      fetch: () =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode('{"full_name":'));
+            },
+          }),
+          { headers: { "content-type": "application/json" } },
+        ),
+    });
+    globalThis.fetch = ((_input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) =>
+      originalFetch(`http://127.0.0.1:${server.port}/`, init)) as typeof fetch;
+    try {
+      await expect(publicRepoInfo("pub/stalled", access)).rejects.toMatchObject({
+        kind: "upstream",
+      });
+    } finally {
+      await server.stop(true);
+    }
+  }, 20_000);
+
   test("rejects a malformed repository reference before fetching", async () => {
     let fetched = false;
     globalThis.fetch = (async () => {

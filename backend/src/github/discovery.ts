@@ -95,8 +95,9 @@ function ghHeaders(token: string | null): Record<string, string> {
   return h;
 }
 
-/** GET with a bounded timeout. A non-2xx is an upstream DiscoveryError naming the
- *  endpoint + status; a 404 is treated specially by callers that need it. */
+/** GET with a bounded timeout that also covers reading the body. A non-2xx is
+ *  an upstream DiscoveryError naming the endpoint + status; a 404 is treated
+ *  specially by callers that need it. */
 async function ghGet(url: string, token: string | null): Promise<Response> {
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), FETCH_TIMEOUT_MS);
@@ -125,7 +126,12 @@ async function ghGet(url: string, token: string | null): Promise<Response> {
         "rate_limited",
       );
     }
-    return response;
+    // Read the body before the timer is cleared, so a body that stalls is cut off too.
+    const body = await response.arrayBuffer();
+    return new Response(body.byteLength > 0 ? body : null, {
+      status: response.status,
+      headers: response.headers,
+    });
   } catch (err) {
     if (err instanceof DiscoveryError) throw err;
     throw new DiscoveryError(

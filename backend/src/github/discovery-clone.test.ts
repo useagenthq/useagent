@@ -205,6 +205,59 @@ describe("cloneSkillFilesAtHead", () => {
     }
   });
 
+  test("stops listing a tree that repeats one subtree once the path cap is reached", async () => {
+    const root = await mkdtemp(join(tmpdir(), "skill-tree-repeat-test-"));
+    const source = join(root, "source");
+    const bare = join(root, "remote.git");
+    try {
+      await exec("git", ["init", "-q", "-b", "main", source]);
+      await exec("git", ["-C", source, "config", "user.name", "Test User"]);
+      await exec("git", ["-C", source, "config", "user.email", "test@example.com"]);
+      await writeFile(join(root, "SKILL.md"), "# Repeated skill\n");
+      const blob = (
+        await exec("git", ["-C", source, "hash-object", "-w", join(root, "SKILL.md")])
+      ).stdout.trim();
+      const mktree = (entries: string): string => {
+        const made = Bun.spawnSync(["git", "-C", source, "mktree"], {
+          stdin: Buffer.from(entries),
+        });
+        if (made.exitCode !== 0) throw new Error(made.stderr.toString());
+        return made.stdout.toString().trim();
+      };
+      // Each level lists the level below twice: 2^24 SKILL.md paths from 25 trees.
+      let tree = mktree(`100644 blob ${blob}\tSKILL.md\n`);
+      for (let level = 0; level < 24; level += 1) {
+        tree = mktree(`040000 tree ${tree}\ta\n040000 tree ${tree}\tb\n`);
+      }
+      const commit = (
+        await exec("git", ["-C", source, "commit-tree", tree, "-m", "fixture"])
+      ).stdout.trim();
+      await exec("git", ["-C", source, "update-ref", "refs/heads/main", commit]);
+      await exec("git", ["clone", "-q", "--bare", source, bare]);
+      await exec("git", ["-C", bare, "config", "uploadpack.allowFilter", "true"]);
+      await exec("git", ["-C", bare, "config", "uploadpack.allowAnySHA1InWant", "true"]);
+
+      const cloned = await cloneSkillFilesAtHead(
+        "local/fixture",
+        { orgId: "org-test", token: null, owner: "local", source: "pat", connectionId: null },
+        2,
+        pathToFileURL(bare).href,
+        10_000,
+      );
+      try {
+        expect(cloned.paths).toEqual([
+          `${"a/".repeat(24)}SKILL.md`,
+          `${"a/".repeat(23)}b/SKILL.md`,
+        ]);
+        expect(cloned.truncated).toBe(true);
+      } finally {
+        await cloned.cleanup();
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   test("git applies the credential header to github.com URLs only", async () => {
     const env = gitAuthEnv("ghp_scope_test_secret");
     const github = await exec(

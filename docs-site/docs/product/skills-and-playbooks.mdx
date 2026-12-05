@@ -48,7 +48,7 @@ off by default, enabled by an operator-set interval.
   basename matches `SKILL.md` case-insensitively, after checking that they total
   at most 128 MB.
 - Imports are pinned to a commit and idempotent by source, so re-importing never
-  duplicates. One import reads at most 1000 paths and 128 MB within 3 minutes
+  duplicates. One import reads at most 1000 paths and 128 MB within 4 minutes
   before writing anything; above that it returns `413` and imports nothing. The
   resync skips any repository whose head is unchanged since its last sync on a
   single `git ls-remote`.

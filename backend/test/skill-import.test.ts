@@ -622,34 +622,56 @@ describe("POST /api/skills/import bounds", () => {
     expect(await importedNames()).not.toContain("BytesCapSmall");
   });
 
-  test("an import past its deadline stops reading and imports nothing", async () => {
-    const paths = ["a", "b", "c"].map((name) => `skills/deadline-${name}/SKILL.md`);
-    fixture.files = Object.fromEntries(
-      paths.map((path, index) => [path, { text: canonicalDoc(`DeadlineSkill${index}`, "slow") }]),
-    );
+  /** Advance Date.now by `stepMs` on every GitHub contents read while `run` runs. */
+  const withReadClock = async <T>(stepMs: number, run: () => Promise<T>): Promise<T> => {
     const realNow = Date.now;
     let offsetMs = 0;
     Date.now = () => realNow() + offsetMs;
-    // Each GitHub read takes 100 s on this clock, so the third starts past 3 minutes.
     onContentsRead = () => {
-      offsetMs += 100_000;
+      offsetMs += stepMs;
     };
     try {
-      const imported = await json<any>(`/api/skills/import`, {
-        method: "POST",
-        cookies: A.cookies,
-        body: { repo: "pub/skills", paths },
-      });
-
-      expect(imported.status).toBe(413);
-      expect(imported.body.error).toBe(
-        "Reading the selected skills from GitHub took longer than 3 minutes, so nothing was imported. Select fewer skills and try again.",
-      );
-      expect(contentsReads()).toHaveLength(2);
+      return await run();
     } finally {
       Date.now = realNow;
     }
+  };
+
+  test("a read that ends past the deadline imports nothing", async () => {
+    const paths = ["a", "b"].map((name) => `skills/deadline-${name}/SKILL.md`);
+    fixture.files = Object.fromEntries(
+      paths.map((path, index) => [path, { text: canonicalDoc(`DeadlineSkill${index}`, "slow") }]),
+    );
+    // Each read takes 150 s on this clock: the second ends at 300 s, past 4 minutes.
+    const imported = await withReadClock(150_000, () =>
+      json<any>(`/api/skills/import`, {
+        method: "POST",
+        cookies: A.cookies,
+        body: { repo: "pub/skills", paths },
+      }),
+    );
+
+    expect(imported.status).toBe(413);
+    expect(imported.body.error).toBe(
+      "Reading the selected skills from GitHub took longer than 4 minutes, so nothing was imported. Select fewer skills and try again.",
+    );
+    expect(contentsReads()).toHaveLength(2);
     expect((await importedNames()).filter((name) => name.startsWith("DeadlineSkill"))).toEqual([]);
+  });
+
+  test("542 reads at 350 ms each finish inside the deadline", async () => {
+    const paths = Array.from({ length: 542 }, (_, index) => `skills/large-repo-${index}/SKILL.md`);
+    const imported = await withReadClock(350, () =>
+      json<any>(`/api/skills/import`, {
+        method: "POST",
+        cookies: A.cookies,
+        body: { repo: "pub/skills", paths },
+      }),
+    );
+
+    expect(imported.status).toBe(200);
+    expect(imported.body.results).toHaveLength(542);
+    expect(contentsReads()).toHaveLength(542);
   });
 });
 

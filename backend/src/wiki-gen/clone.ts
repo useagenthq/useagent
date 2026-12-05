@@ -194,9 +194,13 @@ export class SkillCheckoutTooLargeError extends Error {
   }
 }
 
+/** SKILL.md paths in HEAD's tree with their blob ids, sorted. Listing stops at
+ *  `limit` paths, so a small tree that repeats one subtree many times cannot
+ *  fill memory; past the limit the listing keeps tree order. */
 async function listSkillPathsInTree(
   dir: string,
   timeoutMs: number,
+  limit: number,
 ): Promise<Array<{ path: string; blobId: string }>> {
   return await new Promise((resolve, reject) => {
     const child = spawn("git", ["-C", dir, "ls-tree", "-r", "-z", "HEAD"], {
@@ -207,6 +211,7 @@ async function listSkillPathsInTree(
     let pending: Buffer<ArrayBufferLike> = Buffer.alloc(0);
     let stderr = "";
     let timedOut = false;
+    let full = false;
     const timer = setTimeout(() => {
       timedOut = true;
       child.kill("SIGKILL");
@@ -223,13 +228,19 @@ async function listSkillPathsInTree(
       } catch {
         return;
       }
-      if (isSkillPath(path)) skills.push({ path, blobId });
+      if (!isSkillPath(path)) return;
+      skills.push({ path, blobId });
+      if (skills.length >= limit) {
+        full = true;
+        child.kill("SIGKILL");
+      }
     };
 
     child.stdout.on("data", (chunk: Buffer) => {
+      if (full) return;
       pending = pending.length === 0 ? chunk : Buffer.concat([pending, chunk]);
       let nul = pending.indexOf(0);
-      while (nul !== -1) {
+      while (nul !== -1 && !full) {
         addRecord(pending.subarray(0, nul));
         pending = pending.subarray(nul + 1);
         nul = pending.indexOf(0);
@@ -246,7 +257,7 @@ async function listSkillPathsInTree(
       clearTimeout(timer);
       if (timedOut) {
         reject(new Error("git ls-tree timed out"));
-      } else if (code !== 0) {
+      } else if (code !== 0 && !full) {
         reject(new Error(`git ls-tree failed: ${stderr.trim().slice(0, 200)}`));
       } else {
         resolve(skills.sort((a, b) => a.path.localeCompare(b.path)));
@@ -309,6 +320,7 @@ export async function cloneSkillFilesAtHead(
     const skills = await listSkillPathsInTree(
       dir,
       remainingCloneTime(deadline, timeoutMs),
+      maxCandidates + 1,
     );
     const commitSha = shaOutput.trim();
     if (!/^[0-9a-f]{40}$/.test(commitSha)) {

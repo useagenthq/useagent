@@ -71,9 +71,10 @@ const MAX_IMPORT_PATHS = MAX_CANDIDATES;
  *  limit, so one oversized file is still only skipped, and 1,000 files at the
  *  64 KiB skill cap (62.5 MiB) fit. */
 const MAX_IMPORT_BYTES = 128 * 1024 * 1024;
-/** No GitHub read starts after this; the read in flight (8 s at most) and the
- *  writes still finish inside the backend's 255 s idle timeout. */
-const IMPORT_DEADLINE_MS = 180_000;
+/** Every GitHub read of one import ends by this, or nothing is written. The
+ *  largest real skill repository (542 files) fits at 0.44 s per serial read,
+ *  and the writes after it still end inside the backend's 255 s idle timeout. */
+const IMPORT_DEADLINE_MS = 240_000;
 
 const FRONTMATTER_FENCE = "---";
 const CANONICAL_SECTIONS = ["overview", "procedure", "verify"] as const;
@@ -268,13 +269,15 @@ export async function importSkills(
   const fetched: Array<{ path: string; file: FetchedSkillFile | null }> = [];
   let bytesRead = 0;
   for (const path of uniquePaths) {
-    if (Date.now() >= deadline) {
+    const file = await fetchSkillFileAtCommit(repo, path, sha, access);
+    // Checked after each read: no write follows a read that ended past the
+    // deadline, and no read starts after it.
+    if (Date.now() > deadline) {
       throw new DiscoveryError(
         `Reading the selected skills from GitHub took longer than ${IMPORT_DEADLINE_MS / 60_000} minutes, so nothing was imported. Select fewer skills and try again.`,
         "too_large",
       );
     }
-    const file = await fetchSkillFileAtCommit(repo, path, sha, access);
     bytesRead += file?.sizeBytes ?? 0;
     if (bytesRead > MAX_IMPORT_BYTES) {
       throw new DiscoveryError(
