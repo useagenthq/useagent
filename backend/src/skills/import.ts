@@ -71,11 +71,12 @@ const MAX_IMPORT_PATHS = MAX_CANDIDATES;
  *  limit, so one oversized file is still only skipped, and 1,000 files at the
  *  64 KiB skill cap (62.5 MiB) fit. */
 const MAX_IMPORT_BYTES = 128 * 1024 * 1024;
-/** Every GitHub read of one import ends by this, or nothing is written. The
- *  largest real skill repository (542 files) fits at 0.44 s per serial read,
- *  and a refusal still reaches the caller inside the backend's 255 s idle
- *  timeout (the read in flight ends within its own 8 s). */
-const IMPORT_DEADLINE_MS = 240_000;
+/** Counted from when the request arrives: no GitHub read starts after it and
+ *  nothing is written if one ends after it, so a refusal reaches the caller by
+ *  240 s at worst (the 30 s head lookup or an 8 s read in flight), inside the
+ *  backend's 255 s idle timeout. The largest real skill repository (542 files)
+ *  fits at about 0.37 s per serial read. */
+const IMPORT_DEADLINE_MS = 210_000;
 
 const FRONTMATTER_FENCE = "---";
 const CANONICAL_SECTIONS = ["overview", "procedure", "verify"] as const;
@@ -251,14 +252,24 @@ export async function scanSkillCandidates(
 
 /** Import the given SKILL.md paths from a repo at its current HEAD. Reads every
  *  path pinned to that commit first, within the path, byte and time caps, then
- *  parses and upserts each by source. A cap that trips imports nothing. */
+ *  parses and upserts each by source. A cap that trips imports nothing. The
+ *  deadline counts from `startedAt`: the route passes when its request arrived. */
 export async function importSkills(
   orgId: string,
   repo: string,
   paths: string[],
   access: GithubRepositoryAccess,
+  startedAt: number = Date.now(),
 ): Promise<ImportResult> {
-  const deadline = Date.now() + IMPORT_DEADLINE_MS;
+  const deadline = startedAt + IMPORT_DEADLINE_MS;
+  const checkDeadline = (): void => {
+    if (Date.now() > deadline) {
+      throw new DiscoveryError(
+        `Reading the selected skills from GitHub took longer than ${IMPORT_DEADLINE_MS / 60_000} minutes, so nothing was imported. Select fewer skills and try again.`,
+        "too_large",
+      );
+    }
+  };
   const uniquePaths = [...new Set(paths)];
   if (uniquePaths.length > MAX_IMPORT_PATHS) {
     throw new DiscoveryError(
@@ -266,19 +277,15 @@ export async function importSkills(
       "too_large",
     );
   }
+  checkDeadline();
   const sha = await resolveRepoHeadSha(repo, access);
   const fetched: Array<{ path: string; file: FetchedSkillFile | null }> = [];
   let bytesRead = 0;
   for (const path of uniquePaths) {
+    // No read starts after the deadline, and no write follows one that ended after it.
+    checkDeadline();
     const file = await fetchSkillFileAtCommit(repo, path, sha, access);
-    // Checked after each read: no write follows a read that ended past the
-    // deadline, and no read starts after it.
-    if (Date.now() > deadline) {
-      throw new DiscoveryError(
-        `Reading the selected skills from GitHub took longer than ${IMPORT_DEADLINE_MS / 60_000} minutes, so nothing was imported. Select fewer skills and try again.`,
-        "too_large",
-      );
-    }
+    checkDeadline();
     bytesRead += file?.sizeBytes ?? 0;
     if (bytesRead > MAX_IMPORT_BYTES) {
       throw new DiscoveryError(

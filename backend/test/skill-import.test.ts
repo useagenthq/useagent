@@ -34,7 +34,9 @@ let fixture: Fixture;
 const visibilityRequests: string[] = [];
 const githubRequests: Array<{ path: string; authorization: string | null }> = [];
 const cloneTokens: Array<string | null> = [];
-/** Runs on every contents read; the deadline test uses it to advance a fake clock. */
+/** Run on every visibility check and contents read; the deadline tests use them
+ *  to advance a fake clock. */
+let onVisibilityRead: () => void = () => {};
 let onContentsRead: () => void = () => {};
 /** GitHub's current name for pub/old; the rename test changes it. */
 let pubOldFullName = "pub/old";
@@ -117,6 +119,7 @@ function installGithubMock(): void {
     const repository = /^\/repos\/([^/]+\/[^/]+)$/.exec(p)?.[1];
     if (repository) {
       visibilityRequests.push(repository);
+      onVisibilityRead();
       if (repository === "pub/skills") {
         return json200({ full_name: "Pub/Skills", private: false, visibility: "public", size: 12 });
       }
@@ -250,6 +253,7 @@ beforeEach(() => {
   visibilityRequests.length = 0;
   githubRequests.length = 0;
   cloneTokens.length = 0;
+  onVisibilityRead = () => {};
   onContentsRead = () => {};
   pubOldFullName = "pub/old";
 });
@@ -655,28 +659,37 @@ describe("POST /api/skills/import bounds", () => {
     expect(await importedNames()).not.toContain("BytesCapSmall");
   });
 
-  /** Advance Date.now by `stepMs` on every GitHub contents read while `run` runs. */
-  const withReadClock = async <T>(stepMs: number, run: () => Promise<T>): Promise<T> => {
+  /** Advance Date.now on every GitHub visibility check and contents read while
+   *  `run` runs; returns its result and the simulated time it took. */
+  const withGithubClock = async <T>(
+    steps: { visibilityMs?: number; readMs: number },
+    run: () => Promise<T>,
+  ): Promise<{ result: T; elapsedMs: number }> => {
     const realNow = Date.now;
     let offsetMs = 0;
     Date.now = () => realNow() + offsetMs;
+    onVisibilityRead = () => {
+      offsetMs += steps.visibilityMs ?? 0;
+    };
     onContentsRead = () => {
-      offsetMs += stepMs;
+      offsetMs += steps.readMs;
     };
     try {
-      return await run();
+      return { result: await run(), elapsedMs: offsetMs };
     } finally {
       Date.now = realNow;
     }
   };
+  const deadlineMessage =
+    "Reading the selected skills from GitHub took longer than 3.5 minutes, so nothing was imported. Select fewer skills and try again.";
 
   test("a read that ends past the deadline imports nothing", async () => {
     const paths = ["a", "b"].map((name) => `skills/deadline-${name}/SKILL.md`);
     fixture.files = Object.fromEntries(
       paths.map((path, index) => [path, { text: canonicalDoc(`DeadlineSkill${index}`, "slow") }]),
     );
-    // Each read takes 150 s on this clock: the second ends at 300 s, past 4 minutes.
-    const imported = await withReadClock(150_000, () =>
+    // Each read takes 150 s on this clock: the second ends at 300 s, past 3.5 minutes.
+    const { result: imported } = await withGithubClock({ readMs: 150_000 }, () =>
       json<any>(`/api/skills/import`, {
         method: "POST",
         cookies: A.cookies,
@@ -685,16 +698,32 @@ describe("POST /api/skills/import bounds", () => {
     );
 
     expect(imported.status).toBe(413);
-    expect(imported.body.error).toBe(
-      "Reading the selected skills from GitHub took longer than 4 minutes, so nothing was imported. Select fewer skills and try again.",
-    );
+    expect(imported.body.error).toBe(deadlineMessage);
     expect(contentsReads()).toHaveLength(2);
     expect((await importedNames()).filter((name) => name.startsWith("DeadlineSkill"))).toEqual([]);
   });
 
+  test("the deadline counts from the request, so a slow one is refused well inside 255 s", async () => {
+    const paths = Array.from({ length: 40 }, (_, index) => `skills/slow-read-${index}/SKILL.md`);
+    // The visibility check and every read take 7.9 s, just under their 8 s timeout.
+    const { result: imported, elapsedMs } = await withGithubClock(
+      { visibilityMs: 7_900, readMs: 7_900 },
+      () =>
+        json<any>(`/api/skills/import`, {
+          method: "POST",
+          cookies: A.cookies,
+          body: { repo: "pub/skills", paths },
+        }),
+    );
+
+    expect(imported.status).toBe(413);
+    expect(imported.body.error).toBe(deadlineMessage);
+    expect(elapsedMs).toBeLessThanOrEqual(240_000);
+  });
+
   test("542 reads at 350 ms each finish inside the deadline", async () => {
     const paths = Array.from({ length: 542 }, (_, index) => `skills/large-repo-${index}/SKILL.md`);
-    const imported = await withReadClock(350, () =>
+    const { result: imported } = await withGithubClock({ readMs: 350 }, () =>
       json<any>(`/api/skills/import`, {
         method: "POST",
         cookies: A.cookies,

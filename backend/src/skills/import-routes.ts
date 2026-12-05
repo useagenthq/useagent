@@ -120,6 +120,8 @@ skillImportRoutes.get("/scan", async (c) => {
 // current HEAD and create/update the corresponding org skill (unchanged is a
 // no-op). Returns a per-path outcome.
 skillImportRoutes.post("/", async (c) => {
+  // The import deadline counts from here, so the access check counts too.
+  const startedAt = Date.now();
   let body: Record<string, unknown>;
   try {
     body = (await c.req.json()) as Record<string, unknown>;
@@ -149,7 +151,9 @@ skillImportRoutes.post("/", async (c) => {
   }
 
   try {
-    return c.json(await importSkills(c.get("orgId"), resolved.repo, paths, resolved.access));
+    return c.json(
+      await importSkills(c.get("orgId"), resolved.repo, paths, resolved.access, startedAt),
+    );
   } catch (e) {
     if (e instanceof DiscoveryError) return c.json({ error: e.message }, discoveryErrorStatus(e));
     throw e;

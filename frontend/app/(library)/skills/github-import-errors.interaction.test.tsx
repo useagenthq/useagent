@@ -312,7 +312,7 @@ describe("GithubImportSection failures", () => {
         truncated: false,
       });
     const message =
-      "Reading the selected skills from GitHub took longer than 4 minutes, so nothing was imported. Select fewer skills and try again.";
+      "Reading the selected skills from GitHub took longer than 3.5 minutes, so nothing was imported. Select fewer skills and try again.";
     importResponse = () => Response.json({ error: message }, { status: 413 });
     await chooseRepo();
     await click(button("Scan repository", container ?? document.body));
