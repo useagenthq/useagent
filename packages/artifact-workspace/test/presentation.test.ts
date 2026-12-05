@@ -3,6 +3,7 @@ import {
   coerceDeck,
   coercePresentationState,
   DEFAULT_DECK_THEME,
+  deckBlockFontSize,
   deckToSlides,
   isArtifactWorkpieceState,
   migrateSlidesToDeck,
@@ -165,6 +166,12 @@ describe("deck render helpers", () => {
     expect(resolveSlideBackground(deck, { ...deck.slides[0]!, background: override })).toEqual(
       override,
     );
+  });
+
+  test("uses shared default block font sizes while preserving an explicit size", () => {
+    expect(deckBlockFontSize({ type: "heading" })).toBe(96);
+    expect(deckBlockFontSize({ type: "text" })).toBe(44);
+    expect(deckBlockFontSize({ type: "heading", style: { fontSize: 72 } })).toBe(72);
   });
 });
 

@@ -5,6 +5,7 @@ import PptxGenJS from "pptxgenjs";
 import {
   DECK_REFERENCE_HEIGHT,
   DEFAULT_DECK_THEME,
+  deckBlockFontSize,
   PRESENTATION_SCHEMA_VERSION,
   resolveBlockColor,
   resolveSlideBackground,
@@ -105,7 +106,7 @@ function addDeckBlock(
     w,
     h,
     fontFace: "Arial",
-    fontSize: Math.max(1, Math.round((block.style?.fontSize ?? 40) * PPTX_PT_PER_REF_PX * 10) / 10),
+    fontSize: Math.max(1, Math.round(deckBlockFontSize(block) * PPTX_PT_PER_REF_PX * 10) / 10),
     color: pptxColor(resolveBlockColor(block, theme).replace(/^#/, ""), "FFFFFF"),
     bold: block.style?.bold ?? block.type === "heading",
     italic: block.style?.italic ?? false,
