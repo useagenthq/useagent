@@ -530,7 +530,7 @@ export function NewTaskComposer({
   });
   const readyForQuickAsk = quickAskReady({
     engineConfigLoaded: engineConfig.loaded,
-    keysKnown: startFree.known,
+    keysKnown: onMachine || startFree.known,
     freeModelSettled,
     bridgeStateSet,
     runLocationSettled: bridge === null || runLocation !== null,

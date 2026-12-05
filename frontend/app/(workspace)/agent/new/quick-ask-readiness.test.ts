@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import {
   quickAskReady,
   quickAskSelectionSettled,
@@ -29,6 +30,12 @@ describe("quick ask composer readiness", () => {
     for (const condition of Object.keys(ready) as Array<keyof QuickAskReadyState>) {
       expect(quickAskReady({ ...ready, [condition]: false }), condition).toBe(false);
     }
+  });
+
+  test("a Local run never waits on the cloud key reads", () => {
+    // The composer owns a router and a capability catalog, so its wiring is read, not rendered.
+    const composer = readFileSync(new URL("./new-task-composer.tsx", import.meta.url), "utf8");
+    expect(composer).toContain("keysKnown: onMachine || startFree.known,");
   });
 
   test("takes valid text once through an available bridge method", async () => {
