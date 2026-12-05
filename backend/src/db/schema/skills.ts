@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  bigint,
   integer,
   jsonb,
   pgTable,
@@ -47,11 +48,13 @@ export const skills = pgTable(
     sections: jsonb("sections").$type<SkillSections>().notNull(),
     currentVersion: integer("current_version").notNull().default(1),
     // Provenance for a skill imported from a GitHub repo (multi-repo). Null for
-    // hand-authored skills. (org_id, source_repo, source_path) is the import
-    // identity — a re-import that finds changed content appends a revision and
-    // advances `source_sha` to the commit the new content was read at; unchanged
-    // content is a no-op. See src/github/discovery.ts + src/skills/import.ts.
+    // hand-authored skills. GitHub's numeric repository id is the identity when
+    // known; source_repo remains the first-import name and the legacy key for
+    // rows that have not learned an id yet. A re-import that finds changed
+    // content appends a revision and advances source_sha; unchanged content is
+    // a no-op. See src/github/discovery.ts + src/skills/import.ts.
     sourceRepo: text("source_repo"),
+    sourceRepoId: bigint("source_repo_id", { mode: "number" }),
     sourcePath: text("source_path"),
     sourceSha: text("source_sha"),
     usageCount: integer("usage_count").notNull().default(0),

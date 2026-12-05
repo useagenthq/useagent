@@ -24,6 +24,7 @@ describe("publicRepoInfo", () => {
     ) => {
       authorizations.push(new Headers(init?.headers).get("authorization"));
       return Response.json({
+        id: 101,
         full_name: "Pub/Skills",
         private: false,
         visibility: "public",
@@ -32,6 +33,7 @@ describe("publicRepoInfo", () => {
     }) as unknown as typeof fetch;
 
     expect(await publicRepoInfo("pub/skills", access)).toEqual({
+      id: 101,
       fullName: "Pub/Skills",
       sizeKb: 12,
     });
@@ -40,19 +42,30 @@ describe("publicRepoInfo", () => {
 
   test("rejects a repository when visibility is absent", async () => {
     globalThis.fetch = (async () =>
-      Response.json({ full_name: "pub/skills", private: false })) as unknown as typeof fetch;
+      Response.json({ id: 101, full_name: "pub/skills", private: false })) as unknown as typeof fetch;
     expect(await publicRepoInfo("pub/skills", access)).toBeNull();
   });
 
   test("rejects a private repository", async () => {
     globalThis.fetch = (async () =>
-      Response.json({ full_name: "acme/hidden", private: true })) as unknown as typeof fetch;
+      Response.json({ id: 102, full_name: "acme/hidden", private: true })) as unknown as typeof fetch;
+    expect(await publicRepoInfo("acme/hidden", access)).toBeNull();
+  });
+
+  test("rejects a private repository without requiring an id", async () => {
+    globalThis.fetch = (async () =>
+      Response.json({
+        full_name: "acme/hidden",
+        private: true,
+        visibility: "private",
+      })) as unknown as typeof fetch;
     expect(await publicRepoInfo("acme/hidden", access)).toBeNull();
   });
 
   test("rejects an internal repository", async () => {
     globalThis.fetch = (async () =>
       Response.json({
+        id: 103,
         full_name: "acme/internal",
         private: false,
         visibility: "internal",
@@ -92,7 +105,7 @@ describe("publicRepoInfo", () => {
 
   test("throws upstream when a successful response has no canonical full name", async () => {
     globalThis.fetch = (async () =>
-      Response.json({ private: false, visibility: "public" })) as unknown as typeof fetch;
+      Response.json({ id: 104, private: false, visibility: "public" })) as unknown as typeof fetch;
     await expect(publicRepoInfo("pub/no-name", access)).rejects.toMatchObject({
       kind: "upstream",
     });
@@ -101,12 +114,42 @@ describe("publicRepoInfo", () => {
   test("throws upstream when the canonical full name is invalid", async () => {
     globalThis.fetch = (async () =>
       Response.json({
+        id: 105,
         full_name: "not-a-repo",
         private: false,
         visibility: "public",
       })) as unknown as typeof fetch;
     await expect(publicRepoInfo("pub/bad-name", access)).rejects.toMatchObject({
       kind: "upstream",
+    });
+  });
+
+  test("throws upstream when a successful response has no repository id", async () => {
+    globalThis.fetch = (async () =>
+      Response.json({
+        full_name: "pub/no-id",
+        private: false,
+        visibility: "public",
+        size: 12,
+      })) as unknown as typeof fetch;
+    await expect(publicRepoInfo("pub/no-id", access)).rejects.toMatchObject({
+      kind: "upstream",
+      message: "GitHub repository visibility read returned an unreadable response for pub/no-id",
+    });
+  });
+
+  test("throws upstream when a successful response has a non-integer repository id", async () => {
+    globalThis.fetch = (async () =>
+      Response.json({
+        id: 101.5,
+        full_name: "pub/bad-id",
+        private: false,
+        visibility: "public",
+        size: 12,
+      })) as unknown as typeof fetch;
+    await expect(publicRepoInfo("pub/bad-id", access)).rejects.toMatchObject({
+      kind: "upstream",
+      message: "GitHub repository visibility read returned an unreadable response for pub/bad-id",
     });
   });
 

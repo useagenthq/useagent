@@ -30,7 +30,7 @@ export interface SkillCandidate {
   name: string;
   description: string;
   sizeBytes: number;
-  /** A skill with this (source_repo, source_path) already exists in the org. */
+  /** A skill with this repository identity and source_path exists in the org. */
   alreadyImported: boolean;
 }
 
@@ -218,11 +218,12 @@ export function deriveFallbackName(path: string, repo: string): string {
 export async function scanSkillCandidates(
   orgId: string,
   repo: string,
+  sourceRepoId: number | null,
   access: GithubRepositoryAccess,
 ): Promise<ScanResult> {
   const [discovered, importedPaths] = await Promise.all([
     discoverSkillFiles(repo, access),
-    listImportedPaths(orgId, repo),
+    listImportedPaths(orgId, repo, sourceRepoId),
   ]);
 
   const candidates: SkillCandidate[] = [];
@@ -257,6 +258,7 @@ export async function scanSkillCandidates(
 export async function importSkills(
   orgId: string,
   repo: string,
+  sourceRepoId: number | null,
   paths: string[],
   access: GithubRepositoryAccess,
   startedAt: number = Date.now(),
@@ -310,6 +312,7 @@ export async function importSkills(
     const outcome = await importSkillFromSource({
       orgId,
       sourceRepo: repo,
+      sourceRepoId,
       sourcePath: path,
       commitSha: sha,
       content,

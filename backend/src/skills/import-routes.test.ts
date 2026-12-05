@@ -24,12 +24,13 @@ describe("resolveUnlistedImportAccess", () => {
       async (repo, access) => {
         calls.push(`public:${repo}:${String(access.token)}`);
         expect(access).toBe(orgAccess);
-        return { fullName: "Pub/Skills", sizeKb: 12 };
+        return { id: 101, fullName: "Pub/Skills", sizeKb: 12 };
       },
     );
 
     expect(calls).toEqual(["resolve:org-1", "public:pub/skills:ghp_org_secret"]);
     expect(result?.repo).toBe("Pub/Skills");
+    expect(result?.repoId).toBe(101);
     expect(result?.access).toBe(orgAccess);
     expect(orgAccess.token).toBe("ghp_org_secret");
   });
@@ -66,14 +67,14 @@ describe("resolveUnlistedImportAccess", () => {
       source: "pat",
       connectionId: null,
     };
-    const resolvePublicRepo = async () => ({ fullName: "pub/huge", sizeKb: 2_000_000 });
+    const resolvePublicRepo = async () => ({ id: 102, fullName: "pub/huge", sizeKb: 2_000_000 });
     const imported = await resolveUnlistedImportAccess(
       "pub/huge",
       "org-1",
       async () => access,
       resolvePublicRepo,
     );
-    expect(imported).toEqual({ access, repo: "pub/huge" });
+    expect(imported).toEqual({ access, repo: "pub/huge", repoId: 102 });
 
     await expect(
       resolveUnlistedImportAccess(
@@ -101,10 +102,10 @@ describe("resolveUnlistedImportAccess", () => {
       "pub/limit",
       "org-1",
       async () => access,
-      async () => ({ fullName: "pub/limit", sizeKb: MAX_PUBLIC_SCAN_REPO_KB }),
+      async () => ({ id: 103, fullName: "pub/limit", sizeKb: MAX_PUBLIC_SCAN_REPO_KB }),
       true,
     );
-    expect(result).toEqual({ access, repo: "pub/limit" });
+    expect(result).toEqual({ access, repo: "pub/limit", repoId: 103 });
   });
 
   test("returns forbidden for a GitHub connection error", async () => {

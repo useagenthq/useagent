@@ -147,6 +147,7 @@ async function ghGet(url: string, token: string | null): Promise<Response> {
 /** Return GitHub's canonical full name when a repository is publicly visible.
  * Private, internal, and missing repositories fail closed. */
 export interface PublicRepoInfo {
+  id: number;
   fullName: string;
   sizeKb: number;
 }
@@ -188,6 +189,7 @@ export async function publicRepoInfo(
     );
   }
   const repoInfo = body as {
+    id?: unknown;
     full_name?: unknown;
     private?: unknown;
     visibility?: unknown;
@@ -200,13 +202,56 @@ export async function publicRepoInfo(
     );
   }
   if (repoInfo.private !== false || repoInfo.visibility !== "public") return null;
+  if (!Number.isSafeInteger(repoInfo.id) || (repoInfo.id as number) <= 0) {
+    throw new DiscoveryError(
+      `GitHub repository visibility read returned an unreadable response for ${repo}`,
+      "upstream",
+    );
+  }
   if (typeof repoInfo.size !== "number" || !Number.isFinite(repoInfo.size) || repoInfo.size < 0) {
     throw new DiscoveryError(
       `GitHub repository visibility read returned an unreadable response for ${repo}`,
       "upstream",
     );
   }
-  return { fullName: repoInfo.full_name, sizeKb: repoInfo.size };
+  return { id: repoInfo.id as number, fullName: repoInfo.full_name, sizeKb: repoInfo.size };
+}
+
+/** Resolve GitHub's stable numeric identity for a repository name. GitHub
+ * follows renamed repository names, so the returned id also covers old names. */
+export async function repositoryIdByName(
+  repo: string,
+  access: GithubRepositoryAccess,
+): Promise<number | null> {
+  const ref = parseRepoRef(repo);
+  if (!ref) throw new DiscoveryError(`invalid repo ref "${repo}"`, "bad_request");
+
+  const res = await ghGet(`${GITHUB_API}/repos/${ref.owner}/${ref.name}`, access.token);
+  if (res.status === 404) return null;
+  if (!res.ok || res.status !== 200) {
+    throw new DiscoveryError(
+      `GitHub repository identity read failed for ${repo}: HTTP ${res.status}`,
+      "upstream",
+    );
+  }
+  let body: unknown;
+  try {
+    body = await res.json();
+  } catch {
+    throw new DiscoveryError(
+      `GitHub repository identity read returned an unreadable response for ${repo}`,
+      "upstream",
+    );
+  }
+  const id =
+    typeof body === "object" && body !== null ? (body as { id?: unknown }).id : undefined;
+  if (!Number.isSafeInteger(id) || (id as number) <= 0) {
+    throw new DiscoveryError(
+      `GitHub repository identity read returned an unreadable response for ${repo}`,
+      "upstream",
+    );
+  }
+  return id as number;
 }
 
 /** Read only regular SKILL.md files from a cloned repository. */

@@ -380,10 +380,9 @@ export async function listReposWithAccess(
     nextCursor: _nextCursor,
     ...listing
   } = await listGithubCatalogWithAuth(access.orgId, access, null, MAX_PAGES);
-  return {
-    ...listing,
-    repos: listing.repos.map(({ external_id: _externalId, ...repo }) => repo),
-  };
+  // Internal background callers keep the stable provider id. The public repos
+  // route goes through listRepos below, which deliberately strips it.
+  return listing;
 }
 
 export async function listRepos(orgId: string): Promise<RepoListing> {
@@ -712,10 +711,27 @@ export async function isKnownRepo(
   fullName: string,
   orgId: string,
 ): Promise<boolean> {
-  if (!isValidRepoRef(fullName)) return false;
-  const listing = await listRepos(orgId);
-  if (!listing.configured) return false;
-  return listing.repos.some((r) => r.full_name === fullName);
+  return (await getKnownRepo(fullName, orgId)) !== null;
+}
+
+/** Return a listed repository with its internal provider identity intact. */
+export async function getKnownRepo(
+  fullName: string,
+  orgId: string,
+  loadListing: (orgId: string) => Promise<Pick<GithubCatalogListing, "configured" | "repos">> =
+    listGithubCatalog,
+): Promise<RepoInfo | null> {
+  if (!isValidRepoRef(fullName)) return null;
+  const listing = await loadListing(orgId);
+  if (!listing.configured) return null;
+  return listing.repos.find((r) => r.full_name === fullName) ?? null;
+}
+
+/** GitHub ids are positive safe integers; older listings may not carry one. */
+export function repoNumericId(repo: Pick<RepoInfo, "external_id">): number | null {
+  if (!repo.external_id || !/^[1-9]\d*$/.test(repo.external_id)) return null;
+  const id = Number(repo.external_id);
+  return Number.isSafeInteger(id) ? id : null;
 }
 
 /**

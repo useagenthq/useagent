@@ -2,6 +2,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "b
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { and, eq } from "drizzle-orm";
+import { db } from "../src/db/client";
+import { skills } from "../src/db/schema";
 import { clearRepoCache } from "../src/github/repos";
 import { createOrgSession, json, type OrgSession } from "./helpers";
 
@@ -40,6 +43,8 @@ let onVisibilityRead: () => void = () => {};
 let onContentsRead: () => void = () => {};
 /** GitHub's current name for pub/old; the rename test changes it. */
 let pubOldFullName = "pub/old";
+/** The provider id behind a reused full name changes in the collision test. */
+let reusedRepoId = 301;
 
 function canonicalDoc(name: string, description: string): string {
   return `---
@@ -102,12 +107,14 @@ function installGithubMock(): void {
 
     if (p === "/user/repos") {
       return json200([
-        "acme/tools",
-        "acme/skip",
-        "acme/idem",
-        "acme/protected",
-        "iso/repo",
-      ].map((fullName) => ({
+        { id: 401, fullName: "acme/tools" },
+        { id: 402, fullName: "acme/skip" },
+        { id: 403, fullName: "acme/idem" },
+        { id: 404, fullName: "acme/protected" },
+        { id: 405, fullName: "iso/repo" },
+        { fullName: "acme/no-id" },
+      ].map(({ id, fullName }) => ({
+        ...(id === undefined ? {} : { id }),
         full_name: fullName,
         name: fullName.split("/")[1],
         private: true,
@@ -121,19 +128,26 @@ function installGithubMock(): void {
       visibilityRequests.push(repository);
       onVisibilityRead();
       if (repository === "pub/skills") {
-        return json200({ full_name: "Pub/Skills", private: false, visibility: "public", size: 12 });
+        return json200({ id: 101, full_name: "Pub/Skills", private: false, visibility: "public", size: 12 });
+      }
+      if (repository === "pub/renamed-skills") {
+        return json200({ id: 101, full_name: "pub/renamed-skills", private: false, visibility: "public", size: 12 });
       }
       if (repository === "pub/changed") {
-        return json200({ full_name: "pub/changed", private: false, visibility: "public", size: 12 });
+        return json200({ id: 102, full_name: "pub/changed", private: false, visibility: "public", size: 12 });
       }
-      if (repository === "pub/old") {
-        return json200({ full_name: pubOldFullName, private: false, visibility: "public", size: 12 });
+      if (repository === "pub/old" || repository === "pub/new") {
+        return json200({ id: 201, full_name: pubOldFullName, private: false, visibility: "public", size: 12 });
+      }
+      if (repository === "pub/reused-name") {
+        return json200({ id: reusedRepoId, full_name: "pub/reused-name", private: false, visibility: "public", size: 12 });
       }
       if (repository === "pub/novis") {
-        return json200({ full_name: "pub/novis", private: false });
+        return json200({ id: 103, full_name: "pub/novis", private: false });
       }
       if (repository === "acme/hidden") {
         return json200({
+          id: 104,
           full_name: "acme/hidden",
           private: true,
           visibility: "private",
@@ -153,6 +167,7 @@ function installGithubMock(): void {
       }
       if (repository === "pub/huge") {
         return json200({
+          id: 105,
           full_name: "pub/huge",
           private: false,
           visibility: "public",
@@ -160,7 +175,7 @@ function installGithubMock(): void {
         });
       }
       if (repository === "pub/unreadable") {
-        return json200({ private: false, visibility: "public" });
+        return json200({ id: 106, private: false, visibility: "public" });
       }
       return new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
     }
@@ -256,6 +271,7 @@ beforeEach(() => {
   onVisibilityRead = () => {};
   onContentsRead = () => {};
   pubOldFullName = "pub/old";
+  reusedRepoId = 301;
 });
 
 const DEPLOY = ".claude/skills/deploy/SKILL.md";
@@ -386,6 +402,169 @@ describe("GET /api/skills/import/scan", () => {
       cookies: A.cookies,
     });
     expect(list.body.skills.filter((skill) => skill.name === "RenamedSkill")).toHaveLength(1);
+  });
+
+  test("a renamed public repository updates the same skill and scan recognizes it", async () => {
+    const path = "skills/id-rename/SKILL.md";
+    fixture = {
+      defaultBranch: "main",
+      commitSha: "sha-id-rename-1",
+      files: { [path]: { text: canonicalDoc("IdRenameSkill", "before rename") } },
+      scanPaths: [path],
+    };
+    expect(fixture.files[path]).toBeDefined();
+
+    const first = await json<any>(`/api/skills/import`, {
+      method: "POST",
+      cookies: A.cookies,
+      body: { repo: "pub/skills", paths: [path] },
+    });
+    expect(first.status).toBe(200);
+    expect(first.body.results[0].action).toBe("created");
+    expect(first.body.results[0].skillId).toBeString();
+
+    fixture.commitSha = "sha-id-rename-2";
+    fixture.files[path]!.text = canonicalDoc("IdRenameSkill", "after rename");
+    const renamed = await json<any>(`/api/skills/import`, {
+      method: "POST",
+      cookies: A.cookies,
+      body: { repo: "pub/renamed-skills", paths: [path] },
+    });
+    expect(renamed.status).toBe(200);
+    expect(renamed.body.results[0].action).toBe("updated");
+    expect(renamed.body.results[0].skillId).toBe(first.body.results[0].skillId);
+
+    const rows = await db
+      .select({ id: skills.id, sourceRepo: skills.sourceRepo, sourceRepoId: skills.sourceRepoId })
+      .from(skills)
+      .where(and(eq(skills.orgId, A.orgId), eq(skills.sourcePath, path)));
+    expect(rows).toEqual([
+      { id: first.body.results[0].skillId, sourceRepo: "Pub/Skills", sourceRepoId: 101 },
+    ]);
+
+    const scan = await json<any>(`/api/skills/import/scan?repo=pub/renamed-skills`, {
+      cookies: A.cookies,
+    });
+    expect(scan.status).toBe(200);
+    expect(scan.body.candidates.find((candidate: any) => candidate.path === path)).toEqual(
+      expect.objectContaining({ path, alreadyImported: true }),
+    );
+  });
+
+  test("a legacy name-keyed row learns the id and then follows a rename", async () => {
+    const path = "skills/legacy-adoption/SKILL.md";
+    fixture = {
+      defaultBranch: "main",
+      commitSha: "sha-legacy-adopt-1",
+      files: { [path]: { text: canonicalDoc("LegacyAdoptionSkill", "legacy content") } },
+      scanPaths: [path],
+    };
+    expect(fixture.files[path]).toBeDefined();
+
+    const first = await json<any>(`/api/skills/import`, {
+      method: "POST",
+      cookies: A.cookies,
+      body: { repo: "pub/old", paths: [path] },
+    });
+    expect(first.body.results[0].action).toBe("created");
+    const skillId = first.body.results[0].skillId as string;
+    await db.update(skills).set({ sourceRepoId: null }).where(eq(skills.id, skillId));
+
+    const adopted = await json<any>(`/api/skills/import`, {
+      method: "POST",
+      cookies: A.cookies,
+      body: { repo: "pub/old", paths: [path] },
+    });
+    expect(adopted.body.results[0]).toEqual(
+      expect.objectContaining({ action: "unchanged", skillId }),
+    );
+    const [adoptedRow] = await db
+      .select({ sourceRepo: skills.sourceRepo, sourceRepoId: skills.sourceRepoId })
+      .from(skills)
+      .where(eq(skills.id, skillId));
+    expect(adoptedRow).toEqual({ sourceRepo: "pub/old", sourceRepoId: 201 });
+
+    pubOldFullName = "pub/new";
+    fixture.commitSha = "sha-legacy-adopt-2";
+    fixture.files[path]!.text = canonicalDoc("LegacyAdoptionSkill", "renamed content");
+    const renamed = await json<any>(`/api/skills/import`, {
+      method: "POST",
+      cookies: A.cookies,
+      body: { repo: "pub/new", paths: [path] },
+    });
+    expect(renamed.body.results[0]).toEqual(
+      expect.objectContaining({ action: "updated", skillId }),
+    );
+  });
+
+  test("a reused repository name does not match a row with a different stored id", async () => {
+    const path = "skills/reused-name/SKILL.md";
+    fixture = {
+      defaultBranch: "main",
+      commitSha: "sha-reused-1",
+      files: { [path]: { text: canonicalDoc("ReusedNameSkill", "first repository") } },
+      scanPaths: [path],
+    };
+    expect(fixture.files[path]).toBeDefined();
+
+    const first = await json<any>(`/api/skills/import`, {
+      method: "POST",
+      cookies: A.cookies,
+      body: { repo: "pub/reused-name", paths: [path] },
+    });
+    expect(first.body.results[0].action).toBe("created");
+
+    reusedRepoId = 302;
+    fixture.commitSha = "sha-reused-2";
+    fixture.files[path]!.text = canonicalDoc("ReusedNameSkill", "second repository");
+    const second = await json<any>(`/api/skills/import`, {
+      method: "POST",
+      cookies: A.cookies,
+      body: { repo: "pub/reused-name", paths: [path] },
+    });
+    expect(second.body.results[0].action).toBe("created");
+    expect(second.body.results[0].skillId).not.toBe(first.body.results[0].skillId);
+
+    const rows = await db
+      .select({ id: skills.id, sourceRepoId: skills.sourceRepoId })
+      .from(skills)
+      .where(and(eq(skills.orgId, A.orgId), eq(skills.sourcePath, path)))
+      .orderBy(skills.sourceRepoId);
+    expect(rows).toEqual([
+      { id: first.body.results[0].skillId, sourceRepoId: 301 },
+      { id: second.body.results[0].skillId, sourceRepoId: 302 },
+    ]);
+  });
+
+  test("a listed repository without an external id keeps name-keyed behavior", async () => {
+    const path = "skills/listed-no-id/SKILL.md";
+    fixture = {
+      defaultBranch: "main",
+      commitSha: "sha-listed-no-id",
+      files: { [path]: { text: canonicalDoc("ListedNoIdSkill", "legacy listing") } },
+      scanPaths: [path],
+    };
+    expect(fixture.files[path]).toBeDefined();
+
+    const first = await json<any>(`/api/skills/import`, {
+      method: "POST",
+      cookies: A.cookies,
+      body: { repo: "acme/no-id", paths: [path] },
+    });
+    const second = await json<any>(`/api/skills/import`, {
+      method: "POST",
+      cookies: A.cookies,
+      body: { repo: "acme/no-id", paths: [path] },
+    });
+    expect(first.body.results[0].action).toBe("created");
+    expect(second.body.results[0]).toEqual(
+      expect.objectContaining({ action: "unchanged", skillId: first.body.results[0].skillId }),
+    );
+    const [row] = await db
+      .select({ sourceRepoId: skills.sourceRepoId })
+      .from(skills)
+      .where(eq(skills.id, first.body.results[0].skillId));
+    expect(row).toEqual({ sourceRepoId: null });
   });
 
   test("a repository without explicit public visibility is forbidden", async () => {

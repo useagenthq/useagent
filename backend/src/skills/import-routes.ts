@@ -11,7 +11,7 @@ import {
   parseRepoRef,
   publicRepoInfo,
 } from "../github/discovery";
-import { isKnownRepo } from "../github/repos";
+import { getKnownRepo, repoNumericId } from "../github/repos";
 import type { AppEnv } from "../http";
 import { orgScope } from "../middleware/org";
 import { errorMessage } from "../util/error-message";
@@ -49,7 +49,7 @@ export async function resolveUnlistedImportAccess(
     access: GithubRepositoryAccess,
   ) => Promise<PublicRepoInfo | null> = publicRepoInfo,
   enforceScanSizeLimit = false,
-): Promise<{ access: GithubRepositoryAccess; repo: string } | null> {
+): Promise<{ access: GithubRepositoryAccess; repo: string; repoId: number } | null> {
   let access: GithubRepositoryAccess;
   try {
     access = await resolveAccess(orgId);
@@ -69,7 +69,7 @@ export async function resolveUnlistedImportAccess(
       "too_large",
     );
   }
-  return { access, repo: publicRepo.fullName };
+  return { access, repo: publicRepo.fullName, repoId: publicRepo.id };
 }
 
 /** Resolve the request's one org-scoped credential and admit either a listed
@@ -78,9 +78,15 @@ async function resolveImportAccess(
   repo: string,
   orgId: string,
   enforceScanSizeLimit = false,
-): Promise<{ access: GithubRepositoryAccess; repo: string } | null> {
-  const known = await isKnownRepo(repo, orgId);
-  if (known) return { access: await resolveGithubRepositoryAccess(orgId), repo };
+): Promise<{ access: GithubRepositoryAccess; repo: string; repoId: number | null } | null> {
+  const known = await getKnownRepo(repo, orgId);
+  if (known) {
+    return {
+      access: await resolveGithubRepositoryAccess(orgId),
+      repo,
+      repoId: repoNumericId(known),
+    };
+  }
 
   const resolved = await resolveUnlistedImportAccess(
     repo,
@@ -91,7 +97,7 @@ async function resolveImportAccess(
   );
   // GitHub's name keeps case variants together, but skills this org already
   // imported under the requested name stay keyed by it after a rename.
-  if (resolved && resolved.repo !== repo && (await listImportedPaths(orgId, repo)).size > 0) {
+  if (resolved && resolved.repo !== repo && (await listImportedPaths(orgId, repo, null)).size > 0) {
     return { ...resolved, repo };
   }
   return resolved;
@@ -109,7 +115,9 @@ skillImportRoutes.get("/scan", async (c) => {
     if (!resolved) {
       return c.json({ error: "repository is not available to this organization" }, 403);
     }
-    return c.json(await scanSkillCandidates(c.get("orgId"), resolved.repo, resolved.access));
+    return c.json(
+      await scanSkillCandidates(c.get("orgId"), resolved.repo, resolved.repoId, resolved.access),
+    );
   } catch (e) {
     if (e instanceof DiscoveryError) return c.json({ error: e.message }, discoveryErrorStatus(e));
     throw e;
@@ -139,7 +147,11 @@ skillImportRoutes.post("/", async (c) => {
   if (paths.length === 0) {
     return c.json({ error: "paths must be a non-empty array of file paths" }, 400);
   }
-  let resolved: { access: GithubRepositoryAccess; repo: string } | null;
+  let resolved: {
+    access: GithubRepositoryAccess;
+    repo: string;
+    repoId: number | null;
+  } | null;
   try {
     resolved = await resolveImportAccess(repo, c.get("orgId"));
   } catch (e) {
@@ -152,7 +164,14 @@ skillImportRoutes.post("/", async (c) => {
 
   try {
     return c.json(
-      await importSkills(c.get("orgId"), resolved.repo, paths, resolved.access, startedAt),
+      await importSkills(
+        c.get("orgId"),
+        resolved.repo,
+        resolved.repoId,
+        paths,
+        resolved.access,
+        startedAt,
+      ),
     );
   } catch (e) {
     if (e instanceof DiscoveryError) return c.json({ error: e.message }, discoveryErrorStatus(e));
