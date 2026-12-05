@@ -1,0 +1,549 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import {
+  AppRouterContext,
+  type AppRouterInstance,
+} from "next/dist/shared/lib/app-router-context.shared-runtime";
+import { parsePublicSkillRef } from "@/app/(library)/skills/public-repo-ref";
+
+if (typeof window === "undefined") GlobalRegistrator.register({ url: "http://localhost:3000/" });
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const { act, createElement } = await import("react");
+const { createRoot } = await import("react-dom/client");
+const { UseSkillClient } = await import("./use-skill-client");
+
+const originalFetch = globalThis.fetch;
+let container: HTMLElement;
+let root: ReturnType<typeof createRoot>;
+let replacements: string[];
+let importBodies: string[];
+let scanResponse: (repo: string) => Response | Promise<Response>;
+let importResponse: () => Response | Promise<Response>;
+
+const candidate = (path: string, name = "Review changes") => ({
+  path,
+  name,
+  description: "Review a change carefully.",
+  sizeBytes: 1536,
+  alreadyImported: false,
+});
+
+const scan = (...candidates: ReturnType<typeof candidate>[]) =>
+  Response.json({
+    repo: "acme/skills",
+    sha: "1234567890",
+    candidates,
+    skipped: [],
+    truncated: false,
+  });
+
+const scanWith = ({
+  repo = "acme/skills",
+  candidates = [],
+  skipped = [],
+  truncated = false,
+}: {
+  repo?: string;
+  candidates?: ReturnType<typeof candidate>[];
+  skipped?: { path: string; sizeBytes: number; reason: "too_large" }[];
+  truncated?: boolean;
+}) => Response.json({ repo, sha: "1234567890", candidates, skipped, truncated });
+
+const router = () =>
+  ({
+    replace(path: string) {
+      replacements.push(path);
+    },
+    push() {},
+    refresh() {},
+    back() {},
+    forward() {},
+    prefetch() {},
+  }) as unknown as AppRouterInstance;
+
+async function flush() {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
+async function render(skillRef: { repo: string; linkedPath: string[] | null } | null) {
+  await act(async () => {
+    root.render(
+      createElement(
+        AppRouterContext.Provider,
+        { value: router() },
+        createElement(UseSkillClient, {
+          skillRef,
+          navigation: { replace: (path) => replacements.push(path) },
+        }),
+      ),
+    );
+  });
+  await flush();
+}
+
+async function click(label: string) {
+  const element = Array.from(container.querySelectorAll<HTMLElement>("button, a, label")).find(
+    (item) => (item.textContent ?? "").includes(label),
+  );
+  if (!element) throw new Error(`no control labelled ${label}`);
+  await act(async () => {
+    element.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+  });
+  await flush();
+  return element;
+}
+
+beforeEach(() => {
+  replacements = [];
+  importBodies = [];
+  scanResponse = () => scan();
+  importResponse = () => new Response("unavailable", { status: 500 });
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input);
+    if (path.startsWith("/api/skills/import/scan?")) {
+      const repo = new URL(path, "http://localhost").searchParams.get("repo") ?? "";
+      return scanResponse(repo);
+    }
+    if (path === "/api/skills/import" && init?.method === "POST") {
+      importBodies.push(String(init.body));
+      return importResponse();
+    }
+    return new Response("not found", { status: 404 });
+  }) as typeof fetch;
+  container = document.createElement("div");
+  document.body.appendChild(container);
+  root = createRoot(container);
+});
+
+afterEach(async () => {
+  globalThis.fetch = originalFetch;
+  await act(async () => root.unmount());
+  container.remove();
+});
+
+describe("UseSkillClient", () => {
+  test("a folder link picks the exact folder candidate and shows its preview", async () => {
+    scanResponse = () =>
+      scan(candidate("skills/other/SKILL.md", "Other skill"), candidate("skills/review/skill.MD"));
+    await render({ repo: "acme/skills", linkedPath: ["main", "skills", "review"] });
+
+    expect(container.textContent).toContain("Review changes");
+    expect(container.textContent).toContain("skills/review/skill.MD");
+    expect(container.textContent).toContain("1.5 KB");
+    expect(container.textContent).toContain(
+      "Only SKILL.md is imported today. Bundled files are not included.",
+    );
+    expect(container.textContent).toContain("Imported from the default branch.");
+    expect(container.textContent).not.toContain("Other skill");
+  });
+
+  test("/tree/main/missing/skills/review does not resolve an unrelated folder suffix", async () => {
+    scanResponse = () =>
+      scan(candidate("skills/other/SKILL.md", "Other skill"), candidate("skills/review/SKILL.md"));
+    await render({
+      repo: "acme/skills",
+      linkedPath: ["main", "missing", "skills", "review"],
+    });
+
+    expect(container.textContent).toContain(
+      "No SKILL.md file found in missing/skills/review. Only the default branch is read.",
+    );
+    expect(container.textContent).not.toContain("Skill preview");
+    expect(container.textContent).not.toContain("Choose a skill");
+  });
+
+  test("/tree/release/1.0/skills/review treats release as the complete ref", async () => {
+    scanResponse = () => scan(candidate("skills/review/SKILL.md"));
+    await render({
+      repo: "acme/skills",
+      linkedPath: ["release", "1.0", "skills", "review"],
+    });
+
+    expect(container.textContent).toContain(
+      "No SKILL.md file found in 1.0/skills/review. Only the default branch is read.",
+    );
+    expect(container.textContent).not.toContain("Skill preview");
+    expect(container.textContent).not.toContain("Choose a skill");
+  });
+
+  test("a slash branch link reads the rest of the path as a default-branch folder", async () => {
+    scanResponse = () =>
+      scan(
+        candidate("1.0/skills/review/SKILL.md", "Collision skill"),
+        candidate("skills/review/SKILL.md", "Review skill"),
+      );
+    await render({
+      repo: "acme/skills",
+      linkedPath: ["release", "1.0", "skills", "review"],
+    });
+
+    expect(container.textContent).toContain("Collision skill");
+    expect(container.textContent).toContain("Imported from the default branch.");
+    expect(container.textContent).not.toContain("Review skill");
+  });
+
+  test("/tree/release/1.0 does not fall back to a root SKILL.md", async () => {
+    scanResponse = () => scan(candidate("SKILL.md", "Root skill"));
+    await render({ repo: "acme/skills", linkedPath: ["release", "1.0"] });
+
+    expect(container.textContent).toContain(
+      "No SKILL.md file found in 1.0. Only the default branch is read.",
+    );
+    expect(container.textContent).not.toContain("Root skill");
+  });
+
+  test("/blob/release/1.0/SKILL.md does not fall back to a root SKILL.md", async () => {
+    scanResponse = () => scan(candidate("SKILL.md", "Root skill"));
+    const skillRef = parsePublicSkillRef(
+      "https://github.com/acme/skills/blob/release/1.0/SKILL.md",
+    );
+    expect(skillRef).not.toBeNull();
+    if (!skillRef) throw new Error("expected a public skill reference");
+    await render(skillRef);
+
+    expect(container.textContent).toContain(
+      "No SKILL.md file found in 1.0. Only the default branch is read.",
+    );
+    expect(container.textContent).not.toContain("Root skill");
+  });
+
+  test("a linked folder containing several nested skills shows a chooser", async () => {
+    scanResponse = () =>
+      scan(
+        candidate("skills/a/SKILL.md", "Skill A"),
+        candidate("skills/b/SKILL.md", "Skill B"),
+        candidate("other/SKILL.md", "Other skill"),
+      );
+    await render({ repo: "acme/skills", linkedPath: ["main", "skills"] });
+
+    expect(container.textContent).toContain("Choose a skill");
+    expect(container.textContent).toContain(
+      "This folder contains several skills. Choose one to preview.",
+    );
+    expect(container.querySelectorAll("h1")).toHaveLength(1);
+    expect(container.textContent).toContain("Skill A (skills/a/SKILL.md)");
+    expect(container.textContent).toContain("Skill B (skills/b/SKILL.md)");
+    expect(container.textContent).not.toContain("Other skill");
+  });
+
+  test("an oversized linked SKILL.md says it exceeded the size cap", async () => {
+    scanResponse = () =>
+      scanWith({
+        candidates: [candidate("skills/review/nested/SKILL.md", "Nested skill")],
+        skipped: [
+          { path: "skills/review/SKILL.md", sizeBytes: 1_048_577, reason: "too_large" },
+        ],
+      });
+    await render({ repo: "acme/skills", linkedPath: ["main", "skills", "review"] });
+
+    expect(container.textContent).toContain(
+      "The SKILL.md file in skills/review was skipped for exceeding the size cap.",
+    );
+    expect(container.textContent).not.toContain("No SKILL.md file found");
+    expect(container.textContent).not.toContain("Nested skill");
+  });
+
+  test("a truncated scan says the linked skill may not have been listed", async () => {
+    scanResponse = () =>
+      scanWith({
+        candidates: [candidate("skills/review/examples/SKILL.md", "Nested skill")],
+        truncated: true,
+      });
+    await render({ repo: "acme/skills", linkedPath: ["main", "skills", "review"] });
+
+    expect(container.textContent).toContain(
+      "The repository listing was truncated; the skill may exist but could not be listed.",
+    );
+    expect(container.textContent).not.toContain("No SKILL.md file found");
+    expect(container.textContent).not.toContain("Nested skill");
+    expect(container.textContent).not.toContain("Skill preview");
+  });
+
+  test("a tree link to the repository root still names the default branch", async () => {
+    scanResponse = () => scan(candidate("SKILL.md", "Root skill"));
+    await render({ repo: "acme/skills", linkedPath: ["dev"] });
+
+    expect(container.textContent).toContain("Root skill");
+    expect(container.textContent).toContain("Imported from the default branch.");
+  });
+
+  test("a tree link containing only a ref shows the repository chooser", async () => {
+    scanResponse = () =>
+      scan(candidate("skills/a/SKILL.md", "Skill A"), candidate("skills/b/SKILL.md", "Skill B"));
+    await render({ repo: "acme/skills", linkedPath: ["dev"] });
+
+    expect(container.textContent).toContain("Choose a skill");
+    expect(container.textContent).toContain(
+      "This repository contains several skills. Choose one to preview.",
+    );
+    expect(container.textContent).toContain("Skill A (skills/a/SKILL.md)");
+    expect(container.textContent).toContain("Skill B (skills/b/SKILL.md)");
+  });
+
+  test("a missing linked folder says only the default branch is read", async () => {
+    scanResponse = () =>
+      scan(candidate("SKILL.md", "Root skill"), candidate("skills/a/SKILL.md", "Skill A"));
+    await render({ repo: "acme/skills", linkedPath: ["main", "skills", "missing"] });
+
+    expect(container.textContent).toContain(
+      "No SKILL.md file found in skills/missing. Only the default branch is read.",
+    );
+    expect(container.textContent).not.toContain("Choose a skill");
+    expect(container.textContent).not.toContain("Root skill");
+  });
+
+  test("a repository with one candidate shows its preview", async () => {
+    scanResponse = () => scan(candidate("SKILL.md", "Root skill"));
+    await render({ repo: "acme/skills", linkedPath: null });
+
+    expect(container.textContent).toContain("Root skill");
+    expect(container.textContent).toContain("SKILL.md");
+    expect(container.textContent).not.toContain("Imported from the default branch.");
+  });
+
+  test("an already imported skill explains that Use updates the library copy", async () => {
+    scanResponse = () =>
+      scan({ ...candidate("SKILL.md", "Root skill"), alreadyImported: true });
+    await render({ repo: "acme/skills", linkedPath: null });
+
+    expect(container.textContent).toContain("Already in your library");
+    expect(container.textContent).toContain(
+      "Using it updates your library copy to the latest version on GitHub.",
+    );
+  });
+
+  test("a repository with several candidates shows a chooser", async () => {
+    scanResponse = () =>
+      scan(candidate("skills/a/SKILL.md", "Skill A"), candidate("skills/b/SKILL.md", "Skill B"));
+    await render({ repo: "acme/skills", linkedPath: null });
+
+    expect(container.textContent).toContain("Choose a skill");
+    expect(container.textContent).toContain("Skill A (skills/a/SKILL.md)");
+    expect(container.textContent).toContain("Skill B (skills/b/SKILL.md)");
+    expect(container.textContent).not.toContain("Only SKILL.md is imported today.");
+  });
+
+  test("a selected chooser candidate leaves only the preview Cancel", async () => {
+    scanResponse = () =>
+      scan(candidate("skills/a/SKILL.md", "Skill A"), candidate("skills/b/SKILL.md", "Skill B"));
+    await render({ repo: "acme/skills", linkedPath: null });
+    await click("Skill A");
+
+    const cancelLinks = Array.from(container.querySelectorAll("a")).filter(
+      (item) => item.textContent === "Cancel",
+    );
+    expect(cancelLinks).toHaveLength(1);
+    expect(container.textContent).toContain("Only SKILL.md is imported today.");
+    expect(container.querySelectorAll("h1")).toHaveLength(1);
+  });
+
+  test("an equal linked path rerender keeps the selection without scanning again", async () => {
+    let scanCount = 0;
+    scanResponse = () => {
+      scanCount += 1;
+      return scan(
+        candidate("skills/review/a/SKILL.md", "Skill A"),
+        candidate("skills/review/b/SKILL.md", "Skill B"),
+      );
+    };
+    await render({ repo: "acme/skills", linkedPath: ["main", "skills", "review"] });
+    await click("Skill A");
+
+    await render({ repo: "acme/skills", linkedPath: ["main", "skills", "review"] });
+
+    expect(scanCount).toBe(1);
+    expect(container.textContent).toContain("Only SKILL.md is imported today.");
+    expect(container.textContent).toContain("Skill A");
+  });
+
+  test("a repository with no candidate shows a plain message", async () => {
+    await render({ repo: "acme/skills", linkedPath: null });
+
+    expect(container.textContent).toContain("No SKILL.md files found in acme/skills.");
+    expect(container.textContent).toContain("Go to Skills");
+  });
+
+  test("a 403 scan uses the shared public repository message", async () => {
+    scanResponse = () => new Response("forbidden", { status: 403 });
+    await render({ repo: "acme/private", linkedPath: null });
+
+    expect(container.textContent).toContain(
+      "acme/private was not found, is private, or GitHub is not connected for this organization.",
+    );
+  });
+
+  test("Use imports the selected path and opens a new thread with its skill id", async () => {
+    scanResponse = () => scan(candidate("skills/review/SKILL.md"));
+    importResponse = () =>
+      Response.json({
+        repo: "acme/skills",
+        sha: "1234567890",
+        results: [{ path: "skills/review/SKILL.md", action: "created", skillId: "skill 42" }],
+      });
+    await render({ repo: "acme/skills", linkedPath: null });
+    await click("Use this skill");
+
+    expect(importBodies).toEqual(['{"repo":"acme/skills","paths":["skills/review/SKILL.md"]}']);
+    expect(replacements).toEqual(["/agent/new?skill=skill%2042"]);
+  });
+
+  test("Use imports with the repository spelling returned by the scan", async () => {
+    scanResponse = () =>
+      scanWith({ repo: "canonical/skills", candidates: [candidate("SKILL.md")] });
+    importResponse = () =>
+      Response.json({
+        repo: "canonical/skills",
+        sha: "1234567890",
+        results: [{ path: "SKILL.md", action: "created", skillId: "skill-42" }],
+      });
+    await render({ repo: "Canonical/Skills", linkedPath: null });
+    await click("Use this skill");
+
+    expect(importBodies).toEqual(['{"repo":"canonical/skills","paths":["SKILL.md"]}']);
+  });
+
+  test("Cancel links to the Skills page", async () => {
+    scanResponse = () => scan(candidate("SKILL.md"));
+    await render({ repo: "acme/skills", linkedPath: null });
+
+    const cancel = await click("Cancel");
+    expect(cancel.getAttribute("href")).toBe("/skills");
+  });
+
+  test("Cancel is disabled while an import is pending", async () => {
+    scanResponse = () => scan(candidate("SKILL.md"));
+    importResponse = () => new Promise<Response>(() => {});
+    await render({ repo: "acme/skills", linkedPath: null });
+
+    await click("Use this skill");
+
+    const cancel = Array.from(container.querySelectorAll("button")).find(
+      (item) => item.textContent === "Cancel",
+    );
+    expect(cancel?.disabled).toBe(true);
+    expect(container.querySelector('a[href="/skills"]')).toBeNull();
+  });
+
+  test("a skipped import shows a plain message", async () => {
+    scanResponse = () => scan(candidate("SKILL.md"));
+    importResponse = () =>
+      Response.json({
+        repo: "acme/skills",
+        sha: "1234567890",
+        results: [{ path: "SKILL.md", action: "skipped", reason: "not_found" }],
+      });
+    await render({ repo: "acme/skills", linkedPath: null });
+    await click("Use this skill");
+
+    expect(container.textContent).toContain(
+      "This skill was skipped and was not added to your library.",
+    );
+    expect(replacements).toEqual([]);
+  });
+
+  test("an import request failure shows a retry message", async () => {
+    scanResponse = () => scan(candidate("SKILL.md"));
+    importResponse = () => Promise.reject(new Error("unavailable"));
+    await render({ repo: "acme/skills", linkedPath: null });
+    await click("Use this skill");
+
+    expect(container.textContent).toContain(
+      "Could not import this skill. Try again in a moment.",
+    );
+    expect(replacements).toEqual([]);
+  });
+
+  test("an import answer without a matching outcome shows a retry message", async () => {
+    scanResponse = () => scan(candidate("SKILL.md"));
+    importResponse = () =>
+      Response.json({
+        repo: "acme/skills",
+        sha: "1234567890",
+        results: [{ path: "other/SKILL.md", action: "created", skillId: "skill-42" }],
+      });
+    await render({ repo: "acme/skills", linkedPath: null });
+    await click("Use this skill");
+
+    expect(container.textContent).toContain(
+      "This skill could not be opened. Try again in a moment.",
+    );
+    expect(replacements).toEqual([]);
+  });
+
+  test("an import answer that arrives after the link changed is ignored", async () => {
+    let resolveImport: ((response: Response) => void) | undefined;
+    scanResponse = (repo) => scan(candidate("SKILL.md", repo === "acme/old" ? "Old" : "New"));
+    importResponse = () =>
+      new Promise<Response>((resolve) => {
+        resolveImport = resolve;
+      });
+    await render({ repo: "acme/old", linkedPath: null });
+
+    await click("Use this skill");
+    await render({ repo: "acme/new", linkedPath: null });
+    await act(async () => {
+      resolveImport?.(
+        Response.json({
+          repo: "acme/old",
+          sha: "1234567890",
+          results: [{ path: "SKILL.md", action: "created", skillId: "old-skill" }],
+        }),
+      );
+    });
+    await flush();
+
+    expect(replacements).toEqual([]);
+    expect(container.textContent).toContain("New");
+    expect(container.textContent).not.toContain("could not");
+    expect(container.textContent).not.toContain("Could not");
+  });
+
+  test("an import answer that arrives after unmount does not navigate", async () => {
+    let resolveImport: ((response: Response) => void) | undefined;
+    scanResponse = () => scan(candidate("SKILL.md"));
+    importResponse = () =>
+      new Promise<Response>((resolve) => {
+        resolveImport = resolve;
+      });
+    await render({ repo: "acme/skills", linkedPath: null });
+    await click("Use this skill");
+
+    await act(async () => root.render(null));
+    await act(async () => {
+      resolveImport?.(
+        Response.json({
+          repo: "acme/skills",
+          sha: "1234567890",
+          results: [{ path: "SKILL.md", action: "created", skillId: "skill-42" }],
+        }),
+      );
+    });
+    await flush();
+
+    expect(replacements).toEqual([]);
+  });
+
+  test("a stale scan is ignored after the query changes", async () => {
+    let resolveOld: ((response: Response) => void) | undefined;
+    scanResponse = (repo) => {
+      if (repo === "acme/old") {
+        return new Promise<Response>((resolve) => {
+          resolveOld = resolve;
+        });
+      }
+      return scan(candidate("SKILL.md", "New skill"));
+    };
+    await render({ repo: "acme/old", linkedPath: null });
+    await render({ repo: "acme/new", linkedPath: null });
+    await act(async () => {
+      resolveOld?.(scan(candidate("SKILL.md", "Old skill")));
+    });
+    await flush();
+
+    expect(container.textContent).toContain("New skill");
+    expect(container.textContent).not.toContain("Old skill");
+  });
+});

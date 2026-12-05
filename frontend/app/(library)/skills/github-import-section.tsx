@@ -1,19 +1,20 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
 import { RiGithubLine } from "@remixicon/react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
+import { type PickerGroup, SearchablePicker } from "@/app/(workspace)/agent/new/searchable-picker";
 import { Chip, type ChipProps } from "@/components/base/badges/chip";
 import { Button } from "@/components/base/buttons/button";
 import { Checkbox } from "@/components/base/checkbox/checkbox";
 import { Input } from "@/components/base/input/input";
-import { SearchablePicker, type PickerGroup } from "@/app/(workspace)/agent/new/searchable-picker";
 import { backendFetch } from "@/lib/backend-fetch";
 import { parsePublicRepoRef } from "./public-repo-ref";
 import {
   scanSkillImports,
   importSkillPaths,
   SkillImportRequestError,
+  skillScanErrorMessage,
   type SkillImportOutcome,
   type SkillScanResult,
 } from "./skills-api";
@@ -286,13 +287,9 @@ export function GithubImportSection({
 
       {scanErrorStatus !== null && (
         <p className="mt-3 text-caption-1-regular text-text-error-primary">
-          {scanErrorStatus === 429
-            ? scanErrorMessage || "GitHub rate limit was reached. Try again later."
-            : scanErrorStatus === 413
-              ? scanErrorMessage || `${repo} is too large to scan.`
-              : scanErrorStatus === 403 && publicRepoInput.length > 0
-                ? `${repo} was not found, is private, or GitHub is not connected for this organization.`
-                : `Could not scan ${repo}. Try again in a moment.`}
+          {scanErrorStatus === 403 && publicRepoInput.length === 0
+            ? `Could not scan ${repo}. Try again in a moment.`
+            : skillScanErrorMessage(repo, scanErrorStatus, scanErrorMessage)}
         </p>
       )}
 

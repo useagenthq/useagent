@@ -1,0 +1,301 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
+import type { PublicSkillRef } from "@/app/(library)/skills/public-repo-ref";
+import {
+  importSkillPaths,
+  type SkillImportCandidate,
+  SkillImportRequestError,
+  scanSkillImports,
+  skillScanErrorMessage,
+} from "@/app/(library)/skills/skills-api";
+import { Button, ButtonLink } from "@/components/base/buttons/button";
+import { Radio, RadioGroup } from "@/components/base/radio/radio";
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  return `${(bytes / 1024).toFixed(1)} KB`;
+}
+
+function candidateAtFolder(candidate: SkillImportCandidate, folder: string): boolean {
+  const parts = candidate.path.split("/");
+  const fileName = parts.pop() ?? "";
+  return fileName.toLowerCase() === "skill.md" && parts.join("/") === folder;
+}
+
+function candidateBelowFolder(candidate: SkillImportCandidate, folder: string): boolean {
+  const prefix = folder ? `${folder}/` : "";
+  return candidate.path.startsWith(prefix) && !candidateAtFolder(candidate, folder);
+}
+
+function skippedAtFolder(path: string, folder: string): boolean {
+  const parts = path.split("/");
+  const fileName = parts.pop() ?? "";
+  return fileName.toLowerCase() === "skill.md" && parts.join("/") === folder;
+}
+
+export function SkillPreviewCard({
+  candidate,
+  importedFromDefaultBranch = false,
+  importing,
+  error,
+  onUse,
+  titleAsHeading2 = false,
+}: {
+  candidate: SkillImportCandidate;
+  importedFromDefaultBranch?: boolean;
+  importing: boolean;
+  error: string | null;
+  onUse: () => void;
+  titleAsHeading2?: boolean;
+}) {
+  return (
+    <section className="rounded-2xl border border-border-button-default bg-background-primary-default p-5 shadow-sm">
+      <p className="text-mono-label text-text-tertiary">Skill preview</p>
+      {titleAsHeading2 ? (
+        <h2 className="mt-1 text-title-1-medium text-text-primary">{candidate.name}</h2>
+      ) : (
+        <h1 className="mt-1 text-title-1-medium text-text-primary">{candidate.name}</h1>
+      )}
+      <p className="mt-2 text-body-2-regular text-text-secondary">{candidate.description}</p>
+      <dl className="mt-4 grid gap-2 text-caption-1-regular">
+        <div className="flex gap-2">
+          <dt className="text-text-tertiary">Path</dt>
+          <dd className="break-all text-text-primary">{candidate.path}</dd>
+        </div>
+        <div className="flex gap-2">
+          <dt className="text-text-tertiary">Size</dt>
+          <dd className="text-text-primary">{formatBytes(candidate.sizeBytes)}</dd>
+        </div>
+      </dl>
+      {candidate.alreadyImported ? (
+        <div className="mt-3 text-caption-1-medium text-text-secondary">
+          <p>Already in your library</p>
+          <p className="mt-1">
+            Using it updates your library copy to the latest version on GitHub.
+          </p>
+        </div>
+      ) : null}
+      <p className="mt-4 text-caption-1-regular text-text-tertiary">
+        Only SKILL.md is imported today. Bundled files are not included.
+      </p>
+      {importedFromDefaultBranch ? (
+        <p className="mt-2 text-caption-1-regular text-text-tertiary">
+          Imported from the default branch.
+        </p>
+      ) : null}
+      {error ? (
+        <p role="alert" className="mt-3 text-caption-1-regular text-text-error-primary">
+          {error}
+        </p>
+      ) : null}
+      <div className="mt-4 flex items-center gap-2">
+        <Button size="small" disabled={importing} onClick={onUse}>
+          {importing ? "Importing..." : "Use this skill"}
+        </Button>
+        {importing ? (
+          <Button variant="secondary" size="small" disabled>
+            Cancel
+          </Button>
+        ) : (
+          <ButtonLink href="/skills" variant="secondary" size="small">
+            Cancel
+          </ButtonLink>
+        )}
+      </div>
+    </section>
+  );
+}
+
+export function UseSkillClient({
+  skillRef,
+  navigation,
+}: {
+  skillRef: PublicSkillRef | null;
+  /** Testable navigation seam; the route uses the App Router by default. */
+  navigation?: { replace: (path: string) => void };
+}) {
+  const router = useRouter();
+  const [candidates, setCandidates] = useState<SkillImportCandidate[]>([]);
+  const [selectedPath, setSelectedPath] = useState("");
+  const [scanning, setScanning] = useState(Boolean(skillRef));
+  const [scanMessage, setScanMessage] = useState<string | null>(null);
+  const [scanRepo, setScanRepo] = useState<string | null>(null);
+  const [importing, setImporting] = useState(false);
+  const [importMessage, setImportMessage] = useState<string | null>(null);
+  const generation = useRef(0);
+  const repo = skillRef?.repo ?? null;
+  const linkedKey = skillRef?.linkedPath ? skillRef.linkedPath.join("/") : null;
+
+  useEffect(() => {
+    const current = ++generation.current;
+    const linkedPath = linkedKey === null ? null : linkedKey.split("/");
+    setCandidates([]);
+    setSelectedPath("");
+    setScanMessage(null);
+    setScanRepo(null);
+    setImportMessage(null);
+    setImporting(false);
+    if (!repo) {
+      setScanning(false);
+      return () => {
+        generation.current += 1;
+      };
+    }
+    setScanning(true);
+    void scanSkillImports(repo)
+      .then((scan) => {
+        if (generation.current !== current) return;
+        setScanRepo(scan.repo);
+        // The first segment is the ref. The rest is read as a folder on the default branch,
+        // so a branch name containing slashes reads a different folder that may or may not exist.
+        const folder = linkedPath === null ? null : linkedPath.slice(1).join("/");
+        const directMatches =
+          folder === null
+            ? []
+            : scan.candidates.filter((candidate) => candidateAtFolder(candidate, folder));
+        const directSkipped =
+          folder === null
+            ? null
+            : scan.skipped.find((item) => skippedAtFolder(item.path, folder));
+        const matches =
+          linkedPath === null
+            ? scan.candidates
+            : directSkipped
+              ? []
+              : directMatches.length > 0
+                ? directMatches
+                : scan.truncated
+                  ? []
+                  : folder === null
+                    ? []
+                    : scan.candidates.filter((candidate) =>
+                        candidateBelowFolder(candidate, folder),
+                      );
+        setCandidates(matches);
+        if (matches.length === 1) setSelectedPath(matches[0]?.path ?? "");
+        if (matches.length === 0) {
+          const linkedFolder = folder ?? linkedPath?.slice(1).join("/") ?? "";
+          if (directSkipped) {
+            setScanMessage(
+              `The SKILL.md file in ${linkedFolder || "the repository root"} was skipped for exceeding the size cap.`,
+            );
+          } else if (scan.truncated) {
+            setScanMessage(
+              "The repository listing was truncated; the skill may exist but could not be listed.",
+            );
+          } else if (linkedPath === null) {
+            setScanMessage(`No SKILL.md files found in ${scan.repo}.`);
+          } else {
+            setScanMessage(
+              `No SKILL.md file found in ${linkedFolder || "the repository root"}. Only the default branch is read.`,
+            );
+          }
+        }
+      })
+      .catch((error: unknown) => {
+        if (generation.current !== current) return;
+        const status = error instanceof SkillImportRequestError ? error.status : 0;
+        const message =
+          error instanceof SkillImportRequestError ? (error.responseMessage ?? "") : "";
+        setScanMessage(skillScanErrorMessage(repo, status, message));
+      })
+      .finally(() => {
+        if (generation.current === current) setScanning(false);
+      });
+    return () => {
+      generation.current += 1;
+    };
+  }, [repo, linkedKey]);
+
+  const selected = candidates.find((candidate) => candidate.path === selectedPath) ?? null;
+
+  const useSkill = async () => {
+    if (!skillRef || !selected || importing) return;
+    const current = generation.current;
+    setImporting(true);
+    setImportMessage(null);
+    try {
+      const result = await importSkillPaths(scanRepo ?? skillRef.repo, [selected.path]);
+      if (generation.current !== current) return;
+      const outcome = result.results.find((item) => item.path === selected.path);
+      if (outcome?.skillId) {
+        (navigation ?? router).replace(`/agent/new?skill=${encodeURIComponent(outcome.skillId)}`);
+        return;
+      }
+      setImportMessage(
+        outcome?.action === "skipped"
+          ? "This skill was skipped and was not added to your library."
+          : "This skill could not be opened. Try again in a moment.",
+      );
+    } catch {
+      if (generation.current === current) {
+        setImportMessage("Could not import this skill. Try again in a moment.");
+      }
+    } finally {
+      if (generation.current === current) setImporting(false);
+    }
+  };
+
+  if (!skillRef) {
+    return (
+      <PlainState message="This link does not point to a GitHub repository or skill folder." />
+    );
+  }
+  if (scanning) return <PlainState message="Scanning repository..." />;
+  if (scanMessage) return <PlainState message={scanMessage} />;
+
+  return (
+    <div className="flex flex-col gap-4">
+      {candidates.length > 1 ? (
+        <section className="rounded-2xl border border-border-button-default bg-background-primary-default p-5 shadow-sm">
+          <h1 className="text-title-1-medium text-text-primary">Choose a skill</h1>
+          <p className="mt-1 text-caption-1-regular text-text-secondary">
+            {skillRef.linkedPath && skillRef.linkedPath.length > 1
+              ? "This folder contains several skills. Choose one to preview."
+              : "This repository contains several skills. Choose one to preview."}
+          </p>
+          <RadioGroup
+            aria-label="Skill to use"
+            value={selectedPath}
+            onChange={(value) => setSelectedPath(String(value))}
+            className="mt-4"
+          >
+            {candidates.map((candidate) => (
+              <Radio key={candidate.path} value={candidate.path} size="sm">
+                {candidate.name} ({candidate.path})
+              </Radio>
+            ))}
+          </RadioGroup>
+          {!selected ? (
+            <ButtonLink href="/skills" variant="secondary" size="small" className="mt-4">
+              Cancel
+            </ButtonLink>
+          ) : null}
+        </section>
+      ) : null}
+      {selected ? (
+        <SkillPreviewCard
+          candidate={selected}
+          importedFromDefaultBranch={skillRef.linkedPath !== null}
+          importing={importing}
+          error={importMessage}
+          onUse={() => void useSkill()}
+          titleAsHeading2={candidates.length > 1}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function PlainState({ message }: { message: string }) {
+  return (
+    <section className="rounded-2xl border border-border-button-default bg-background-primary-default p-5 shadow-sm">
+      <p className="text-body-2-regular text-text-secondary">{message}</p>
+      <ButtonLink href="/skills" variant="secondary" size="small" className="mt-4">
+        Go to Skills
+      </ButtonLink>
+    </section>
+  );
+}

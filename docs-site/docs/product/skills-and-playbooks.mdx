@@ -41,6 +41,15 @@ public GitHub repository. A periodic resync only sweeps the organization's own
 repositories and re-imports new or changed skills through the same path; it is
 off by default, enabled by an operator-set interval.
 
+Link to `/use?skill=<GitHub repository or folder URL>` to let someone preview a
+skill, import it, and open a new thread with it selected. A folder containing
+several skills opens a chooser. The link reads the repository's default branch;
+a branch name with a slash in it is not supported, because the part after the
+first slash is read as a folder on the default branch. A signed-out visitor
+signs in first, then returns to the same link.
+URL-encode the GitHub URL in `?skill=` with `encodeURIComponent` when it contains
+characters such as `+` or `&`.
+
 - Public repository reads use the organization's GitHub connection. GitHub API
   quota exhaustion returns `429`, and unlisted public repositories above 1024
   MB return `413` before cloning.
