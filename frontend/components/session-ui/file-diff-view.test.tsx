@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import { DiffPane } from "@/components/chat/diff-pane";
 import type { ApiStep, StepKind } from "@/components/chat/types";
-import { type ChangedFile } from "./changed-files";
+import type { ChangedFile } from "./changed-files";
+import { SentReviewCard } from "./diff-line-comments";
 import {
   type DiffHunk,
   diffLinesFromEdit,
@@ -16,7 +17,7 @@ import {
 const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
 
 function render(ui: React.ReactElement): string {
-  return renderToStaticMarkup(<>{ui}</>);
+  return renderToStaticMarkup(ui);
 }
 
 let stepId = 0;
@@ -205,7 +206,7 @@ describe("FileDiffView", () => {
   });
 
   test("diff lines take comments only when a reply can carry them", () => {
-    const review = { key: "thread-render", onSend: () => {} };
+    const review = { key: "thread-render", onSend: () => {}, turns: [] };
     const html = render(<FileDiffView files={FILES} patches={PATCHES} review={review} />);
     expect(html).toContain('aria-label="Removed: const a = 1;"');
     expect(html).toContain('aria-pressed="false"');
@@ -217,10 +218,34 @@ describe("FileDiffView", () => {
   });
 });
 
+describe("SentReviewCard", () => {
+  test("uses review-message order and shows matching item numbers", () => {
+    const comments = [
+      { id: "later", path: "src/a.ts", hunk: 1, start: 0, end: 0, lines: [{ tone: "add" as const, text: "later", newLine: 8 }], body: "Later comment" },
+      { id: "other", path: "src/b.ts", hunk: 0, start: 0, end: 0, lines: [{ tone: "add" as const, text: "other", newLine: 2 }], body: "Other file" },
+      { id: "top", path: "src/a.ts", hunk: 0, start: 0, end: 0, lines: [{ tone: "add" as const, text: "top", newLine: 3 }], body: "Top comment" },
+    ];
+    const html = render(
+      <SentReviewCard
+        comments={comments}
+        statuses={["working", "unknown", "changed"]}
+        onClear={() => {}}
+      />,
+    );
+    expect(html.indexOf("1. src/a.ts")).toBeLessThan(html.indexOf("2. src/a.ts"));
+    expect(html.indexOf("2. src/a.ts")).toBeLessThan(html.indexOf("3. src/b.ts"));
+    expect(html.indexOf("Top comment")).toBeLessThan(html.indexOf("Later comment"));
+    expect(html.indexOf("Later comment")).toBeLessThan(html.indexOf("Other file"));
+    expect(html).toContain("Changed in the next run");
+    expect(html).toContain("Agent is working");
+    expect(html).toContain("Can&#x27;t tell from these lines");
+  });
+});
+
 describe("DiffPane", () => {
   test("derives the thread change set from durable steps and renders the diff view", () => {
     const html = render(
-      <DiffPane turns={[{ steps: [OPENCODE_EDIT, STATS_ONLY], live: false }]} />,
+      <DiffPane turns={[{ steps: [OPENCODE_EDIT, STATS_ONLY], status: "completed", live: false }]} />,
     );
     expect(html).toContain('data-testid="diff-pane"');
     expect(html).toContain('data-diff-file="src/app.ts"');
@@ -246,7 +271,7 @@ describe("DiffPane", () => {
       { tone: "add", text: "" },
       { tone: "add", text: "Hello" },
     ]]);
-    const html = render(<DiffPane turns={[{ steps, live: false }]} />);
+    const html = render(<DiffPane turns={[{ steps, status: "completed", live: false }]} />);
     const section = (path: string) => html.slice(html.indexOf(`data-diff-file="${path}"`)).split("</section>")[0] ?? "";
     expect(section("/w/src/a.ts")).toContain("return retry();");
     expect(section("/w/src/a.ts")).not.toContain('data-testid="diff-no-patch"');
@@ -255,9 +280,9 @@ describe("DiffPane", () => {
   });
 
   test("shows an honest empty state before any file change exists", () => {
-    const settled = render(<DiffPane turns={[{ steps: [], live: false }]} />);
+    const settled = render(<DiffPane turns={[{ steps: [], status: "completed", live: false }]} />);
     expect(settled).toContain("No file changes were recorded.");
-    const live = render(<DiffPane turns={[{ steps: [], live: true }]} />);
+    const live = render(<DiffPane turns={[{ steps: [], status: "running", live: true }]} />);
     expect(live).toContain("Waiting for the first file change…");
   });
 });

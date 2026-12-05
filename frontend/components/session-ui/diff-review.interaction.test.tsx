@@ -13,6 +13,7 @@ const { createRoot } = await import("react-dom/client");
 const { Composer } = await import("@/components/chat/composer");
 const { ComposerPrefillProvider } = await import("@/components/chat/composer-prefill-context");
 const { DiffPane } = await import("@/components/chat/diff-pane");
+const { resetDiffReviewStoresForTests } = await import("./diff-review");
 import type { ComposerPrefill, PrefillComposer } from "@/components/chat/composer-prefill-context";
 import type { ApiStep } from "@/components/chat/types";
 
@@ -44,7 +45,16 @@ function Session() {
   }, []);
   return (
     <ComposerPrefillProvider value={prefillComposer}>
-      <DiffPane turns={[{ run: { thread_id: "thread-review" }, steps: [PATCH_STEP], live: false }]} />
+      <DiffPane
+        turns={[
+          {
+            run: { id: "run-review", thread_id: "thread-review" },
+            steps: [PATCH_STEP],
+            status: "completed",
+            live: false,
+          },
+        ]}
+      />
       <button type="button" onClick={() => prefillComposer("Redo the proposal")}>
         Ask agent to redo
       </button>
@@ -87,6 +97,7 @@ function button(host: HTMLElement, label: string): HTMLButtonElement {
 // no backend here, so it hears "not found" and keeps its defaults.
 const realFetch = globalThis.fetch;
 beforeEach(() => {
+  resetDiffReviewStoresForTests();
   globalThis.fetch = (async () => new Response(null, { status: 404 })) as unknown as typeof fetch;
 });
 
@@ -94,6 +105,7 @@ afterEach(() => {
   globalThis.fetch = realFetch;
   document.body.innerHTML = "";
   window.localStorage.clear();
+  resetDiffReviewStoresForTests();
 });
 
 test("Send comments adds the review under a half-written reply instead of replacing it", async () => {
