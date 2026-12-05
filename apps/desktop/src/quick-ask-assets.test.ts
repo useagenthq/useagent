@@ -15,7 +15,7 @@ test("quick ask page has local assets, strict policy, and literal copy", () => {
   expect(html).toContain('src="quick-ask-renderer.js"');
   expect(html).toContain('href="quick-ask.css"');
   expect(html).toContain('placeholder="Ask UseAgent"');
-  expect(html).toContain("Enter to start, Esc to close");
+  expect(html).toContain('<p id="status" role="status">Enter to start, Esc to close</p>');
   expect(html).toContain('maxlength="64000"');
   expect(html).not.toContain("<script>");
   expect(html).not.toContain("<style>");
@@ -27,7 +27,6 @@ test("quick ask renderer closes on Escape, submits Enter, keeps Shift+Enter, and
   expect(renderer).toContain("window.useagentQuickAsk.close()");
   expect(renderer).toContain('event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229');
   expect(renderer).toContain("await window.useagentQuickAsk.submit(text)");
-  expect(renderer).toContain('if (accepted && prompt.value === text) prompt.value = ""');
 });
 
 test("quick ask focuses from the explicit open message and keeps an unsent draft", () => {
@@ -42,9 +41,10 @@ test("quick ask focuses from the explicit open message and keeps an unsent draft
   expect(renderer).not.toContain('window.addEventListener("focus"');
 });
 
-test("reopening keeps an unsent draft; only an accepted quick ask clears the field", async () => {
+test("the window keeps an accepted quick ask, says it is waiting, and clears once New thread takes it", async () => {
   const renderer = asset("quick-ask-renderer.js");
   let onOpen: (() => void) | undefined;
+  let onTaken: ((text: string) => void) | undefined;
   let onKeyDown: ((event: unknown) => Promise<void>) | undefined;
   let focusCalls = 0;
   let accept = false;
@@ -54,13 +54,15 @@ test("reopening keeps an unsent draft; only an accepted quick ask clears the fie
     focus: () => { focusCalls += 1; },
     addEventListener: (_type: string, listener: (event: unknown) => Promise<void>) => { onKeyDown = listener; },
   };
+  const status = { textContent: "Enter to start, Esc to close" };
   const quickAsk = {
     submit: async (text: string) => { submitted.push(text); return accept; },
     close: () => undefined,
     onOpen: (callback: () => void) => { onOpen = callback; },
+    onTaken: (callback: (text: string) => void) => { onTaken = callback; },
   };
   Function("document", "window", renderer)(
-    { getElementById: () => prompt },
+    { getElementById: (id: string) => (id === "status" ? status : prompt) },
     { useagentQuickAsk: quickAsk },
   );
   const enter = { key: "Enter", shiftKey: false, isComposing: false, keyCode: 13, preventDefault: () => undefined };
@@ -73,10 +75,26 @@ test("reopening keeps an unsent draft; only an accepted quick ask clears the fie
   await onKeyDown?.(enter);
   expect(submitted).toEqual(["draft from before I switched apps"]);
   expect(prompt.value).toBe("draft from before I switched apps");
+  expect(status.textContent).toBe("Enter to start, Esc to close");
 
+  // Accepted: the text stays, and the status line says it waits for New thread.
   accept = true;
   await onKeyDown?.(enter);
+  expect(prompt.value).toBe("draft from before I switched apps");
+  expect(status.textContent).toBe("Waiting for New thread. It starts the next time New thread opens.");
+
+  // New thread took it: the field clears and the hint comes back.
+  onTaken?.("draft from before I switched apps");
   expect(prompt.value).toBe("");
+  expect(status.textContent).toBe("Enter to start, Esc to close");
+
+  // Edited after sending: the newer words stay when the earlier quick ask is taken.
+  prompt.value = "first ask";
+  await onKeyDown?.(enter);
+  prompt.value = "first ask, edited";
+  onTaken?.("first ask");
+  expect(prompt.value).toBe("first ask, edited");
+  expect(status.textContent).toBe("Enter to start, Esc to close");
 });
 
 test("quick ask styles include neutral light and dark modes", () => {
@@ -93,6 +111,35 @@ test("the package includes every quick ask asset and builds its preload", () => 
   }
   expect(packageJson).toContain("src/quick-ask-preload.ts");
   expect(packageJson).toContain("dist/quick-ask-preload.cjs");
+});
+
+test("an open New thread hears about a quick ask instead of being reloaded; any other page loads New thread", () => {
+  const main = asset("src/main.ts");
+  const submit = main.indexOf("ipcMain.handle(desktopChannels.quickAskSubmit");
+  const onNewThread = main.indexOf('if (showsNewThread(mainWindow.webContents.getURL(), new URL("/agent/new", plane))) {', submit);
+  const notify = main.indexOf("mainWindow.webContents.send(desktopChannels.quickAskWaiting);", onNewThread);
+  const handedOver = main.indexOf("return true;", notify);
+  const load = main.indexOf('void mainWindow.loadURL(new URL("/agent/new", plane).href)', handedOver);
+  expect(submit).toBeGreaterThan(-1);
+  expect(onNewThread).toBeGreaterThan(submit);
+  expect(notify).toBeGreaterThan(onNewThread);
+  expect(handedOver).toBeGreaterThan(notify);
+  expect(load).toBeGreaterThan(handedOver);
+});
+
+test("the page only reads the waiting quick ask; its confirm lets it go and clears the window", () => {
+  const main = asset("src/main.ts");
+  const take = main.indexOf("ipcMain.handle(desktopChannels.takeQuickAsk");
+  expect(main.indexOf("return quickAskInbox.peek();", take)).toBeGreaterThan(take);
+  expect(main).not.toContain("quickAskInbox.take()");
+  const confirm = main.indexOf("ipcMain.on(desktopChannels.confirmQuickAsk, (event, value: unknown) => {");
+  const trust = main.indexOf("trusted(event, plane.origin);", confirm);
+  const release = main.indexOf("quickAskInbox.confirm(value)", trust);
+  const clear = main.indexOf("webContents.send(desktopChannels.quickAskTaken, value);", release);
+  expect(confirm).toBeGreaterThan(-1);
+  expect(trust).toBeGreaterThan(confirm);
+  expect(release).toBeGreaterThan(trust);
+  expect(clear).toBeGreaterThan(release);
 });
 
 test("the quick ask window is hardened, cursor-centered, hidden, and never puts text in the URL", () => {

@@ -48,6 +48,7 @@ import {
   readQuickAskShortcut,
   registerQuickAskShortcut,
   shouldDestroyQuickAskWindow,
+  showsNewThread,
   trustedQuickAskSender,
   type QuickAskShortcut,
   validateQuickAskPrompt,
@@ -180,7 +181,7 @@ async function startDesktop(logsDirectory: string, failures: MainProcessFailureR
   const quickAskInbox = createQuickAskInbox();
   ipcMain.handle(desktopChannels.takeQuickAsk, async (event) => {
     trusted(event, plane.origin);
-    return quickAskInbox.take();
+    return quickAskInbox.peek();
   });
   ipcMain.on(desktopChannels.openExternal, (event, url: unknown) => {
     try {
@@ -239,7 +240,7 @@ async function startDesktop(logsDirectory: string, failures: MainProcessFailureR
       currentQuickAskWindow.hide();
     }
   });
-  // Answers whether the text was taken, so the window clears only a quick ask the app accepted.
+  // Answers whether the app accepted the text; the window keeps it until New thread takes it.
   ipcMain.handle(desktopChannels.quickAskSubmit, (event, value: unknown): boolean => {
     if (!trustedQuickAsk(event)) return false;
     const prompt = validateQuickAskPrompt(value);
@@ -251,10 +252,28 @@ async function startDesktop(logsDirectory: string, failures: MainProcessFailureR
     currentQuickAskWindow.hide();
     mainWindow.show();
     mainWindow.focus();
+    // An open New thread is never reloaded from here: it decides, so nothing set up there is lost.
+    if (showsNewThread(mainWindow.webContents.getURL(), new URL("/agent/new", plane))) {
+      mainWindow.webContents.send(desktopChannels.quickAskWaiting);
+      return true;
+    }
     void mainWindow.loadURL(new URL("/agent/new", plane).href).catch((error: unknown) => {
       console.error("quick ask navigation failed:", error);
     });
     return true;
+  });
+  // New thread holds the quick ask now: the app lets it go and the quick ask window clears it.
+  ipcMain.on(desktopChannels.confirmQuickAsk, (event, value: unknown) => {
+    try {
+      trusted(event, plane.origin);
+    } catch {
+      return;
+    }
+    if (typeof value !== "string" || !quickAskInbox.confirm(value)) return;
+    const currentQuickAskWindow = quickAskWindow;
+    if (currentQuickAskWindow && !currentQuickAskWindow.isDestroyed()) {
+      currentQuickAskWindow.webContents.send(desktopChannels.quickAskTaken, value);
+    }
   });
 
   const activateQuickAsk = async (activatedQuickAskWindow: BrowserWindow): Promise<void> => {

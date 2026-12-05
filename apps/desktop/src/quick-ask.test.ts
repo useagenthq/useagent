@@ -13,6 +13,7 @@ import {
   readQuickAskShortcut,
   registerQuickAskShortcut,
   shouldDestroyQuickAskWindow,
+  showsNewThread,
   trustedQuickAskSender,
   validateQuickAskPrompt,
   writeQuickAskShortcut,
@@ -170,20 +171,26 @@ describe("quick ask prompt and inbox", () => {
     expect(validateQuickAskPrompt("😀".repeat(Math.floor(QUICK_ASK_PROMPT_MAX_BYTES / 4) + 1))).toBeNull();
   });
 
-  test("returns pending text once", () => {
+  test("keeps a quick ask through any number of reads until the page confirms it holds it", () => {
     const inbox = createQuickAskInbox();
     inbox.put("once");
-    expect(inbox.take()).toBe("once");
-    expect(inbox.take()).toBeNull();
+    expect(inbox.peek()).toBe("once");
+    // A page that read it but never confirmed (it closed, or the member was typing) leaves it waiting.
+    expect(inbox.peek()).toBe("once");
+    expect(inbox.confirm("once")).toBe(true);
+    expect(inbox.peek()).toBeNull();
+    expect(inbox.confirm("once")).toBe(false);
   });
 
   test("never overwrites a prompt the page has not taken; takes the next one after", () => {
     const inbox = createQuickAskInbox();
     expect(inbox.put("first")).toBe(true);
     expect(inbox.put("second")).toBe(false);
-    expect(inbox.take()).toBe("first");
+    expect(inbox.confirm("second")).toBe(false);
+    expect(inbox.peek()).toBe("first");
+    expect(inbox.confirm("first")).toBe(true);
     expect(inbox.put("second")).toBe(true);
-    expect(inbox.take()).toBe("second");
+    expect(inbox.peek()).toBe("second");
   });
 
   test("keeps a quick ask until New thread takes it, however long a sign-in takes", () => {
@@ -192,10 +199,24 @@ describe("quick ask prompt and inbox", () => {
     setSystemTime(new Date(Date.now() + 60 * 60_000));
     try {
       expect(inbox.put("A second ask")).toBe(false);
-      expect(inbox.take()).toBe("Ask this once I sign in");
+      expect(inbox.peek()).toBe("Ask this once I sign in");
+      expect(inbox.confirm("Ask this once I sign in")).toBe(true);
     } finally {
       setSystemTime();
     }
+  });
+});
+
+describe("quick ask handover", () => {
+  const newThread = new URL("/agent/new", "https://useagent.example");
+
+  test("tells New thread apart from any other page or origin", () => {
+    expect(showsNewThread("https://useagent.example/agent/new", newThread)).toBe(true);
+    expect(showsNewThread("https://useagent.example/agent/new?fork=thread-1", newThread)).toBe(true);
+    expect(showsNewThread("https://useagent.example/session/run-1", newThread)).toBe(false);
+    expect(showsNewThread("https://useagent.example/login", newThread)).toBe(false);
+    expect(showsNewThread("https://other.example/agent/new", newThread)).toBe(false);
+    expect(showsNewThread("", newThread)).toBe(false);
   });
 });
 

@@ -89,12 +89,23 @@ export function createQuickAskInbox() {
       pending = text;
       return true;
     },
-    take(): string | null {
-      const value = pending;
+    /** The waiting quick ask. Reading leaves it in place: a page that never confirms loses nothing. */
+    peek(): string | null {
+      return pending;
+    },
+    /** New thread holds `text` now, so the app lets it go; false when it is not the one waiting. */
+    confirm(text: string): boolean {
+      if (pending === null || pending !== text) return false;
       pending = null;
-      return value;
+      return true;
     },
   };
+}
+
+/** True when the main window shows New thread, whatever its query string. */
+export function showsNewThread(pageUrl: string, newThread: URL): boolean {
+  const page = URL.parse(pageUrl);
+  return page?.origin === newThread.origin && page.pathname === newThread.pathname;
 }
 
 export function registerQuickAskShortcut(

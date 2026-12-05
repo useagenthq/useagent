@@ -1,7 +1,15 @@
 const prompt = document.getElementById("prompt");
+const status = document.getElementById("status");
+const hint = status.textContent;
 
-// Opening keeps an unsent draft; only a quick ask the app accepted clears the field.
+// Opening keeps an unsent draft.
 window.useagentQuickAsk.onOpen(() => prompt.focus());
+
+// The text stays until New thread takes it; words edited since then stay too.
+window.useagentQuickAsk.onTaken((text) => {
+  if (prompt.value.trim() === text) prompt.value = "";
+  status.textContent = hint;
+});
 
 prompt.addEventListener("keydown", async (event) => {
   if (event.key === "Escape") {
@@ -13,7 +21,8 @@ prompt.addEventListener("keydown", async (event) => {
     event.preventDefault();
     const text = prompt.value;
     if (!text.trim()) return;
-    const accepted = await window.useagentQuickAsk.submit(text);
-    if (accepted && prompt.value === text) prompt.value = "";
+    if (await window.useagentQuickAsk.submit(text)) {
+      status.textContent = "Waiting for New thread. It starts the next time New thread opens.";
+    }
   }
 });

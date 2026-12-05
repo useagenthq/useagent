@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { StrictMode, useState } from "react";
 import type { UseAgentDesktopBridge } from "@/components/runners/desktop-bridge";
@@ -54,6 +54,63 @@ async function render(bridge: UseAgentDesktopBridge | null, ready: boolean) {
   }));
 }
 
+async function settle(work: () => void = () => undefined) {
+  await beforeDeadline(act(async () => {
+    work();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  }));
+}
+
+/** Like the desktop app: it keeps the quick ask until the page confirms it holds it, and says when one waits. */
+function desktopApp(waiting: string | null = null) {
+  let delayed: Promise<string | null> | null = null;
+  const listeners = new Set<() => void>();
+  const confirmed: string[] = [];
+  let takes = 0;
+  const bridge = {
+    version: "0.0.5",
+    platform: "darwin" as const,
+    connectRunner: async () => {},
+    runnerStatus: async () => ({ state: "online" as const }),
+    openExternal: () => {},
+    takeQuickAsk: async () => {
+      takes += 1;
+      return delayed ?? waiting;
+    },
+    confirmQuickAsk: (text: string) => {
+      confirmed.push(text);
+      if (text === waiting) waiting = null;
+    },
+    onQuickAsk: (listener: () => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  } satisfies UseAgentDesktopBridge;
+  return {
+    bridge,
+    listeners,
+    confirmed,
+    takes: () => takes,
+    waiting: () => waiting,
+    /** A new quick ask arrives while the page is open. */
+    send: (text: string) => settle(() => {
+      waiting = text;
+      for (const listener of listeners) listener();
+    }),
+    /** The next take answers only when the returned function runs, as a slow reply would. */
+    delayTake: () => {
+      const reply = Promise.withResolvers<string | null>();
+      delayed = reply.promise;
+      return (text: string) => settle(() => {
+        waiting = text;
+        reply.resolve(text);
+      });
+    },
+  };
+}
+
 describe("quick ask composer lifecycle", () => {
   test("takes once, keeps the prompt while not ready, then submits once", async () => {
     let takes = 0;
@@ -93,25 +150,93 @@ describe("quick ask composer lifecycle", () => {
     expect(submissions).toEqual([]);
   });
 
-  test("a late reply keeps what the person typed meanwhile, adds the quick ask, and sends nothing", async () => {
-    const { promise: reply, resolve: answer } = Promise.withResolvers<string | null>();
-    const bridge = {
-      version: "0.0.5",
-      platform: "darwin" as const,
-      connectRunner: async () => {},
-      runnerStatus: async () => ({ state: "online" as const }),
-      openExternal: () => {},
-      takeQuickAsk: () => reply,
-    };
-    await render(bridge, false);
+  test("a touched New thread keeps its draft as it is, nothing sends, and the quick ask stays with the app", async () => {
+    const app = desktopApp();
+    const reply = app.delayTake();
+    await render(app.bridge, false);
+    await settle(() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "W" })));
     await beforeDeadline(act(async () => editPrompt("What I started typing")));
-    await beforeDeadline(act(async () => {
-      answer("Shortcut text");
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    }));
-    await render(bridge, true);
-    expect(container.textContent).toBe("What I started typing\n\nShortcut text");
+    await reply("Shortcut text");
+    await render(app.bridge, true);
+    expect(container.textContent).toBe("What I started typing");
+    expect(app.confirmed).toEqual([]);
+    expect(app.waiting()).toBe("Shortcut text");
+
+    // A later quick ask while the draft is there: no reload, nothing taken, nothing sent.
+    const assign = spyOn(window.location, "assign").mockImplementation(() => {});
+    try {
+      await app.send("Another quick ask");
+      expect(assign).not.toHaveBeenCalled();
+    } finally {
+      assign.mockRestore();
+    }
+    expect(container.textContent).toBe("What I started typing");
+    expect(app.confirmed).toEqual([]);
     expect(submissions).toEqual([]);
+  });
+
+  test("a quick ask that waited starts in the next fresh New thread, which tells the app it took it", async () => {
+    const app = desktopApp("Asked while signed out");
+    await render(app.bridge, true);
+    expect(container.textContent).toBe("Asked while signed out");
+    expect(submissions).toEqual(["Asked while signed out"]);
+    expect(app.confirmed).toEqual(["Asked while signed out"]);
+    expect(app.waiting()).toBeNull();
+  });
+
+  test("an untouched New thread loads fresh to start a quick ask, taking nothing itself", async () => {
+    const app = desktopApp();
+    await render(app.bridge, true);
+    const takesBefore = app.takes();
+    const assign = spyOn(window.location, "assign").mockImplementation(() => {});
+    try {
+      await app.send("Start this from the shortcut");
+      expect(assign.mock.calls).toEqual([["/agent/new"]]);
+    } finally {
+      assign.mockRestore();
+    }
+    expect(app.takes()).toBe(takesBefore);
+    expect(app.waiting()).toBe("Start this from the shortcut");
+    expect(container.textContent).toBe("");
+  });
+
+  test("touching New thread before the composer is ready stops the automatic send", async () => {
+    const app = desktopApp("Start this from the shortcut");
+    await render(app.bridge, false);
+    expect(container.textContent).toBe("Start this from the shortcut");
+    // A file dropped, a repository picked or a menu opened while the composer was getting ready.
+    await settle(() => window.dispatchEvent(new Event("pointerdown")));
+    await render(app.bridge, true);
+    expect(submissions).toEqual([]);
+  });
+
+  test("a New thread opened from a link with a query string takes nothing", async () => {
+    const app = desktopApp("Waiting quick ask");
+    window.history.replaceState(null, "", "/agent/new?fork=thread-1");
+    try {
+      await render(app.bridge, true);
+    } finally {
+      window.history.replaceState(null, "", "/agent/new");
+    }
+    expect(app.takes()).toBe(0);
+    expect(container.textContent).toBe("");
+    expect(app.waiting()).toBe("Waiting quick ask");
+    expect(submissions).toEqual([]);
+  });
+
+  test("a reply that lands after New thread closed is not confirmed, so the app keeps it", async () => {
+    const app = desktopApp();
+    const reply = app.delayTake();
+    await render(app.bridge, false);
+    await beforeDeadline(act(async () => root.unmount()));
+    await reply("Reply after the page closed");
+    expect(app.confirmed).toEqual([]);
+    expect(app.waiting()).toBe("Reply after the page closed");
+
+    container.remove();
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
   });
 
   test("keeps the quick ask text and cancels automatic submission after a manual submit starts", async () => {

@@ -25,9 +25,14 @@ mock.module("electron", () => ({
 
 await import("./quick-ask-preload");
 
-test("quick ask preload exposes only submit, close, and onOpen on its own bridge", async () => {
+test("quick ask preload exposes only submit, close, onOpen and onTaken on its own bridge", async () => {
   expect(exposedName).toBe("useagentQuickAsk");
-  expect(Object.keys(exposedApi ?? {}).sort()).toEqual(["close", "onOpen", "submit"]);
+  expect(Object.keys(exposedApi ?? {}).sort()).toEqual(["close", "onOpen", "onTaken", "submit"]);
+  // New thread took the quick ask: the window hears its text, without the event.
+  const taken: unknown[][] = [];
+  exposedApi?.onTaken?.(((...args: unknown[]) => { taken.push(args); }) as never);
+  listeners.get("useagent-desktop:quick-ask-taken")?.({ hidden: "event" }, "Ask this");
+  expect(taken).toEqual([["Ask this"]]);
   // Submit asks the main process and answers whether it accepted the text.
   expect(await exposedApi?.submit?.("Ask this" as never)).toBe(true);
   exposedApi?.close?.();

@@ -2,6 +2,14 @@ import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 
 import type { UseAgentDesktopBridge } from "@/components/runners/desktop-bridge";
 import { takeQuickAskText } from "./quick-ask-readiness";
 
+/** Any of these on the page since it loaded means the member is using New thread. */
+const TOUCHES = ["keydown", "pointerdown", "paste", "drop", "input"] as const;
+
+/**
+ * A quick ask goes only into an untouched New thread: opened without a query string, no text, and no key,
+ * pointer, paste, drop or input since it loaded. Any other New thread takes nothing; the quick ask stays
+ * with the app, and in its window, until a fresh New thread takes it and confirms.
+ */
 export function useQuickAskPrompt(
   bridge: UseAgentDesktopBridge | null,
   bridgeStateSet: boolean,
@@ -9,27 +17,44 @@ export function useQuickAskPrompt(
   setPrompt: Dispatch<SetStateAction<string>>,
 ): string | null {
   const takeStarted = useRef(false);
+  const alive = useRef(false);
+  const touched = useRef(false);
   const promptRef = useRef(prompt);
   promptRef.current = prompt;
   const [pending, setPending] = useState<string | null>(null);
+  const untouched = () => !touched.current && !promptRef.current.trim();
+  useEffect(() => {
+    alive.current = true;
+    touched.current ||= window.location.search !== "";
+    // Touching the page also stops an automatic send still waiting for the composer to be ready.
+    const touch = () => {
+      touched.current = true;
+      setPending(null);
+    };
+    for (const type of TOUCHES) window.addEventListener(type, touch, true);
+    return () => {
+      alive.current = false;
+      for (const type of TOUCHES) window.removeEventListener(type, touch, true);
+    };
+  }, []);
   useEffect(() => {
     if (!bridgeStateSet || takeStarted.current) return;
     takeStarted.current = true;
-    const before = promptRef.current;
+    if (!untouched()) return;
     const take = bridge?.takeQuickAsk;
-    const fill = async () => {
+    void (async () => {
       const text = await takeQuickAskText(typeof take === "function" ? take.bind(bridge) : undefined);
-      if (!text) return;
-      // Typed while the text was on its way: keep the person's words, add the quick ask, send nothing.
-      if (promptRef.current !== before) {
-        setPrompt((current) => (current.trim() ? `${current}\n\n${text}` : text));
-        return;
-      }
+      // Touched or closed while the text was on its way: it stays with the app, unconfirmed.
+      if (!text || !alive.current || !untouched()) return;
       setPrompt(text);
       setPending(text);
-    };
-    void fill();
+      bridge?.confirmQuickAsk?.(text);
+    })();
   }, [bridge, bridgeStateSet, setPrompt]);
+  // A quick ask sent while this page is open: an untouched New thread loads fresh, and that page takes it.
+  useEffect(() => bridge?.onQuickAsk?.(() => {
+    if (untouched()) window.location.assign("/agent/new");
+  }), [bridge]);
   return pending;
 }
 
