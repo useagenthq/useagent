@@ -1,4 +1,4 @@
-import { and, eq, isNotNull } from "drizzle-orm";
+import { and, asc, eq, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { db, type Executor } from "../db/client";
 import { skillRevisions, skills, type SkillKind } from "../db/schema";
 import { syncSkillToContextIndex } from "../context/projector";
@@ -7,7 +7,8 @@ import { getSkillForOrg, type SkillRecord } from "./repo";
 
 // ---------------------------------------------------------------------------
 // Source-keyed data access for GitHub-imported skills. A skill imported from a
-// repo is identified by (org_id, source_repo, source_path) — NOT by name — so a
+// repo is identified by (org_id, source_repo_id, source_path) when GitHub's id
+// is known, with the name key retained for legacy rows without an id. The
 // re-import resolves the same row regardless of a display-name collision. The
 // skill's `name` is the stable, org-unique identity fixed at first import; the
 // TRACKED content is description + sections. Re-import compares the newly parsed
@@ -48,6 +49,7 @@ async function writeRevision(
 export async function listImportedPaths(
   orgId: string,
   repo: string,
+  sourceRepoId: number | null,
 ): Promise<Set<string>> {
   const rows = await db
     .select({ path: skills.sourcePath })
@@ -55,7 +57,12 @@ export async function listImportedPaths(
     .where(
       and(
         eq(skills.orgId, orgId),
-        eq(skills.sourceRepo, repo),
+        sourceRepoId === null
+          ? eq(skills.sourceRepo, repo)
+          : or(
+              eq(skills.sourceRepoId, sourceRepoId),
+              and(eq(skills.sourceRepo, repo), isNull(skills.sourceRepoId)),
+            ),
         isNotNull(skills.sourcePath),
       ),
     );
@@ -70,6 +77,7 @@ async function createImportedSkill(
   input: {
     orgId: string;
     sourceRepo: string;
+    sourceRepoId: number | null;
     sourcePath: string;
     commitSha: string;
     content: SkillContent;
@@ -101,6 +109,7 @@ async function createImportedSkill(
         sections: content.sections,
         currentVersion: 1,
         sourceRepo: input.sourceRepo,
+        sourceRepoId: input.sourceRepoId,
         sourcePath: input.sourcePath,
         sourceSha: input.commitSha,
       })
@@ -117,31 +126,106 @@ async function createImportedSkill(
 }
 
 /**
+ * Adopt a legacy name-keyed row after the known-id lookup selected it. The
+ * conditional update can lose to the repository-id backfill; in that case the
+ * id-keyed re-read resolves the row that won instead of creating a duplicate.
+ * If the selected row disappeared or changed to another id, return undefined
+ * so the caller can create the requested source identity.
+ */
+export async function adoptImportedSkillSourceId(
+  tx: Executor,
+  input: {
+    orgId: string;
+    sourceRepo: string;
+    sourceRepoId: number;
+    sourcePath: string;
+    legacyRowId: string;
+  },
+): Promise<typeof skills.$inferSelect | undefined> {
+  const [adopted] = await tx
+    .update(skills)
+    .set({ sourceRepoId: input.sourceRepoId })
+    .where(and(eq(skills.id, input.legacyRowId), isNull(skills.sourceRepoId)))
+    .returning();
+  if (adopted) return adopted;
+
+  const [existing] = await tx
+    .select()
+    .from(skills)
+    .where(
+      and(
+        eq(skills.orgId, input.orgId),
+        eq(skills.sourceRepoId, input.sourceRepoId),
+        eq(skills.sourcePath, input.sourcePath),
+      ),
+    )
+    .orderBy(asc(skills.createdAt), asc(skills.id))
+    .limit(1);
+  return existing;
+}
+
+/**
  * Upsert a skill from its GitHub source, atomically. Resolves the existing row
- * by (org, repo, path); creates it (kind "skill") with a v1 revision when
+ * by stable repository id and path when known, falling back to the legacy
+ * repository name only for rows without an id. It creates the row (kind
+ * "skill") with a v1 revision when
  * absent, appends a new revision + advances source_sha when the parsed content
  * differs from the current revision, and is a pure no-op when unchanged.
  */
 export async function importSkillFromSource(input: {
   orgId: string;
   sourceRepo: string;
+  sourceRepoId: number | null;
   sourcePath: string;
   commitSha: string;
   content: SkillContent;
 }): Promise<ImportUpsertOutcome> {
-  const { orgId, sourceRepo, sourcePath, commitSha, content } = input;
+  const { orgId, sourceRepo, sourceRepoId, sourcePath, commitSha, content } = input;
   const outcome = await db.transaction(async (tx) => {
-    const [existing] = await tx
-      .select()
-      .from(skills)
-      .where(
-        and(
-          eq(skills.orgId, orgId),
-          eq(skills.sourceRepo, sourceRepo),
-          eq(skills.sourcePath, sourcePath),
-        ),
-      )
-      .limit(1);
+    let existing: typeof skills.$inferSelect | undefined;
+    if (sourceRepoId !== null) {
+      [existing] = await tx
+        .select()
+        .from(skills)
+        .where(
+          and(
+            eq(skills.orgId, orgId),
+            eq(skills.sourcePath, sourcePath),
+            or(
+              eq(skills.sourceRepoId, sourceRepoId),
+              and(eq(skills.sourceRepo, sourceRepo), isNull(skills.sourceRepoId)),
+            ),
+          ),
+        )
+        .orderBy(
+          sql`CASE WHEN ${skills.sourceRepoId} = ${sourceRepoId} THEN 0 ELSE 1 END`,
+          asc(skills.createdAt),
+          asc(skills.id),
+        )
+        .limit(1);
+      if (existing?.sourceRepoId === null) {
+        existing = await adoptImportedSkillSourceId(tx, {
+          orgId,
+          sourceRepo,
+          sourceRepoId,
+          sourcePath,
+          legacyRowId: existing.id,
+        });
+      }
+    } else {
+      [existing] = await tx
+        .select()
+        .from(skills)
+        .where(
+          and(
+            eq(skills.orgId, orgId),
+            eq(skills.sourceRepo, sourceRepo),
+            eq(skills.sourcePath, sourcePath),
+          ),
+        )
+        .orderBy(asc(skills.createdAt), asc(skills.id))
+        .limit(1);
+    }
 
     if (existing) {
       // Name stays fixed (org-unique identity); description + sections track source.
@@ -186,6 +270,7 @@ export async function importSkillFromSource(input: {
     const created = await createImportedSkill(tx, {
       orgId,
       sourceRepo,
+      sourceRepoId,
       sourcePath,
       commitSha,
       content,

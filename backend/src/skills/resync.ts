@@ -3,7 +3,7 @@ import {
   resolveGithubRepositoryAccess,
   type GithubRepositoryAccess,
 } from "../github/auth";
-import { listReposWithAccess } from "../github/repos";
+import { listReposWithAccess, repoNumericId } from "../github/repos";
 import { DEV_ORG_ID } from "../seed";
 import { importSkills, scanSkillCandidates } from "./import";
 
@@ -33,7 +33,8 @@ import { importSkills, scanSkillCandidates } from "./import";
 //
 // Idempotency + races: safe to run while a manual import happens. The import
 // goes through importSkillFromSource (src/skills/import-repo.ts) — a
-// transactional upsert keyed by (org_id, source_repo, source_path) that
+// transactional upsert keyed by stable repository id when known, with the
+// repository name retained as the legacy key for rows without an id. It
 // compares the rendered content hash and no-ops when unchanged, so re-importing
 // unchanged content from either lane is free. Concurrent changed-content
 // imports of the same path cannot double-append: uq_skill_rev(skill_id,
@@ -82,18 +83,20 @@ export interface SkillsResyncDeps {
   openAccess: (orgId: string) => Promise<GithubRepositoryAccess>;
   listRepos: (access: GithubRepositoryAccess) => Promise<{
     configured: boolean;
-    repos: readonly { full_name: string }[];
+    repos: readonly { full_name: string; external_id?: string }[];
     error?: string;
   }>;
   resolveHeadSha: (repo: string, access: GithubRepositoryAccess) => Promise<string>;
   scan: (
     orgId: string,
     repo: string,
+    sourceRepoId: number | null,
     access: GithubRepositoryAccess,
   ) => Promise<{ sha: string; candidates: readonly { path: string }[] }>;
   importPaths: (
     orgId: string,
     repo: string,
+    sourceRepoId: number | null,
     paths: string[],
     access: GithubRepositoryAccess,
   ) => Promise<{
@@ -194,7 +197,11 @@ export async function runSkillsResyncSweep(
 
   for (let i = 0; i < repos.length; i++) {
     if (i > 0) await deps.sleep(deps.repoPacingMs);
-    const repo = repos[i]!.full_name;
+    const listedRepo = repos[i]!;
+    const repo = listedRepo.full_name;
+    // GitHub's id is repository identity; the name remains the legacy key when
+    // an older listing cannot supply one.
+    const sourceRepoId = repoNumericId(listedRepo);
     const shaKey = `${orgId}|${repo}`;
     try {
       // Steady-state short-circuit: one `git ls-remote` instead of a clone when
@@ -207,14 +214,14 @@ export async function runSkillsResyncSweep(
         continue;
       }
 
-      const scan = await deps.scan(orgId, repo, access);
+      const scan = await deps.scan(orgId, repo, sourceRepoId, access);
       summary.reposScanned++;
       const paths = scan.candidates.map((c) => c.path);
       if (paths.length > 0) {
         // Import every candidate (not just !alreadyImported): changed content
         // on an already-imported path must append a revision, and the upsert's
         // hash compare makes the unchanged rest free.
-        const imported = await deps.importPaths(orgId, repo, paths, access);
+        const imported = await deps.importPaths(orgId, repo, sourceRepoId, paths, access);
         for (const outcome of imported.results) {
           if (outcome.action === "created") summary.created++;
           else if (outcome.action === "updated") summary.updated++;

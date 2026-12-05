@@ -50,9 +50,14 @@ off by default, enabled by an operator-set interval.
 - Imports are pinned to a commit and idempotent by source, so re-importing never
   duplicates. One import reads at most 1000 paths and 128 MB within 3.5 minutes
   of the request before writing anything; above that it returns `413` and
-  imports nothing. The
-  resync skips any repository whose head is unchanged since its last sync on a
-  single `git ls-remote`.
+  imports nothing. A renamed repository updates the same skills. Skills imported
+  before this identity was stored pick it up the next time they are imported or
+  resynced under the name they were imported with. The skill keeps showing the
+  name it was first imported under. After upgrading, an operator runs
+  <code>bun run backend/scripts/backfill-skill-source-repo-ids.ts</code> once to stamp all
+  older imports, including repositories renamed before the upgrade. The script
+  is idempotent and safe to run again. The resync skips any repository whose
+  head is unchanged since its last sync on a single `git ls-remote`.
 
 See [Knowledge and learning](/concepts/knowledge-and-learning#skill-import) for
 the mechanism.

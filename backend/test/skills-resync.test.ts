@@ -29,6 +29,7 @@ const ACCESS: GithubRepositoryAccess = {
 
 interface FakeRepo {
   name: string;
+  externalId?: string;
   head: string;
   /** SKILL.md candidate paths the scan reports (default none). */
   candidates?: string[];
@@ -48,6 +49,7 @@ interface Calls {
   headChecks: string[];
   scans: string[];
   imports: { repo: string; paths: string[] }[];
+  repoIds: Array<{ phase: "scan" | "import"; repo: string; id: number | null }>;
 }
 
 function fakeDeps(
@@ -61,6 +63,7 @@ function fakeDeps(
     headChecks: [],
     scans: [],
     imports: [],
+    repoIds: [],
   };
   const byName = new Map(repos.map((r) => [r.name, r]));
   const deps: SkillsResyncDeps = {
@@ -72,7 +75,7 @@ function fakeDeps(
       calls.listedOrgs.push(access.orgId);
       return {
         configured: true,
-        repos: repos.map((r) => ({ full_name: r.name })),
+        repos: repos.map((r) => ({ full_name: r.name, external_id: r.externalId })),
       };
     },
     resolveHeadSha: async (repo, access) => {
@@ -83,16 +86,18 @@ function fakeDeps(
       if (r.empty) throw new DiscoveryError(`${repo} has no commits yet`, "empty_repository");
       return r.head;
     },
-    scan: async (_orgId, repo, access) => {
+    scan: async (_orgId, repo, sourceRepoId, access) => {
       expect(access.token).toBe(ACCESS.token);
       calls.scans.push(repo);
+      calls.repoIds.push({ phase: "scan", repo, id: sourceRepoId });
       const r = byName.get(repo)!;
       if (r.failScan) throw new Error(`clone failed for ${repo}`);
       return { sha: r.head, candidates: (r.candidates ?? []).map((path) => ({ path })) };
     },
-    importPaths: async (_orgId, repo, paths, access) => {
+    importPaths: async (_orgId, repo, sourceRepoId, paths, access) => {
       expect(access.token).toBe(ACCESS.token);
       calls.imports.push({ repo, paths });
+      calls.repoIds.push({ phase: "import", repo, id: sourceRepoId });
       const r = byName.get(repo)!;
       return {
         results: paths.map((path) => ({ path, action: r.actions?.[path] ?? "created" })),
@@ -182,6 +187,31 @@ describe("runSkillsResyncSweep", () => {
     expect(calls.imports).toEqual([
       { repo: "acme/tools", paths: ["a/SKILL.md", "b/SKILL.md"] },
       { repo: "acme/infra", paths: ["c/SKILL.md", "d/SKILL.md"] },
+    ]);
+  });
+
+  test("passes a listed repository id through scan and import", async () => {
+    const { deps, calls } = fakeDeps([
+      {
+        name: "acme/identified",
+        externalId: "101",
+        head: "sha-id",
+        candidates: ["skills/one/SKILL.md"],
+      },
+      {
+        name: "acme/legacy-listing",
+        head: "sha-legacy",
+        candidates: ["skills/two/SKILL.md"],
+      },
+    ]);
+
+    await runSkillsResyncSweep(ORG, deps);
+
+    expect(calls.repoIds).toEqual([
+      { phase: "scan", repo: "acme/identified", id: 101 },
+      { phase: "import", repo: "acme/identified", id: 101 },
+      { phase: "scan", repo: "acme/legacy-listing", id: null },
+      { phase: "import", repo: "acme/legacy-listing", id: null },
     ]);
   });
 
