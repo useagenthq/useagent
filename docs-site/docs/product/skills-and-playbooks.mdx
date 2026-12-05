@@ -36,10 +36,10 @@ full procedure. Both are versioned and both are activated the same way.
 ## Imported from GitHub
 
 GitHub is the source of an organization's procedures. From `/skills` you can
-import `SKILL.md` files from a repository with one click. A periodic resync can
-also sweep the organization's repositories and re-import new or changed skills
-through the same path; it is off by default, enabled by an operator-set
-interval.
+import `SKILL.md` files from a listed repository with one click, or paste a
+public GitHub repository. A periodic resync only sweeps the organization's own
+repositories and re-imports new or changed skills through the same path; it is
+off by default, enabled by an operator-set interval.
 
 - Discovery runs over a server-side shallow clone, resolving the head with
   `git ls-remote`.

@@ -1,16 +1,19 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { RiGithubLine } from "@remixicon/react";
 
 import { Chip, type ChipProps } from "@/components/base/badges/chip";
 import { Button } from "@/components/base/buttons/button";
 import { Checkbox } from "@/components/base/checkbox/checkbox";
+import { Input } from "@/components/base/input/input";
 import { SearchablePicker, type PickerGroup } from "@/app/(workspace)/agent/new/searchable-picker";
 import { backendFetch } from "@/lib/backend-fetch";
+import { parsePublicRepoRef } from "./public-repo-ref";
 import {
   scanSkillImports,
   importSkillPaths,
+  SkillImportRequestError,
   type SkillImportOutcome,
   type SkillScanResult,
 } from "./skills-api";
@@ -53,13 +56,17 @@ export function GithubImportSection({
   // null = still loading; [] = none available (GitHub unconfigured or empty).
   const [repos, setRepos] = useState<RepoRef[] | null>(null);
   const [repo, setRepo] = useState("");
+  const [pickerRepo, setPickerRepo] = useState("");
+  const [publicRepoInput, setPublicRepoInput] = useState("");
   const [scanning, setScanning] = useState(false);
   const [scan, setScan] = useState<SkillScanResult | null>(null);
-  const [scanError, setScanError] = useState(false);
+  const [scanErrorStatus, setScanErrorStatus] = useState<number | null>(null);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [importing, setImporting] = useState(false);
   const [importError, setImportError] = useState(false);
   const [outcomes, setOutcomes] = useState<Record<string, SkillImportOutcome>>({});
+  const currentRepo = useRef("");
+  const requestGeneration = useRef(0);
 
   // The org's real repos (GET /api/repos - the GitHub credential stays
   // server-side). Empty when unconfigured, so the section states that honestly.
@@ -101,34 +108,59 @@ export function GithubImportSection({
     [repos],
   );
 
-  const onPickRepo = (next: string) => {
+  const selectRepo = (next: string) => {
+    requestGeneration.current += 1;
+    currentRepo.current = next;
     setRepo(next);
+    setScanning(false);
+    setImporting(false);
     setScan(null);
-    setScanError(false);
+    setScanErrorStatus(null);
     setSelected(new Set());
     setOutcomes({});
     setImportError(false);
   };
 
+  const onPickRepo = (next: string) => {
+    setPickerRepo(next);
+    setPublicRepoInput("");
+    selectRepo(next);
+  };
+
+  const onPublicRepoInput = (next: string) => {
+    setPublicRepoInput(next);
+    setPickerRepo("");
+    const nextRepo = parsePublicRepoRef(next) ?? "";
+    if (nextRepo !== currentRepo.current) selectRepo(nextRepo);
+  };
+
+  const publicRepoInvalid = publicRepoInput.length > 0 && !parsePublicRepoRef(publicRepoInput);
+
   const onScan = async () => {
     if (!repo) return;
+    const scannedRepo = repo;
+    const generation = ++requestGeneration.current;
     setScanning(true);
-    setScanError(false);
+    setScanErrorStatus(null);
     setScan(null);
     setOutcomes({});
     setImportError(false);
     try {
-      const result = await scanSkillImports(repo);
+      const result = await scanSkillImports(scannedRepo);
+      if (requestGeneration.current !== generation || currentRepo.current !== scannedRepo) return;
       setScan(result);
       // Pre-select what is new; already-imported paths stay opt-in (re-import
       // is a resync and unchanged content is a no-op).
       setSelected(
         new Set(result.candidates.filter((c) => !c.alreadyImported).map((c) => c.path)),
       );
-    } catch {
-      setScanError(true);
+    } catch (error) {
+      if (requestGeneration.current !== generation || currentRepo.current !== scannedRepo) return;
+      setScanErrorStatus(error instanceof SkillImportRequestError ? error.status : 0);
     } finally {
-      setScanning(false);
+      if (requestGeneration.current === generation && currentRepo.current === scannedRepo) {
+        setScanning(false);
+      }
     }
   };
 
@@ -142,11 +174,14 @@ export function GithubImportSection({
   };
 
   const onImport = async () => {
-    if (!repo || selected.size === 0) return;
+    if (!scan || selected.size === 0) return;
+    const importingRepo = repo;
+    const generation = ++requestGeneration.current;
     setImporting(true);
     setImportError(false);
     try {
-      const { results } = await importSkillPaths(repo, [...selected]);
+      const { results } = await importSkillPaths(scan.repo, [...selected]);
+      if (requestGeneration.current !== generation || currentRepo.current !== importingRepo) return;
       const byPath: Record<string, SkillImportOutcome> = {};
       for (const outcome of results) byPath[outcome.path] = outcome;
       setOutcomes(byPath);
@@ -168,9 +203,12 @@ export function GithubImportSection({
         await onImported();
       }
     } catch {
+      if (requestGeneration.current !== generation || currentRepo.current !== importingRepo) return;
       setImportError(true);
     } finally {
-      setImporting(false);
+      if (requestGeneration.current === generation && currentRepo.current === importingRepo) {
+        setImporting(false);
+      }
     }
   };
 
@@ -178,19 +216,29 @@ export function GithubImportSection({
     <section className="mt-12">
       <h2 className="text-body-medium text-text-primary">Import from GitHub</h2>
       <p className="mt-1 text-caption-1-regular text-text-tertiary">
-        Scan a repository for .claude/skills SKILL.md files and import them as
-        org skills. Re-importing an existing skill resyncs it.
+        Scan one of your repositories, or a public one, for .claude/skills SKILL.md
+        files and import them as org skills. Re-importing an existing skill resyncs it.
       </p>
 
-      <div className="mt-4 flex flex-wrap items-center gap-2">
+      <div className="mt-4 flex flex-wrap items-end gap-2">
         <SearchablePicker
           ariaLabel="Repository to scan"
           triggerLabel="Choose a repository"
           searchPlaceholder="Search repositories..."
           groups={repoGroups}
-          value={repo}
+          value={pickerRepo}
           onChange={onPickRepo}
           triggerClassName="rounded-2lg border border-border-button-default bg-background-primary-default px-2.5 py-1.5 shadow-xs"
+        />
+        <Input
+          className="w-80"
+          size="small"
+          label="Or paste a public repository"
+          placeholder="owner/name or https://github.com/owner/name"
+          value={publicRepoInput}
+          isInvalid={publicRepoInvalid}
+          hint={publicRepoInvalid ? "Enter owner/name or a github.com link." : undefined}
+          onChange={onPublicRepoInput}
         />
         <Button
           variant="secondary"
@@ -208,9 +256,11 @@ export function GithubImportSection({
         </p>
       )}
 
-      {scanError && (
+      {scanErrorStatus !== null && (
         <p className="mt-3 text-caption-1-regular text-text-error-primary">
-          Could not scan {repo}. Try again in a moment.
+          {scanErrorStatus === 403 && publicRepoInput.length > 0
+            ? `${repo} was not found, is private, or GitHub is not connected for this organization.`
+            : `Could not scan ${repo}. Try again in a moment.`}
         </p>
       )}
 

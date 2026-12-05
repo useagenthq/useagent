@@ -27,14 +27,17 @@ appends an immutable revision; runs pinned to an older version are never mutated
 
 ## Skill import
 
-Skills are imported from `SKILL.md` files in the org's GitHub repos. The GitHub
-credential stays server-side. A bad ref or unconfigured backend is `400`; a GitHub
-upstream failure is `502`; a repo not available to the org is `403`.
+Skills are imported from `SKILL.md` files in repositories from the org's GitHub
+listing, or from any public GitHub repository when the org has a GitHub
+connection. A listed repository is read with the org's credential, which stays
+server-side; an unlisted public one is checked and read without a token. A bad ref is `400`; a missing or unusable org
+connection and any unavailable repository are `403`; other GitHub credential
+resolution or upstream failures are `502`.
 
 | Method | Path | Description | Notes |
 | --- | --- | --- | --- |
-| GET | `/api/skills/import/scan` | List the `SKILL.md` files a repo offers, each tagged already-imported. | Query `repo` (required, `"owner/name"`). |
-| POST | `/api/skills/import` | Import selected paths at repo HEAD into org skills. | Body: `repo` (required), `paths[]` (required, non-empty). Returns a per-path outcome (unchanged is a no-op). |
+| GET | `/api/skills/import/scan` | List the `SKILL.md` files an accepted repo offers, each tagged already-imported. | Query `repo` (required, `"owner/name"`). Accepted when listed for the org, or public while the org has a GitHub connection; otherwise `403`. |
+| POST | `/api/skills/import` | Import selected paths at repo HEAD into org skills. | Body: `repo` (required), `paths[]` (required, non-empty). The repo must be listed for the org, or public while the org has a GitHub connection; otherwise `403`. Returns a per-path outcome (unchanged is a no-op). |
 
 ## Skill proposals
 

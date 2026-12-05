@@ -1,4 +1,4 @@
-import { readdir, readFile, stat } from "node:fs/promises";
+import { lstat, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { cloneRepoAtHead, EmptyRepositoryError, resolveRemoteHeadSha } from "../wiki-gen/clone";
 import type { GithubRepositoryAccess } from "./auth";
@@ -106,12 +106,88 @@ async function ghGet(url: string, token: string | null): Promise<Response> {
   }
 }
 
+/** Return GitHub's canonical full name when a repository is publicly visible.
+ * Private, internal, and missing repositories fail closed. */
+export async function publicRepoFullName(
+  repo: string,
+  access: GithubRepositoryAccess,
+): Promise<string | null> {
+  const ref = parseRepoRef(repo);
+  if (!ref) throw new DiscoveryError(`invalid repo ref "${repo}"`, "bad_request");
+
+  const res = await ghGet(`${GITHUB_API}/repos/${ref.owner}/${ref.name}`, access.token);
+  if (res.status === 404) return null;
+  if (!res.ok) {
+    throw new DiscoveryError(
+      `GitHub repository visibility read failed for ${repo}: HTTP ${res.status}`,
+      "upstream",
+    );
+  }
+  if (res.status !== 200) {
+    throw new DiscoveryError(
+      `GitHub repository visibility read returned an unreadable response for ${repo}`,
+      "upstream",
+    );
+  }
+  let body: unknown;
+  try {
+    body = await res.json();
+  } catch {
+    throw new DiscoveryError(
+      `GitHub repository visibility read returned an unreadable response for ${repo}`,
+      "upstream",
+    );
+  }
+  if (typeof body !== "object" || body === null) {
+    throw new DiscoveryError(
+      `GitHub repository visibility read returned an unreadable response for ${repo}`,
+      "upstream",
+    );
+  }
+  const repoInfo = body as { full_name?: unknown; private?: unknown; visibility?: unknown };
+  if (typeof repoInfo.full_name !== "string" || !parseRepoRef(repoInfo.full_name)) {
+    throw new DiscoveryError(
+      `GitHub repository visibility read returned an unreadable response for ${repo}`,
+      "upstream",
+    );
+  }
+  return repoInfo.private === false && repoInfo.visibility === "public"
+    ? repoInfo.full_name
+    : null;
+}
+
 /** Recursively list SKILL.md paths (repo-relative) inside a clone, `.git` excluded. */
 export async function listSkillPathsInDir(dir: string): Promise<string[]> {
-  const all = (await readdir(dir, { recursive: true })) as string[];
-  return all
-    .filter((p) => !p.startsWith(".git/") && p !== ".git" && isSkillPath(p))
-    .sort((a, b) => a.localeCompare(b));
+  const paths: string[] = [];
+  const visit = async (relativeDir: string): Promise<void> => {
+    const entries = await readdir(join(dir, relativeDir), { withFileTypes: true });
+    for (const entry of entries) {
+      if (!relativeDir && entry.name === ".git") continue;
+      const path = relativeDir ? join(relativeDir, entry.name) : entry.name;
+      if (entry.isDirectory()) await visit(path);
+      else if (entry.isFile() && isSkillPath(path)) paths.push(path);
+    }
+  };
+  await visit("");
+  return paths.sort((a, b) => a.localeCompare(b));
+}
+
+/** Read only regular SKILL.md files from a cloned repository. */
+export async function readSkillFiles(
+  dir: string,
+  paths: string[],
+): Promise<DiscoveredSkillFile[]> {
+  const files = await Promise.all(
+    paths.map(async (path): Promise<DiscoveredSkillFile | null> => {
+      const abs = join(dir, path);
+      const info = await lstat(abs);
+      if (!info.isFile()) return null;
+      const sizeBytes = info.size;
+      if (sizeBytes > MAX_SKILL_BYTES) return { path, sizeBytes, text: null };
+      return { path, sizeBytes, text: await readFile(abs, "utf8") };
+    }),
+  );
+  return files.filter((file): file is DiscoveredSkillFile => file !== null);
 }
 
 /**
@@ -138,14 +214,7 @@ export async function discoverSkillFiles(
     const truncated = paths.length > MAX_CANDIDATES;
     const chosen = paths.slice(0, MAX_CANDIDATES);
 
-    const files = await Promise.all(
-      chosen.map(async (path): Promise<DiscoveredSkillFile> => {
-        const abs = join(cloned.dir, path);
-        const sizeBytes = (await stat(abs)).size;
-        if (sizeBytes > MAX_SKILL_BYTES) return { path, sizeBytes, text: null };
-        return { path, sizeBytes, text: await readFile(abs, "utf8") };
-      }),
-    );
+    const files = await readSkillFiles(cloned.dir, chosen);
     return { commitSha: cloned.commitSha, files, truncated };
   } finally {
     await cloned.cleanup();

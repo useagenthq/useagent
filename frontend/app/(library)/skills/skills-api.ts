@@ -144,13 +144,20 @@ export interface SkillScanResult {
   truncated: boolean;
 }
 
+export class SkillImportRequestError extends Error {
+  constructor(public readonly status: number) {
+    super(`skill import request failed with status ${status}`);
+    this.name = "SkillImportRequestError";
+  }
+}
+
 /** The SKILL.md files a repo offers (GET /api/skills/import/scan). */
 export async function scanSkillImports(repo: string): Promise<SkillScanResult> {
   const res = await backendFetch(
     `/api/skills/import/scan?repo=${encodeURIComponent(repo)}`,
     { cache: "no-store" },
   );
-  if (!res.ok) throw new Error(`scan skills ${res.status}`);
+  if (!res.ok) throw new SkillImportRequestError(res.status);
   return (await res.json()) as SkillScanResult;
 }
 
