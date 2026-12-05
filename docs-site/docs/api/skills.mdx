@@ -39,8 +39,8 @@ are refused with `413` before cloning.
 
 | Method | Path | Description | Notes |
 | --- | --- | --- | --- |
-| GET | `/api/skills/import/scan` | List the `SKILL.md` files an accepted repo offers, each tagged already-imported. | Query `repo` (required, `"owner/name"`). Accepted when listed for the org, or public while the org has a GitHub connection. An unavailable unlisted repo is `403`; GitHub quota exhaustion is `429`; an unlisted public repo above 1024 MB is `413`. |
-| POST | `/api/skills/import` | Import selected paths at repo HEAD into org skills. | Body: `repo` (required), `paths[]` (required, non-empty). The repo must be listed for the org, or public while the org has a GitHub connection. An unavailable unlisted repo is `403`; GitHub quota exhaustion is `429`. Returns a per-path outcome (unchanged is a no-op). |
+| GET | `/api/skills/import/scan` | List the `SKILL.md` files an accepted repo offers, each tagged already-imported. | Query `repo` (required, `"owner/name"`). Accepted when listed for the org, or public while the org has a GitHub connection. An unavailable unlisted repo is `403`; GitHub quota exhaustion is `429`; an unlisted public repo above 1024 MB, or `SKILL.md` files totalling more than 128 MB, is `413` before any checkout. |
+| POST | `/api/skills/import` | Import selected paths at repo HEAD into org skills. | Body: `repo` (required), `paths[]` (required, non-empty, at most 1000 distinct). The repo must be listed for the org, or public while the org has a GitHub connection. An unavailable unlisted repo is `403`; GitHub quota exhaustion is `429`. Every path is read before any is written: more than 1000 paths, more than 128 MB of files, or reads still running after 3 minutes is `413` and imports nothing. Returns a per-path outcome (unchanged is a no-op). |
 
 ## Skill proposals
 

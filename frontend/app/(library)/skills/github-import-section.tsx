@@ -365,7 +365,10 @@ export function GithubImportSection({
               <p className="text-caption-1-regular text-text-error-primary">
                 {importErrorStatus === 429
                   ? importErrorMessage || "GitHub rate limit was reached. Try again later."
-                  : "Could not import the selected skills. Try again in a moment."}
+                  : importErrorStatus === 413
+                    ? importErrorMessage ||
+                      "Too much to import at once. Select fewer skills and try again."
+                    : "Could not import the selected skills. Try again in a moment."}
               </p>
             )}
           </div>

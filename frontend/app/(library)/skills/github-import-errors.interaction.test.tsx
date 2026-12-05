@@ -294,6 +294,60 @@ describe("GithubImportSection failures", () => {
     expect(container?.textContent).toContain("GitHub rate limit was reached. Try again later.");
   });
 
+  test("a 413 import shows the server limit message", async () => {
+    scanResponse = () =>
+      Response.json({
+        repo: "acme/skills",
+        sha: "1234567890",
+        candidates: [
+          {
+            path: "skills/review/SKILL.md",
+            name: "Review changes",
+            description: "Review a change carefully.",
+            sizeBytes: 120,
+            alreadyImported: false,
+          },
+        ],
+        skipped: [],
+        truncated: false,
+      });
+    const message =
+      "Reading the selected skills from GitHub took longer than 3 minutes, so nothing was imported. Select fewer skills and try again.";
+    importResponse = () => Response.json({ error: message }, { status: 413 });
+    await chooseRepo();
+    await click(button("Scan repository", container ?? document.body));
+    await click(button("Import selected", container ?? document.body));
+
+    expect(container?.textContent).toContain(message);
+  });
+
+  test("a 413 import without a backend message uses the fixed fallback", async () => {
+    scanResponse = () =>
+      Response.json({
+        repo: "acme/skills",
+        sha: "1234567890",
+        candidates: [
+          {
+            path: "skills/review/SKILL.md",
+            name: "Review changes",
+            description: "Review a change carefully.",
+            sizeBytes: 120,
+            alreadyImported: false,
+          },
+        ],
+        skipped: [],
+        truncated: false,
+      });
+    importResponse = () => new Response("too large", { status: 413 });
+    await chooseRepo();
+    await click(button("Scan repository", container ?? document.body));
+    await click(button("Import selected", container ?? document.body));
+
+    expect(container?.textContent).toContain(
+      "Too much to import at once. Select fewer skills and try again.",
+    );
+  });
+
   test("keeps a scan when the pasted value still names the same repository", async () => {
     scanResponse = () =>
       Response.json({

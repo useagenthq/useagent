@@ -35,7 +35,7 @@ export const MAX_SKILL_BYTES = 64 * 1024;
  *  local shallow clone (cheap disk I/O, not per-file API calls), so this only
  *  bounds the response payload; a repo with more is reported `truncated`.
  *  Sized above the largest real skill repo (542 files) with headroom. */
-const MAX_CANDIDATES = 1000;
+export const MAX_CANDIDATES = 1000;
 export const MAX_PUBLIC_SCAN_REPO_KB = 1024 * 1024;
 
 /** One discovered SKILL.md. `text` is null when the file is over the size cap

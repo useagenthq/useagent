@@ -21,9 +21,9 @@ import { importSkills, scanSkillCandidates } from "./import";
 // GitHub skill import routes ("import Skills from a repo"). Mounted
 // at /api/skills/import, org-scoped like the rest of the skills surface. The
 // GitHub credential stays server-side. A bad ref / unconfigured backend is a
-// 400, GitHub rate limits are 429, oversized public repository scans are 413,
-// and other GitHub failures are 502. A repository is accepted when it is in
-// the org's listing or GitHub says it is public; anything else is a 403.
+// 400, GitHub rate limits are 429, oversized scans and imports over their caps
+// are 413, and other GitHub failures are 502. A repository is accepted when it
+// is in the org's listing or GitHub says it is public; anything else is a 403.
 // ---------------------------------------------------------------------------
 
 export const skillImportRoutes = new Hono<AppEnv>();

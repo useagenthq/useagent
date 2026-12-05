@@ -34,6 +34,8 @@ let fixture: Fixture;
 const visibilityRequests: string[] = [];
 const githubRequests: Array<{ path: string; authorization: string | null }> = [];
 const cloneTokens: Array<string | null> = [];
+/** Runs on every contents read; the deadline test uses it to advance a fake clock. */
+let onContentsRead: () => void = () => {};
 
 function canonicalDoc(name: string, description: string): string {
   return `---
@@ -157,6 +159,7 @@ function installGithubMock(): void {
 
     const contents = /^\/repos\/([^/]+\/[^/]+)\/contents\/(.+)$/.exec(p);
     if (contents) {
+      onContentsRead();
       if (contents[1]?.toLowerCase() === "pub/changed") {
         return new Response(JSON.stringify({ message: "Not Found" }), { status: 404 });
       }
@@ -242,6 +245,7 @@ beforeEach(() => {
   visibilityRequests.length = 0;
   githubRequests.length = 0;
   cloneTokens.length = 0;
+  onContentsRead = () => {};
 });
 
 const DEPLOY = ".claude/skills/deploy/SKILL.md";
@@ -560,6 +564,92 @@ describe("POST /api/skills/import — created / updated / unchanged idempotency"
       body: { repo: "bogus", paths: [DEPLOY] },
     });
     expect(badRepo.status).toBe(400);
+  });
+});
+
+describe("POST /api/skills/import bounds", () => {
+  const contentsReads = () =>
+    githubRequests.filter((request) => request.path.includes("/contents/"));
+  const importedNames = async (): Promise<string[]> => {
+    const list = await json<{ skills: Array<{ name: string }> }>(`/api/skills`, {
+      cookies: A.cookies,
+    });
+    return list.body.skills.map((skill) => skill.name);
+  };
+
+  test("1,001 paths are refused before any file read; 1,000 are read", async () => {
+    const paths = Array.from({ length: 1001 }, (_, index) => `skills/bound-${index}/SKILL.md`);
+    const over = await json<any>(`/api/skills/import`, {
+      method: "POST",
+      cookies: A.cookies,
+      body: { repo: "pub/skills", paths },
+    });
+    expect(over.status).toBe(413);
+    expect(over.body.error).toBe("Import at most 1000 skills at a time (this request has 1001).");
+    expect(contentsReads()).toEqual([]);
+    expect(cloneTokens).toEqual([]);
+
+    const atCap = await json<any>(`/api/skills/import`, {
+      method: "POST",
+      cookies: A.cookies,
+      body: { repo: "pub/skills", paths: paths.slice(0, 1000) },
+    });
+    expect(atCap.status).toBe(200);
+    expect(atCap.body.results).toHaveLength(1000);
+    expect(contentsReads()).toHaveLength(1000);
+  });
+
+  test("files over the byte cap are refused and nothing is imported", async () => {
+    const small = "skills/bytes-small/SKILL.md";
+    const largeA = "skills/bytes-large-a/SKILL.md";
+    const largeB = "skills/bytes-large-b/SKILL.md";
+    fixture.files = {
+      [small]: { text: canonicalDoc("BytesCapSmall", "read before the cap") },
+      [largeA]: { text: "x", size: 70 * 1024 * 1024 },
+      [largeB]: { text: "x", size: 70 * 1024 * 1024 },
+    };
+
+    const imported = await json<any>(`/api/skills/import`, {
+      method: "POST",
+      cookies: A.cookies,
+      body: { repo: "pub/skills", paths: [small, largeA, largeB] },
+    });
+
+    expect(imported.status).toBe(413);
+    expect(imported.body.error).toBe(
+      "The selected skill files total more than 128 MB, so nothing was imported. Select fewer skills and try again.",
+    );
+    expect(await importedNames()).not.toContain("BytesCapSmall");
+  });
+
+  test("an import past its deadline stops reading and imports nothing", async () => {
+    const paths = ["a", "b", "c"].map((name) => `skills/deadline-${name}/SKILL.md`);
+    fixture.files = Object.fromEntries(
+      paths.map((path, index) => [path, { text: canonicalDoc(`DeadlineSkill${index}`, "slow") }]),
+    );
+    const realNow = Date.now;
+    let offsetMs = 0;
+    Date.now = () => realNow() + offsetMs;
+    // Each GitHub read takes 100 s on this clock, so the third starts past 3 minutes.
+    onContentsRead = () => {
+      offsetMs += 100_000;
+    };
+    try {
+      const imported = await json<any>(`/api/skills/import`, {
+        method: "POST",
+        cookies: A.cookies,
+        body: { repo: "pub/skills", paths },
+      });
+
+      expect(imported.status).toBe(413);
+      expect(imported.body.error).toBe(
+        "Reading the selected skills from GitHub took longer than 3 minutes, so nothing was imported. Select fewer skills and try again.",
+      );
+      expect(contentsReads()).toHaveLength(2);
+    } finally {
+      Date.now = realNow;
+    }
+    expect((await importedNames()).filter((name) => name.startsWith("DeadlineSkill"))).toEqual([]);
   });
 });
 
