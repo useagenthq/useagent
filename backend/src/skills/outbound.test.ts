@@ -308,6 +308,21 @@ describe("findOutboundSends", () => {
     });
   });
 
+  test("handles a long punctuation run inside a URL in under 1000 ms", () => {
+    const markdown = `https://example.com/${",".repeat(65_500)}x`;
+
+    const startedAt = performance.now();
+    const summary = findOutboundSends(markdown);
+    const elapsed = performance.now() - startedAt;
+
+    expect(summary).toEqual({
+      hosts: ["example.com"],
+      lines: [{ line: 1, kind: "url", host: "example.com" }],
+      truncated: false,
+    });
+    expect(elapsed).toBeLessThan(1000);
+  });
+
   test("counts CRLF lines", () => {
     expect(findOutboundSends("first\r\nsecond\r\ncurl $ENDPOINT")).toEqual({
       hosts: [],

@@ -8,6 +8,7 @@ import {
   resolveRepoHeadSha,
 } from "../github/discovery";
 import type { GithubRepositoryAccess } from "../github/auth";
+import { trimTrailingChars } from "../util/trim-trailing";
 import type { SkillContent } from "./format";
 import { importSkillFromSource, listImportedPaths } from "./import-repo";
 import { findOutboundSends, type OutboundSummary } from "./outbound";
@@ -128,7 +129,7 @@ function splitFrontmatter(raw: string): {
 
 /** Classify a `## Heading` as one of the three canonical sections, or null. */
 function classifyHeading(heading: string): SectionKey | null {
-  const h = heading.trim().toLowerCase().replace(/[:.]+$/, "").trim();
+  const h = trimTrailingChars(heading.trim().toLowerCase(), ":.").trim();
   return (CANONICAL_SECTIONS as readonly string[]).includes(h) ? (h as SectionKey) : null;
 }
 
@@ -168,10 +169,10 @@ function splitByH2(body: string): Block[] {
   const blocks: Block[] = [];
   let current: Block = { heading: null, lines: [] };
   for (const line of body.split(/\r?\n/)) {
-    const m = /^##\s+(.+?)\s*$/.exec(line);
+    const m = /^##\s+(.+)$/.exec(line);
     if (m) {
       blocks.push(current);
-      current = { heading: m[1]!, lines: [] };
+      current = { heading: m[1]!.trimEnd(), lines: [] };
     } else {
       current.lines.push(line);
     }
