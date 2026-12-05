@@ -9,6 +9,7 @@
 
 import {
   DECK_REFERENCE_HEIGHT,
+  deckBlockFontSize,
   resolveBlockColor,
   resolveSlideBackground,
   type DeckBackground,
@@ -57,7 +58,7 @@ function blockStyle(block: DeckBlock, deck: PresentationDeck): CSSProperties {
   return {
     ...base,
     color: resolveBlockColor(block, deck.theme),
-    fontSize: cqh(block.style?.fontSize ?? (block.type === "heading" ? 96 : 44)),
+    fontSize: cqh(deckBlockFontSize(block)),
     fontWeight: (block.style?.bold ?? block.type === "heading") ? 700 : 400,
     fontStyle: block.style?.italic ? "italic" : "normal",
     textAlign: block.style?.align ?? "left",

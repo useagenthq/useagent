@@ -44,6 +44,11 @@ export const PRESENTATION_SCHEMA_VERSION = 2 as const;
 export const DECK_REFERENCE_WIDTH = 1920;
 export const DECK_REFERENCE_HEIGHT = 1080;
 
+/** The editor's reference-pixel font size for a block without an override. */
+export function deckBlockFontSize(block: Pick<DeckBlock, "type" | "style">): number {
+  return block.style?.fontSize ?? (block.type === "heading" ? 96 : 44);
+}
+
 export type DeckBlockType = "heading" | "text" | "image" | "shape";
 export type DeckTextAlign = "left" | "center" | "right";
 

@@ -669,6 +669,52 @@ describe("artifact native formats", () => {
     expect(Object.keys(zip.files).some((name) => /notesSlide\d+\.xml$/.test(name))).toBe(true);
   });
 
+  test("exports unstyled deck text at the editor defaults and preserves explicit font sizes", async () => {
+    const deck: PresentationDeck = {
+      schemaVersion: 2,
+      theme: DECK_THEME_PRESETS[0]!.theme,
+      slides: [{
+        id: "slide-1",
+        blocks: [
+          { id: "heading", type: "heading", x: 5, y: 5, w: 90, h: 20, content: "Default heading" },
+          { id: "text", type: "text", x: 5, y: 30, w: 90, h: 20, content: "Default text" },
+          {
+            id: "explicit",
+            type: "text",
+            x: 5,
+            y: 55,
+            w: 90,
+            h: 20,
+            content: "Explicit text",
+            style: { fontSize: 32 },
+          },
+        ],
+      }],
+    };
+
+    const output = await renderArtifactExport({ deck }, "pptx");
+    const zip = await JSZip.loadAsync(output.bytes);
+    const slideFile = zip.file("ppt/slides/slide1.xml");
+    expect(slideFile).not.toBeNull();
+    const slideXml = await slideFile!.async("string");
+
+    expect(slideXml).toContain("<a:t>Default heading</a:t>");
+    expect(slideXml).toContain("<a:t>Default text</a:t>");
+    expect(slideXml).toContain("<a:t>Explicit text</a:t>");
+    const runs = slideXml.match(/<a:r>[\s\S]*?<\/a:r>/g) ?? [];
+    const headingRun = runs.find((run) => run.includes("<a:t>Default heading</a:t>"));
+    const textRun = runs.find((run) => run.includes("<a:t>Default text</a:t>"));
+    const explicitRun = runs.find((run) => run.includes("<a:t>Explicit text</a:t>"));
+    expect(headingRun).toBeDefined();
+    expect(textRun).toBeDefined();
+    expect(explicitRun).toBeDefined();
+
+    const runSize = (run: string): string | undefined => /<a:rPr[^>]*\bsz="(\d+)"/.exec(run)?.[1];
+    expect(runSize(headingRun!)).toBe("3600");
+    expect(runSize(textRun!)).toBe("1650");
+    expect(runSize(explicitRun!)).toBe("1200");
+  });
+
   test("renders supported PDF text into the PDF content stream", async () => {
     const output = await renderArtifactExport({ pdfText: "Quarterly report" }, "pdf");
     expect(output.contentType).toBe(PDF_CONTENT_TYPE);
