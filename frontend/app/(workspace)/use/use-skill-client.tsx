@@ -35,6 +35,11 @@ function skippedAtFolder(path: string, folder: string): boolean {
   return fileName.toLowerCase() === "skill.md" && parts.join("/") === folder;
 }
 
+function skippedBelowFolder(path: string, folder: string): boolean {
+  const prefix = folder ? `${folder}/` : "";
+  return path.startsWith(prefix) && !skippedAtFolder(path, folder);
+}
+
 export function SkillPreviewCard({
   candidate,
   importedFromDefaultBranch = false,
@@ -42,6 +47,8 @@ export function SkillPreviewCard({
   error,
   onUse,
   titleAsHeading2 = false,
+  scanTruncated = false,
+  scanHasSkipped = false,
 }: {
   candidate: SkillImportCandidate;
   importedFromDefaultBranch?: boolean;
@@ -49,6 +56,8 @@ export function SkillPreviewCard({
   error: string | null;
   onUse: () => void;
   titleAsHeading2?: boolean;
+  scanTruncated?: boolean;
+  scanHasSkipped?: boolean;
 }) {
   return (
     <section className="rounded-2xl border border-border-button-default bg-background-primary-default p-5 shadow-sm">
@@ -104,6 +113,7 @@ export function SkillPreviewCard({
           </ButtonLink>
         )}
       </div>
+      <ScanWarnings truncated={scanTruncated} hasSkipped={scanHasSkipped} />
     </section>
   );
 }
@@ -122,6 +132,8 @@ export function UseSkillClient({
   const [scanning, setScanning] = useState(Boolean(skillRef));
   const [scanMessage, setScanMessage] = useState<string | null>(null);
   const [scanRepo, setScanRepo] = useState<string | null>(null);
+  const [scanTruncated, setScanTruncated] = useState(false);
+  const [scanHasSkipped, setScanHasSkipped] = useState(false);
   const [importing, setImporting] = useState(false);
   const [importMessage, setImportMessage] = useState<string | null>(null);
   const generation = useRef(0);
@@ -135,6 +147,8 @@ export function UseSkillClient({
     setSelectedPath("");
     setScanMessage(null);
     setScanRepo(null);
+    setScanTruncated(false);
+    setScanHasSkipped(false);
     setImportMessage(null);
     setImporting(false);
     if (!repo) {
@@ -159,6 +173,10 @@ export function UseSkillClient({
           folder === null
             ? null
             : scan.skipped.find((item) => skippedAtFolder(item.path, folder));
+        const skippedBelow =
+          folder === null
+            ? scan.skipped
+            : scan.skipped.filter((item) => skippedBelowFolder(item.path, folder));
         const matches =
           linkedPath === null
             ? scan.candidates
@@ -173,7 +191,13 @@ export function UseSkillClient({
                     : scan.candidates.filter((candidate) =>
                         candidateBelowFolder(candidate, folder),
                       );
+        const matchesComeFromList =
+          linkedPath === null || (directMatches.length === 0 && matches.length > 0);
         setCandidates(matches);
+        setScanTruncated(matchesComeFromList && scan.truncated);
+        setScanHasSkipped(
+          matchesComeFromList && skippedBelow.length > 0 && !directSkipped,
+        );
         if (matches.length === 1) setSelectedPath(matches[0]?.path ?? "");
         if (matches.length === 0) {
           const linkedFolder = folder ?? linkedPath?.slice(1).join("/") ?? "";
@@ -184,6 +208,12 @@ export function UseSkillClient({
           } else if (scan.truncated) {
             setScanMessage(
               "The repository listing was truncated; the skill may exist but could not be listed.",
+            );
+          } else if (skippedBelow.length > 0) {
+            setScanMessage(
+              folder
+                ? `Every SKILL.md file in ${folder} was skipped for exceeding the size cap.`
+                : `Every SKILL.md file in ${scan.repo} was skipped for exceeding the size cap.`,
             );
           } else if (linkedPath === null) {
             setScanMessage(`No SKILL.md files found in ${scan.repo}.`);
@@ -259,7 +289,11 @@ export function UseSkillClient({
           <RadioGroup
             aria-label="Skill to use"
             value={selectedPath}
-            onChange={(value) => setSelectedPath(String(value))}
+            isDisabled={importing}
+            onChange={(value) => {
+              setSelectedPath(String(value));
+              setImportMessage(null);
+            }}
             className="mt-4"
           >
             {candidates.map((candidate) => (
@@ -273,6 +307,7 @@ export function UseSkillClient({
               Cancel
             </ButtonLink>
           ) : null}
+          <ScanWarnings truncated={scanTruncated} hasSkipped={scanHasSkipped} />
         </section>
       ) : null}
       {selected ? (
@@ -283,6 +318,8 @@ export function UseSkillClient({
           error={importMessage}
           onUse={() => void useSkill()}
           titleAsHeading2={candidates.length > 1}
+          scanTruncated={candidates.length === 1 && scanTruncated}
+          scanHasSkipped={candidates.length === 1 && scanHasSkipped}
         />
       ) : null}
     </div>
@@ -292,10 +329,29 @@ export function UseSkillClient({
 function PlainState({ message }: { message: string }) {
   return (
     <section className="rounded-2xl border border-border-button-default bg-background-primary-default p-5 shadow-sm">
-      <p className="text-body-2-regular text-text-secondary">{message}</p>
+      <p role="status" className="text-body-2-regular text-text-secondary">
+        {message}
+      </p>
       <ButtonLink href="/skills" variant="secondary" size="small" className="mt-4">
         Go to Skills
       </ButtonLink>
     </section>
+  );
+}
+
+function ScanWarnings({ truncated, hasSkipped }: { truncated: boolean; hasSkipped: boolean }) {
+  return (
+    <>
+      {truncated ? (
+        <p className="mt-3 text-caption-1-regular text-text-secondary">
+          The repository listing was truncated, so some skills may be missing.
+        </p>
+      ) : null}
+      {hasSkipped ? (
+        <p className="mt-3 text-caption-1-regular text-text-secondary">
+          Some SKILL.md files were skipped for exceeding the size cap.
+        </p>
+      ) : null}
+    </>
   );
 }

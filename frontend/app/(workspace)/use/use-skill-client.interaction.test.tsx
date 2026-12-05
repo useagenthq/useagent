@@ -283,6 +283,20 @@ describe("UseSkillClient", () => {
     expect(container.textContent).toContain("Skill B (skills/b/SKILL.md)");
   });
 
+  test("a tree link containing only a ref reports a skipped root skill", async () => {
+    scanResponse = () =>
+      scanWith({
+        candidates: [candidate("skills/nested/SKILL.md", "Nested skill")],
+        skipped: [{ path: "SKILL.md", sizeBytes: 1_048_577, reason: "too_large" }],
+      });
+    await render({ repo: "acme/skills", linkedPath: ["dev"] });
+
+    expect(container.textContent).toContain(
+      "The SKILL.md file in the repository root was skipped for exceeding the size cap.",
+    );
+    expect(container.textContent).not.toContain("Choose a skill");
+  });
+
   test("a missing linked folder says only the default branch is read", async () => {
     scanResponse = () =>
       scan(candidate("SKILL.md", "Root skill"), candidate("skills/a/SKILL.md", "Skill A"));
@@ -366,6 +380,26 @@ describe("UseSkillClient", () => {
     expect(container.textContent).toContain("Go to Skills");
   });
 
+  test("the scan status live region announces scanning and the 403 result", async () => {
+    let resolveScan: ((response: Response) => void) | undefined;
+    scanResponse = () =>
+      new Promise<Response>((resolve) => {
+        resolveScan = resolve;
+      });
+    await render({ repo: "acme/private", linkedPath: null });
+
+    const status = container.querySelector('[role="status"]');
+    expect(status?.textContent).toBe("Scanning repository...");
+
+    await act(async () => resolveScan?.(new Response("forbidden", { status: 403 })));
+    await flush();
+
+    expect(container.querySelector('[role="status"]')).toBe(status);
+    expect(status?.textContent).toBe(
+      "acme/private was not found, is private, or GitHub is not connected for this organization.",
+    );
+  });
+
   test("a 403 scan uses the shared public repository message", async () => {
     scanResponse = () => new Response("forbidden", { status: 403 });
     await render({ repo: "acme/private", linkedPath: null });
@@ -427,6 +461,149 @@ describe("UseSkillClient", () => {
     expect(container.querySelector('a[href="/skills"]')).toBeNull();
   });
 
+  test("the chooser is disabled and keeps its preview while an import is pending", async () => {
+    let resolveImport: ((response: Response) => void) | undefined;
+    scanResponse = () =>
+      scan(candidate("skills/a/SKILL.md", "Skill A"), candidate("skills/b/SKILL.md", "Skill B"));
+    importResponse = () =>
+      new Promise<Response>((resolve) => {
+        resolveImport = resolve;
+      });
+    await render({ repo: "acme/skills", linkedPath: null });
+    await click("Skill A");
+    await click("Use this skill");
+
+    const radios = Array.from(container.querySelectorAll<HTMLInputElement>('input[type="radio"]'));
+    expect(radios).toHaveLength(2);
+    expect(radios.every((radio) => radio.disabled)).toBe(true);
+
+    await click("Skill B");
+
+    expect(container.querySelector("h2")?.textContent).toBe("Skill A");
+    expect(container.querySelector("h2")?.textContent).not.toBe("Skill B");
+
+    await act(async () => {
+      resolveImport?.(
+        Response.json({
+          repo: "acme/skills",
+          sha: "1234567890",
+          results: [
+            { path: "skills/a/SKILL.md", action: "skipped", reason: "not_found" },
+          ],
+        }),
+      );
+    });
+    await flush();
+
+    expect(radios.every((radio) => !radio.disabled)).toBe(true);
+  });
+
+  test("a truncated scan with a candidate warns that skills may be missing", async () => {
+    scanResponse = () =>
+      scanWith({ candidates: [candidate("SKILL.md", "Root skill")], truncated: true });
+    await render({ repo: "acme/skills", linkedPath: null });
+
+    expect(container.textContent).toContain(
+      "The repository listing was truncated, so some skills may be missing.",
+    );
+  });
+
+  test("a scan with a candidate warns that oversized skills were skipped", async () => {
+    scanResponse = () =>
+      scanWith({
+        candidates: [candidate("skills/a/SKILL.md", "Skill A")],
+        skipped: [{ path: "skills/b/SKILL.md", sizeBytes: 1_048_577, reason: "too_large" }],
+      });
+    await render({ repo: "acme/skills", linkedPath: null });
+
+    expect(container.textContent).toContain(
+      "Some SKILL.md files were skipped for exceeding the size cap.",
+    );
+  });
+
+  test("a folder preview ignores skipped skills outside the linked folder", async () => {
+    scanResponse = () =>
+      scanWith({
+        candidates: [candidate("skills/review/SKILL.md")],
+        skipped: [{ path: "other/SKILL.md", sizeBytes: 1_048_577, reason: "too_large" }],
+      });
+    await render({ repo: "acme/skills", linkedPath: ["main", "skills", "review"] });
+
+    expect(container.textContent).toContain("Skill preview");
+    expect(container.textContent).not.toContain(
+      "Some SKILL.md files were skipped for exceeding the size cap.",
+    );
+  });
+
+  test("an exact folder preview ignores skipped skills below the linked folder", async () => {
+    scanResponse = () =>
+      scanWith({
+        candidates: [candidate("skills/review/SKILL.md")],
+        skipped: [
+          {
+            path: "skills/review/nested/SKILL.md",
+            sizeBytes: 1_048_577,
+            reason: "too_large",
+          },
+        ],
+      });
+    await render({ repo: "acme/skills", linkedPath: ["main", "skills", "review"] });
+
+    expect(container.textContent).toContain("Skill preview");
+    expect(container.textContent).not.toContain(
+      "Some SKILL.md files were skipped for exceeding the size cap.",
+    );
+  });
+
+  test("a nested fallback chooser warns about skipped skills below the linked folder", async () => {
+    scanResponse = () =>
+      scanWith({
+        candidates: [
+          candidate("skills/review/a/SKILL.md", "Skill A"),
+          candidate("skills/review/b/SKILL.md", "Skill B"),
+        ],
+        skipped: [
+          {
+            path: "skills/review/c/SKILL.md",
+            sizeBytes: 1_048_577,
+            reason: "too_large",
+          },
+        ],
+      });
+    await render({ repo: "acme/skills", linkedPath: ["main", "skills", "review"] });
+
+    expect(container.textContent).toContain("Choose a skill");
+    expect(container.textContent).toContain(
+      "Some SKILL.md files were skipped for exceeding the size cap.",
+    );
+  });
+
+  test("a repository with only oversized skills says every skill was skipped", async () => {
+    scanResponse = () =>
+      scanWith({
+        skipped: [{ path: "skills/a/SKILL.md", sizeBytes: 1_048_577, reason: "too_large" }],
+      });
+    await render({ repo: "acme/skills", linkedPath: null });
+
+    expect(container.textContent).toContain(
+      "Every SKILL.md file in acme/skills was skipped for exceeding the size cap.",
+    );
+  });
+
+  test("a folder with only oversized nested skills says every skill was skipped", async () => {
+    scanResponse = () =>
+      scanWith({
+        skipped: [
+          { path: "skills/review/a/SKILL.md", sizeBytes: 1_048_577, reason: "too_large" },
+        ],
+      });
+    await render({ repo: "acme/skills", linkedPath: ["main", "skills", "review"] });
+
+    expect(container.textContent).toContain(
+      "Every SKILL.md file in skills/review was skipped for exceeding the size cap.",
+    );
+  });
+
   test("a skipped import shows a plain message", async () => {
     scanResponse = () => scan(candidate("SKILL.md"));
     importResponse = () =>
@@ -442,6 +619,33 @@ describe("UseSkillClient", () => {
       "This skill was skipped and was not added to your library.",
     );
     expect(replacements).toEqual([]);
+  });
+
+  test("choosing another candidate clears a skipped import message", async () => {
+    scanResponse = () =>
+      scan(candidate("skills/a/SKILL.md", "Skill A"), candidate("skills/b/SKILL.md", "Skill B"));
+    importResponse = () =>
+      Response.json({
+        repo: "acme/skills",
+        sha: "1234567890",
+        results: [
+          { path: "skills/a/SKILL.md", action: "skipped", reason: "not_found" },
+        ],
+      });
+    await render({ repo: "acme/skills", linkedPath: null });
+    await click("Skill A");
+    await click("Use this skill");
+
+    expect(container.textContent).toContain(
+      "This skill was skipped and was not added to your library.",
+    );
+
+    await click("Skill B");
+
+    expect(container.querySelector("h2")?.textContent).toBe("Skill B");
+    expect(container.textContent).not.toContain(
+      "This skill was skipped and was not added to your library.",
+    );
   });
 
   test("an import request failure shows a retry message", async () => {
