@@ -163,16 +163,41 @@ interface Block {
   lines: string[];
 }
 
+/** Return the capture from the historical /^##\s+(.+?)\s*$/ heading matcher. */
+export function h2Heading(line: string): string | null {
+  if (!line.startsWith("##")) return null;
+
+  const rest = line.slice(2);
+  if (!rest || rest[0]!.trim() !== "") return null;
+
+  const core = rest.trim();
+  if (core) {
+    for (const char of core) {
+      if (char === "\n" || char === "\r" || char === "\u2028" || char === "\u2029") return null;
+    }
+    return core;
+  }
+
+  // \s+ must consume at least one character before the capture. For an
+  // all-whitespace suffix, the lazy capture is the last character that `.`
+  // accepts while the remaining suffix is consumed by \s*.
+  for (let k = rest.length - 1; k >= 1; k--) {
+    const char = rest[k]!;
+    if (char !== "\n" && char !== "\r" && char !== "\u2028" && char !== "\u2029") return char;
+  }
+  return null;
+}
+
 /** Split a markdown body into blocks at top-level (`## `) headings. Deeper
  *  headings (`### `+) and the H1 title stay as block content. */
 function splitByH2(body: string): Block[] {
   const blocks: Block[] = [];
   let current: Block = { heading: null, lines: [] };
   for (const line of body.split(/\r?\n/)) {
-    const m = /^##\s+(.+)$/.exec(line);
-    if (m) {
+    const heading = h2Heading(line);
+    if (heading !== null) {
       blocks.push(current);
-      current = { heading: m[1]!.trimEnd(), lines: [] };
+      current = { heading, lines: [] };
     } else {
       current.lines.push(line);
     }

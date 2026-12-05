@@ -1,5 +1,63 @@
 import { describe, expect, test } from "bun:test";
-import { parseSkillMarkdown } from "./import";
+import { h2Heading, parseSkillMarkdown } from "./import";
+
+const HEADING_ALPHABET = ["#", " ", "\t", "\r", "\n", "\u2028", "\u00a0", "a", ":"];
+
+function forEachString(maxLength: number, visit: (value: string) => void): number {
+  let count = 0;
+  const generate = (prefix: string, remaining: number): void => {
+    if (remaining === 0) {
+      visit(prefix);
+      count++;
+      return;
+    }
+    for (const char of HEADING_ALPHABET) generate(prefix + char, remaining - 1);
+  };
+
+  for (let length = 0; length <= maxLength; length++) generate("", length);
+  return count;
+}
+
+function expectOldHeadingMatch(value: string): void {
+  const expected = /^##\s+(.+?)\s*$/.exec(value)?.[1] ?? null;
+  const actual = h2Heading(value);
+  if (actual !== expected) expect(actual, JSON.stringify(value)).toBe(expected);
+}
+
+describe("h2Heading", () => {
+  test("is equivalent to the old regex over exhaustive short inputs", () => {
+    const prefixedCount = forEachString(5, (suffix) => expectOldHeadingMatch(`##${suffix}`));
+    const unprefixedCount = forEachString(6, expectOldHeadingMatch);
+
+    expect(prefixedCount).toBe(66_430);
+    expect(unprefixedCount).toBe(597_871);
+  });
+
+  test("preserves literal old-regex edge cases", () => {
+    expect(h2Heading("## Verify:\r")).toBe("Verify:");
+    expect(h2Heading("## Verify:\u2028")).toBe("Verify:");
+    expect(h2Heading("##   ")).toBe(" ");
+    expect(h2Heading("##\t\r")).toBeNull();
+    expect(h2Heading("## \t\r")).toBe("\t");
+    expect(h2Heading("## a\rb")).toBeNull();
+    expect(h2Heading("##x")).toBeNull();
+  });
+
+  test("handles long adversarial headings in under 1000 ms each", () => {
+    for (const value of [
+      `## a${" ".repeat(65_500)}\r`,
+      `## a${" ".repeat(65_500)}\u2028`,
+      `## a${" ".repeat(65_000)}x`,
+    ]) {
+      const startedAt = performance.now();
+      const heading = h2Heading(value);
+      const elapsed = performance.now() - startedAt;
+
+      expect(heading).toBe(value.slice(3).trim());
+      expect(elapsed).toBeLessThan(1000);
+    }
+  });
+});
 
 describe("parseSkillMarkdown headings", () => {
   test("preserves heading parsing edge cases", () => {
