@@ -8,7 +8,8 @@ if (typeof window === "undefined") GlobalRegistrator.register({ url: "http://loc
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const { act } = await import("react");
-const { createRoot } = await import("react-dom/client");
+const { createRoot, hydrateRoot } = await import("react-dom/client");
+const { renderToString } = await import("react-dom/server");
 
 async function beforeDeadline<T>(promise: Promise<T>): Promise<T> {
   return Promise.race([
@@ -215,6 +216,37 @@ describe("quick ask composer lifecycle", () => {
     expect(app.confirmed).toEqual([]);
     expect(app.waiting()).toBe("Start this from the shortcut");
     expect(container.textContent).toBe("");
+  });
+
+  test("a page that starts to unload, such as on View > Reload, never confirms a read still on its way", async () => {
+    const app = desktopApp();
+    const reply = app.delayTake();
+    await render(app.bridge, false);
+    await settle(() => window.dispatchEvent(new Event("beforeunload")));
+    await reply("Asked before the reload");
+    expect(app.confirmed).toEqual([]);
+    expect(app.waiting()).toBe("Asked before the reload");
+    expect(submissions).toEqual([]);
+  });
+
+  test("activity before New thread was ready (typing into the server-rendered box) counts as touched", async () => {
+    const app = desktopApp("Waiting quick ask");
+    const page = <StrictMode><Harness bridge={app.bridge} ready={true} /></StrictMode>;
+    await beforeDeadline(act(async () => root.unmount()));
+    container.innerHTML = renderToString(page);
+    Object.defineProperty(navigator, "userActivation", { value: { hasBeenActive: true }, configurable: true });
+    try {
+      await beforeDeadline(act(async () => {
+        root = hydrateRoot(container, page);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }));
+    } finally {
+      delete (navigator as { userActivation?: unknown }).userActivation;
+    }
+    expect(app.takes()).toBe(0);
+    expect(app.confirmed).toEqual([]);
+    expect(app.waiting()).toBe("Waiting quick ask");
+    expect(submissions).toEqual([]);
   });
 
   test("touching New thread before the composer is ready stops the automatic send", async () => {

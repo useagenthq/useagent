@@ -1,9 +1,13 @@
-import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from "react";
 import type { UseAgentDesktopBridge } from "@/components/runners/desktop-bridge";
 import { takeQuickAskText } from "./quick-ask-readiness";
 
-/** Any of these on the page since it loaded means the member is using New thread. */
-const TOUCHES = ["keydown", "pointerdown", "paste", "drop", "input"] as const;
+/**
+ * Any of these since the page loaded means the member is using New thread; beforeunload means it is
+ * leaving (a reload, say), so a read still on its way is not taken. It only listens and never asks to stay.
+ */
+const TOUCHES = ["keydown", "pointerdown", "paste", "drop", "input", "beforeunload"] as const;
+const subscribeToNothing = () => () => {};
 
 /**
  * A quick ask goes only into an untouched New thread: opened without a query string, no text, and no key,
@@ -21,11 +25,14 @@ export function useQuickAskPrompt(
   const touched = useRef(false);
   const promptRef = useRef(prompt);
   promptRef.current = prompt;
+  // True when this page was hydrated from server HTML: the member could act before the listeners below.
+  const hydrated = useRef(useSyncExternalStore(subscribeToNothing, () => false, () => true));
   const [pending, setPending] = useState<string | null>(null);
   const untouched = () => !touched.current && !promptRef.current.trim();
   useEffect(() => {
     alive.current = true;
-    touched.current ||= window.location.search !== "";
+    touched.current ||= window.location.search !== ""
+      || (hydrated.current && navigator.userActivation?.hasBeenActive === true);
     // Touching the page also stops an automatic send still waiting for the composer to be ready.
     const touch = () => {
       touched.current = true;
