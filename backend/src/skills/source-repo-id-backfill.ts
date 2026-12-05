@@ -26,11 +26,65 @@ export interface SourceRepoIdBackfillDependencies {
 
 export interface SourceRepoIdBackfillResult {
   status: "stamped" | "not_found" | "rate_limited" | "failed";
+  rowCount: number;
   repositoryId: number | null;
   stampedRowIds: string[];
   skippedRowIds: string[];
   error: string | null;
   stop: boolean;
+}
+
+export interface SourceRepoIdBackfillSummaryGroup {
+  rowCount: number;
+}
+
+export interface SourceRepoIdBackfillSummary {
+  stamped: number;
+  skipped: number;
+  notFound: number;
+  failed: number;
+  notReached: number;
+  unsuccessful: boolean;
+}
+
+/** Summarize the processed prefix and account for every row after a stop. */
+export function summarizeSourceRepoIdBackfill(
+  groups: readonly SourceRepoIdBackfillSummaryGroup[],
+  results: readonly SourceRepoIdBackfillResult[],
+): SourceRepoIdBackfillSummary {
+  if (results.length > groups.length) {
+    throw new Error("backfill results cannot outnumber groups");
+  }
+
+  let stamped = 0;
+  let skipped = 0;
+  let notFound = 0;
+  let failed = 0;
+  let hadFailure = false;
+  for (let index = 0; index < results.length; index += 1) {
+    const result = results[index]!;
+    const rowCount = result.rowCount;
+    if (result.status === "stamped") {
+      stamped += result.stampedRowIds.length;
+      skipped += result.skippedRowIds.length;
+    } else if (result.status === "not_found") {
+      notFound += rowCount;
+    } else {
+      failed += rowCount;
+      hadFailure = true;
+    }
+  }
+  const notReached = groups
+    .slice(results.length)
+    .reduce((total, group) => total + group.rowCount, 0);
+  return {
+    stamped,
+    skipped,
+    notFound,
+    failed,
+    notReached,
+    unsuccessful: hadFailure || notReached > 0,
+  };
 }
 
 /** Decide and apply one repository-name backfill. All effects are injected so
@@ -44,6 +98,7 @@ export async function backfillSourceRepoIdGroup(
     if (repositoryId === null) {
       return {
         status: "not_found",
+        rowCount: group.rows.length,
         repositoryId: null,
         stampedRowIds: [],
         skippedRowIds: [],
@@ -77,6 +132,7 @@ export async function backfillSourceRepoIdGroup(
       .map((row) => row.id);
     return {
       status: "stamped",
+      rowCount: group.rows.length,
       repositoryId,
       stampedRowIds: eligibleRowIds.filter((id) => stamped.has(id)),
       skippedRowIds,
@@ -87,6 +143,7 @@ export async function backfillSourceRepoIdGroup(
     const rateLimited = error instanceof DiscoveryError && error.kind === "rate_limited";
     return {
       status: rateLimited ? "rate_limited" : "failed",
+      rowCount: group.rows.length,
       repositoryId: null,
       stampedRowIds: [],
       skippedRowIds: [],

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { DiscoveryError } from "../github/discovery";
 import {
   backfillSourceRepoIdGroup,
+  summarizeSourceRepoIdBackfill,
   type SourceRepoIdBackfillDependencies,
   type SourceRepoIdBackfillGroup,
 } from "./source-repo-id-backfill";
@@ -27,6 +28,42 @@ function dependencies(
 }
 
 describe("source repository id backfill", () => {
+  test("summarizes failures and rows not reached after a rate-limit stop", () => {
+    const rateLimited = {
+      status: "rate_limited" as const,
+      rowCount: 4,
+      repositoryId: null,
+      stampedRowIds: [],
+      skippedRowIds: [],
+      error: "limited",
+      stop: true,
+    };
+    const summary = summarizeSourceRepoIdBackfill(
+      [{ rowCount: 2 }, { rowCount: 3 }, { rowCount: 5 }],
+      [
+        {
+          status: "stamped",
+          rowCount: 2,
+          repositoryId: 101,
+          stampedRowIds: ["one"],
+          skippedRowIds: ["two"],
+          error: null,
+          stop: false,
+        },
+        rateLimited,
+      ],
+    );
+
+    expect(summary).toEqual({
+      stamped: 1,
+      skipped: 1,
+      notFound: 0,
+      failed: 4,
+      notReached: 5,
+      unsuccessful: true,
+    });
+  });
+
   test("stamps every eligible legacy row when GitHub returns an id", async () => {
     const calls: string[][] = [];
     const result = await backfillSourceRepoIdGroup(
@@ -43,6 +80,7 @@ describe("source repository id backfill", () => {
     expect(calls).toEqual([["row-1", "row-2"]]);
     expect(result).toEqual({
       status: "stamped",
+      rowCount: 2,
       repositoryId: 101,
       stampedRowIds: ["row-1", "row-2"],
       skippedRowIds: [],

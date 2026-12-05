@@ -2,10 +2,14 @@ import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "b
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { db } from "../src/db/client";
 import { skills } from "../src/db/schema";
 import { clearRepoCache } from "../src/github/repos";
+import {
+  adoptImportedSkillSourceId,
+  importSkillFromSource,
+} from "../src/skills/import-repo";
 import { createOrgSession, json, type OrgSession } from "./helpers";
 
 // ---------------------------------------------------------------------------
@@ -278,6 +282,40 @@ const DEPLOY = ".claude/skills/deploy/SKILL.md";
 const LINT = "skills/lint/SKILL.md";
 const BIG = "docs/big/SKILL.md";
 
+async function beforeDeadline<T>(
+  promise: Promise<T>,
+  timeoutMs: number,
+  description: string,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error(`timed out waiting for ${description}`)),
+          timeoutMs,
+        );
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function waitUntil(
+  description: string,
+  check: () => Promise<boolean>,
+  timeoutMs = 5_000,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await check()) return;
+    await Bun.sleep(Math.min(10, Math.max(1, deadline - Date.now())));
+  }
+  throw new Error(`timed out waiting for ${description}`);
+}
+
 describe("GET /api/skills/import/scan", () => {
   test("lists SKILL.md candidates, frontmatter vs dir-name, skips oversize + non-SKILL", async () => {
     const scan = await json<any>(`/api/skills/import/scan?repo=acme/tools`, { cookies: A.cookies });
@@ -495,6 +533,159 @@ describe("GET /api/skills/import/scan", () => {
     expect(renamed.body.results[0]).toEqual(
       expect.objectContaining({ action: "updated", skillId }),
     );
+  });
+
+  test("an import waiting behind the backfill reuses the row it stamps", async () => {
+    const path = "skills/locked-backfill/SKILL.md";
+    fixture = {
+      defaultBranch: "main",
+      commitSha: "sha-locked-backfill",
+      files: { [path]: { text: canonicalDoc("LockedBackfillSkill", "legacy content") } },
+      scanPaths: [path],
+    };
+    expect(fixture.files[path]).toBeDefined();
+    const first = await json<any>(`/api/skills/import`, {
+      method: "POST",
+      cookies: A.cookies,
+      body: { repo: "pub/skills", paths: [path] },
+    });
+    const skillId = first.body.results[0].skillId as string;
+    await db.update(skills).set({ sourceRepoId: null }).where(eq(skills.id, skillId));
+
+    const finishBackfill = Promise.withResolvers<"commit" | "rollback">();
+    const rowLocked = Promise.withResolvers<number>();
+    const backfill = db.transaction(async (tx) => {
+      await tx.execute(sql`
+        select
+          set_config('statement_timeout', '5000', true),
+          set_config('lock_timeout', '5000', true)
+      `);
+      await tx.update(skills).set({ sourceRepoId: 101 }).where(eq(skills.id, skillId));
+      const [backend] = (await tx.execute(sql`
+        select pg_backend_pid()::int as pid
+      `)) as unknown as Array<{ pid: number }>;
+      rowLocked.resolve(Number(backend!.pid));
+      const outcome = await beforeDeadline(
+        finishBackfill.promise,
+        5_000,
+        "the backfill completion signal",
+      );
+      if (outcome === "rollback") throw new Error("rolling back the test backfill");
+    });
+
+    let importRequest: ReturnType<typeof json<any>> | undefined;
+    let importSettled = false;
+    let backfillPid: number | undefined;
+    const imported = await (async () => {
+      try {
+        backfillPid = await beforeDeadline(
+          rowLocked.promise,
+          5_000,
+          "the backfill row lock",
+        );
+        importRequest = json<any>(`/api/skills/import`, {
+          method: "POST",
+          cookies: A.cookies,
+          body: { repo: "pub/skills", paths: [path] },
+        }).finally(() => {
+          importSettled = true;
+        });
+        await waitUntil("the import's conditional adoption to wait on the row lock", async () => {
+          const [row] = await db.transaction(async (tx) => {
+            await tx.execute(sql`
+              select
+                set_config('statement_timeout', '1000', true),
+                set_config('lock_timeout', '1000', true)
+            `);
+            return tx.execute(sql`
+              select count(*)::int as waiting
+              from pg_stat_activity
+              where ${backfillPid}::int = any(pg_blocking_pids(pid))
+            `) as unknown as Array<{ waiting: number }>;
+          });
+          return Number(row?.waiting) > 0;
+        });
+        finishBackfill.resolve("commit");
+        const [response] = await Promise.all([
+          beforeDeadline(importRequest, 5_000, "the blocked import request"),
+          beforeDeadline(backfill, 5_000, "the backfill transaction commit"),
+        ]);
+        return response;
+      } finally {
+        try {
+          if (importRequest && !importSettled && backfillPid !== undefined) {
+            await db.transaction(async (tx) => {
+              await tx.execute(sql`
+                select
+                  set_config('statement_timeout', '1000', true),
+                  set_config('lock_timeout', '1000', true)
+              `);
+              await tx.execute(sql`
+                select pg_cancel_backend(pid)
+                from pg_stat_activity
+                where ${backfillPid}::int = any(pg_blocking_pids(pid))
+              `);
+            });
+          }
+        } finally {
+          finishBackfill.resolve("rollback");
+          await backfill.catch(() => {});
+          await importRequest?.catch(() => {});
+        }
+      }
+    })();
+
+    expect(imported.body.results[0]).toEqual(
+      expect.objectContaining({ action: "unchanged", skillId }),
+    );
+    const rows = await db
+      .select({ id: skills.id, sourceRepoId: skills.sourceRepoId })
+      .from(skills)
+      .where(and(eq(skills.orgId, A.orgId), eq(skills.sourcePath, path)));
+    expect(rows).toEqual([{ id: skillId, sourceRepoId: 101 }]);
+  }, 15_000);
+
+  test("a deleted legacy adoption falls through to create a replacement", async () => {
+    const path = "skills/deleted-adoption/SKILL.md";
+    const content = {
+      name: "DeletedAdoptionSkill",
+      description: "legacy content",
+      sections: { overview: ["context"], procedure: [], verify: [] },
+    };
+    const first = await importSkillFromSource({
+      orgId: A.orgId,
+      sourceRepo: "Pub/Skills",
+      sourceRepoId: 101,
+      sourcePath: path,
+      commitSha: "sha-deleted-adoption-1",
+      content,
+    });
+    await db.update(skills).set({ sourceRepoId: null }).where(eq(skills.id, first.skillId));
+    await db.delete(skills).where(eq(skills.id, first.skillId));
+
+    const adopted = await db.transaction((tx) =>
+      adoptImportedSkillSourceId(tx, {
+        orgId: A.orgId,
+        sourceRepo: "Pub/Skills",
+        sourceRepoId: 101,
+        sourcePath: path,
+        legacyRowId: first.skillId,
+      }),
+    );
+    expect(adopted).toBeUndefined();
+
+    const replacement = await importSkillFromSource({
+      orgId: A.orgId,
+      sourceRepo: "Pub/Skills",
+      sourceRepoId: 101,
+      sourcePath: path,
+      commitSha: "sha-deleted-adoption-2",
+      content,
+    });
+    expect(replacement).toEqual(
+      expect.objectContaining({ action: "created", version: 1 }),
+    );
+    expect(replacement.skillId).not.toBe(first.skillId);
   });
 
   test("a reused repository name does not match a row with a different stored id", async () => {

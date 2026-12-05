@@ -1,4 +1,4 @@
-import { and, asc, eq, isNotNull, isNull, or } from "drizzle-orm";
+import { and, asc, eq, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { db, type Executor } from "../db/client";
 import { skillRevisions, skills, type SkillKind } from "../db/schema";
 import { syncSkillToContextIndex } from "../context/projector";
@@ -126,6 +126,45 @@ async function createImportedSkill(
 }
 
 /**
+ * Adopt a legacy name-keyed row after the known-id lookup selected it. The
+ * conditional update can lose to the repository-id backfill; in that case the
+ * id-keyed re-read resolves the row that won instead of creating a duplicate.
+ * If the selected row disappeared or changed to another id, return undefined
+ * so the caller can create the requested source identity.
+ */
+export async function adoptImportedSkillSourceId(
+  tx: Executor,
+  input: {
+    orgId: string;
+    sourceRepo: string;
+    sourceRepoId: number;
+    sourcePath: string;
+    legacyRowId: string;
+  },
+): Promise<typeof skills.$inferSelect | undefined> {
+  const [adopted] = await tx
+    .update(skills)
+    .set({ sourceRepoId: input.sourceRepoId })
+    .where(and(eq(skills.id, input.legacyRowId), isNull(skills.sourceRepoId)))
+    .returning();
+  if (adopted) return adopted;
+
+  const [existing] = await tx
+    .select()
+    .from(skills)
+    .where(
+      and(
+        eq(skills.orgId, input.orgId),
+        eq(skills.sourceRepoId, input.sourceRepoId),
+        eq(skills.sourcePath, input.sourcePath),
+      ),
+    )
+    .orderBy(asc(skills.createdAt), asc(skills.id))
+    .limit(1);
+  return existing;
+}
+
+/**
  * Upsert a skill from its GitHub source, atomically. Resolves the existing row
  * by stable repository id and path when known, falling back to the legacy
  * repository name only for rows without an id. It creates the row (kind
@@ -151,54 +190,27 @@ export async function importSkillFromSource(input: {
         .where(
           and(
             eq(skills.orgId, orgId),
-            eq(skills.sourceRepoId, sourceRepoId),
             eq(skills.sourcePath, sourcePath),
+            or(
+              eq(skills.sourceRepoId, sourceRepoId),
+              and(eq(skills.sourceRepo, sourceRepo), isNull(skills.sourceRepoId)),
+            ),
           ),
         )
-        .orderBy(asc(skills.createdAt), asc(skills.id))
+        .orderBy(
+          sql`CASE WHEN ${skills.sourceRepoId} = ${sourceRepoId} THEN 0 ELSE 1 END`,
+          asc(skills.createdAt),
+          asc(skills.id),
+        )
         .limit(1);
-      if (!existing) {
-        [existing] = await tx
-          .select()
-          .from(skills)
-          .where(
-            and(
-              eq(skills.orgId, orgId),
-              eq(skills.sourceRepo, sourceRepo),
-              isNull(skills.sourceRepoId),
-              eq(skills.sourcePath, sourcePath),
-            ),
-          )
-          .orderBy(asc(skills.createdAt), asc(skills.id))
-          .limit(1);
-        if (existing) {
-          const [adopted] = await tx
-            .update(skills)
-            .set({ sourceRepoId })
-            .where(and(eq(skills.id, existing.id), isNull(skills.sourceRepoId)))
-            .returning();
-          if (adopted) {
-            existing = adopted;
-          } else {
-            [existing] = await tx
-              .select()
-              .from(skills)
-              .where(
-                and(
-                  eq(skills.orgId, orgId),
-                  eq(skills.sourceRepoId, sourceRepoId),
-                  eq(skills.sourcePath, sourcePath),
-                ),
-              )
-              .orderBy(asc(skills.createdAt), asc(skills.id))
-              .limit(1);
-            if (!existing) {
-              throw new Error(
-                `skill source identity changed while importing ${sourceRepo}/${sourcePath}`,
-              );
-            }
-          }
-        }
+      if (existing?.sourceRepoId === null) {
+        existing = await adoptImportedSkillSourceId(tx, {
+          orgId,
+          sourceRepo,
+          sourceRepoId,
+          sourcePath,
+          legacyRowId: existing.id,
+        });
       }
     } else {
       [existing] = await tx
