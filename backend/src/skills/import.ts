@@ -73,7 +73,8 @@ const MAX_IMPORT_PATHS = MAX_CANDIDATES;
 const MAX_IMPORT_BYTES = 128 * 1024 * 1024;
 /** Every GitHub read of one import ends by this, or nothing is written. The
  *  largest real skill repository (542 files) fits at 0.44 s per serial read,
- *  and the writes after it still end inside the backend's 255 s idle timeout. */
+ *  and a refusal still reaches the caller inside the backend's 255 s idle
+ *  timeout (the read in flight ends within its own 8 s). */
 const IMPORT_DEADLINE_MS = 240_000;
 
 const FRONTMATTER_FENCE = "---";

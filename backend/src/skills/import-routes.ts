@@ -16,6 +16,7 @@ import type { AppEnv } from "../http";
 import { orgScope } from "../middleware/org";
 import { errorMessage } from "../util/error-message";
 import { importSkills, scanSkillCandidates } from "./import";
+import { listImportedPaths } from "./import-repo";
 
 // ---------------------------------------------------------------------------
 // GitHub skill import routes ("import Skills from a repo"). Mounted
@@ -81,13 +82,19 @@ async function resolveImportAccess(
   const known = await isKnownRepo(repo, orgId);
   if (known) return { access: await resolveGithubRepositoryAccess(orgId), repo };
 
-  return resolveUnlistedImportAccess(
+  const resolved = await resolveUnlistedImportAccess(
     repo,
     orgId,
     resolveGithubRepositoryAccess,
     publicRepoInfo,
     enforceScanSizeLimit,
   );
+  // GitHub's name keeps case variants together, but skills this org already
+  // imported under the requested name stay keyed by it after a rename.
+  if (resolved && resolved.repo !== repo && (await listImportedPaths(orgId, repo)).size > 0) {
+    return { ...resolved, repo };
+  }
+  return resolved;
 }
 
 // GET /api/skills/import/scan?repo=owner/name — the SKILL.md files the repo

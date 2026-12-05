@@ -36,6 +36,8 @@ const githubRequests: Array<{ path: string; authorization: string | null }> = []
 const cloneTokens: Array<string | null> = [];
 /** Runs on every contents read; the deadline test uses it to advance a fake clock. */
 let onContentsRead: () => void = () => {};
+/** GitHub's current name for pub/old; the rename test changes it. */
+let pubOldFullName = "pub/old";
 
 function canonicalDoc(name: string, description: string): string {
   return `---
@@ -120,6 +122,9 @@ function installGithubMock(): void {
       }
       if (repository === "pub/changed") {
         return json200({ full_name: "pub/changed", private: false, visibility: "public", size: 12 });
+      }
+      if (repository === "pub/old") {
+        return json200({ full_name: pubOldFullName, private: false, visibility: "public", size: 12 });
       }
       if (repository === "pub/novis") {
         return json200({ full_name: "pub/novis", private: false });
@@ -246,6 +251,7 @@ beforeEach(() => {
   githubRequests.length = 0;
   cloneTokens.length = 0;
   onContentsRead = () => {};
+  pubOldFullName = "pub/old";
 });
 
 const DEPLOY = ".claude/skills/deploy/SKILL.md";
@@ -349,6 +355,33 @@ describe("GET /api/skills/import/scan", () => {
     expect(listedContents.map((request) => request.authorization)).toEqual([
       "Bearer ghp_faketest_import",
     ]);
+  });
+
+  test("a resync after a rename updates the skill imported under the old name", async () => {
+    const path = "skills/renamed/SKILL.md";
+    fixture.files = { [path]: { text: canonicalDoc("RenamedSkill", "before the rename") } };
+    const first = await json<any>(`/api/skills/import`, {
+      method: "POST",
+      cookies: A.cookies,
+      body: { repo: "pub/old", paths: [path] },
+    });
+    expect(first.body.results[0].action).toBe("created");
+
+    pubOldFullName = "pub/new";
+    fixture.files[path] = { text: canonicalDoc("RenamedSkill", "after the rename") };
+    const resync = await json<any>(`/api/skills/import`, {
+      method: "POST",
+      cookies: A.cookies,
+      body: { repo: "pub/old", paths: [path] },
+    });
+
+    expect(resync.status).toBe(200);
+    expect(resync.body.repo).toBe("pub/old");
+    expect(resync.body.results[0].action).toBe("updated");
+    const list = await json<{ skills: Array<{ name: string }> }>(`/api/skills`, {
+      cookies: A.cookies,
+    });
+    expect(list.body.skills.filter((skill) => skill.name === "RenamedSkill")).toHaveLength(1);
   });
 
   test("a repository without explicit public visibility is forbidden", async () => {
