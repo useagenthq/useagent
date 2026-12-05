@@ -6,6 +6,7 @@
 // go away once handed to the reply composer or discarded.
 
 import { useCallback, useMemo, useSyncExternalStore } from "react";
+import { type ApiStep, cleanPrompt, type RunStatus } from "@/components/chat/types";
 import type { DiffLine } from "./file-diff-view";
 
 export interface DiffComment {
@@ -22,6 +23,28 @@ export interface DiffComment {
 }
 
 export type DiffCommentDraft = Omit<DiffComment, "id">;
+
+export interface SentDiffReview {
+  readonly message: string;
+  readonly comments: readonly DiffComment[];
+  /** Runs already present when the review was sent cannot be its response. */
+  readonly existingRunIds: ReadonlySet<string>;
+  /** Turns present at send time precede the response run in append order. */
+  readonly turnCountAtSend: number;
+}
+
+export type DiffCommentStatus = "waiting" | "working" | "changed" | "unchanged" | "unknown";
+
+/** The turn facts needed to find and assess the run prompted by a review. */
+export interface DiffReviewTurn {
+  readonly run?: {
+    readonly id: string;
+    readonly prompt?: string;
+  };
+  readonly steps: readonly ApiStep[];
+  readonly status: RunStatus;
+  readonly live: boolean;
+}
 
 // ── Message (pure, exported for tests) ──────────────────────────────────────
 
@@ -60,12 +83,16 @@ export function quoteLines(lines: readonly DiffLine[]): string {
 /** One follow-up message for all drafts: files in the order first commented,
  *  comments top to bottom inside each file, each with its path, line numbers
  *  (when recorded) and the quoted code. */
-export function buildReviewMessage(comments: readonly DiffComment[]): string {
+export function sortReviewComments(comments: readonly DiffComment[]): DiffComment[] {
   const fileOrder = [...new Set(comments.map((comment) => comment.path))];
-  const ordered = [...comments].sort(
+  return [...comments].sort(
     (a, b) =>
       fileOrder.indexOf(a.path) - fileOrder.indexOf(b.path) || a.hunk - b.hunk || a.start - b.start,
   );
+}
+
+export function buildReviewMessage(comments: readonly DiffComment[]): string {
+  const ordered = sortReviewComments(comments);
   const blocks = ordered.map((comment, index) => {
     const where = lineRange(comment.lines) ?? "line numbers not recorded, see the quoted code";
     return `${index + 1}. ${comment.path}, ${where}\n${quoteLines(comment.lines)}\n${comment.body.trim()}`;
@@ -77,17 +104,68 @@ export function buildReviewMessage(comments: readonly DiffComment[]): string {
   return [intro, ...blocks].join("\n\n");
 }
 
-// ── Draft store ─────────────────────────────────────────────────────────────
+const normalizedText = (value: string): string => value.replace(/\r\n?/g, "\n").trim();
+let promptCache = new WeakMap<object, { prompt: string; raw: string; clean: string }>();
+
+function normalizedPrompts(
+  run: NonNullable<DiffReviewTurn["run"]>,
+): { raw: string; clean: string } {
+  const prompt = run.prompt ?? "";
+  const cached = promptCache.get(run);
+  if (cached?.prompt === prompt) return cached;
+  const normalized = {
+    prompt,
+    raw: normalizedText(prompt),
+    clean: normalizedText(cleanPrompt(prompt)),
+  };
+  promptCache.set(run, normalized);
+  return normalized;
+}
+
+/** Find the first turn whose raw or cleaned prompt contains the exact review
+ *  message. The raw check preserves quoted text that resembles a wrapper;
+ *  cleaning still accounts for real persisted follow-up wrappers. */
+export function findReviewTurn<T extends DiffReviewTurn>(
+  sent: SentDiffReview,
+  turns: readonly T[],
+): T | null {
+  const message = normalizedText(sent.message);
+  if (!message) return null;
+  return (
+    turns.find((turn) => {
+      const id = turn.run?.id ?? "";
+      if (sent.existingRunIds.has(id)) return false;
+      if (!turn.run) return false;
+      const prompt = normalizedPrompts(turn.run);
+      return prompt.raw.includes(message) || prompt.clean.includes(message);
+    }) ?? null
+  );
+}
+
+// ── Review stores ───────────────────────────────────────────────────────────
 
 const EMPTY: readonly DiffComment[] = [];
 const drafts = new Map<string, readonly DiffComment[]>();
+// Sent reviews intentionally use the same page-memory lifetime as drafts: they
+// survive pane remounts and tab switches, but not a page reload.
+const sentReviews = new Map<string, SentDiffReview>();
 const listeners = new Set<() => void>();
 let nextId = 0;
+
+function emit() {
+  for (const listener of listeners) listener();
+}
 
 function write(key: string, next: readonly DiffComment[]) {
   if (next.length === 0) drafts.delete(key);
   else drafts.set(key, next);
-  for (const listener of listeners) listener();
+  emit();
+}
+
+function writeSent(key: string, next: SentDiffReview | null) {
+  if (next) sentReviews.set(key, next);
+  else sentReviews.delete(key);
+  emit();
 }
 
 const subscribe = (listener: () => void) => {
@@ -110,4 +188,27 @@ export function useDiffComments(key: string) {
   }, [key]);
   const clear = useCallback(() => write(key, EMPTY), [key]);
   return useMemo(() => ({ comments, add, remove, clear }), [comments, add, remove, clear]);
+}
+
+export function useSentDiffReview(key: string) {
+  const sent = useSyncExternalStore(
+    subscribe,
+    () => sentReviews.get(key) ?? null,
+    () => null,
+  );
+  const remember = useCallback(
+    (record: SentDiffReview) => writeSent(key, record),
+    [key],
+  );
+  const clear = useCallback(() => writeSent(key, null), [key]);
+  return useMemo(() => ({ sent, remember, clear }), [sent, remember, clear]);
+}
+
+/** Test isolation for the page-memory stores. */
+export function resetDiffReviewStoresForTests() {
+  drafts.clear();
+  sentReviews.clear();
+  nextId = 0;
+  promptCache = new WeakMap();
+  emit();
 }

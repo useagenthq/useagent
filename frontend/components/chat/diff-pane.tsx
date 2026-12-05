@@ -15,7 +15,7 @@ import {
 } from "@/components/chat/canonical-timeline";
 import type { NativeSnapshot } from "@/components/chat/native-store";
 import { buildTimeline, type TimelineNode } from "@/components/chat/timeline";
-import { type ApiStep, isRenderableTimelineStep } from "@/components/chat/types";
+import { type ApiStep, isRenderableTimelineStep, type RunStatus } from "@/components/chat/types";
 import { changedFilesFromTimeline } from "@/components/session-ui/adapter";
 import { filePatchesFromSteps, FileDiffView } from "@/components/session-ui/file-diff-view";
 
@@ -26,8 +26,13 @@ const CANONICAL_TIMELINE = process.env.NEXT_PUBLIC_CANONICAL_TIMELINE === "1";
 /** The slice of a conversation Turn this pane reads (structural, so
  *  conversation's Turn assigns without importing its module). */
 export interface DiffTurn {
-  readonly run?: { readonly thread_id: string };
+  readonly run?: {
+    readonly id: string;
+    readonly thread_id: string;
+    readonly prompt?: string;
+  };
   readonly steps: ApiStep[];
+  readonly status: RunStatus;
   readonly live: boolean;
   readonly native?: NativeSnapshot;
   readonly canonical?: readonly StoredCanonicalEvent[];
@@ -68,9 +73,13 @@ export function DiffPane({ turns }: { turns: readonly DiffTurn[] }) {
     // Appended, so sending the review never wipes a half-written reply.
     () =>
       prefill && threadId
-        ? { key: threadId, onSend: (message: string) => prefill(message, { append: true }) }
+        ? {
+            key: threadId,
+            onSend: (message: string) => prefill(message, { append: true }),
+            turns,
+          }
         : null,
-    [prefill, threadId],
+    [prefill, threadId, turns],
   );
 
   if (files.length === 0) {

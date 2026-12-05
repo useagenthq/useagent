@@ -22,7 +22,6 @@ import {
   Timeline,
   UserBubble,
 } from "@/components/chat/conversation";
-import { FollowUpRows } from "@/components/chat/follow-up-rows";
 import { ChatTabStrip } from "@/components/chat/chat-tabs";
 import { ReplyComposer } from "@/components/chat/reply-composer";
 import { type RunUpload, uploadNotice } from "@/components/chat/run-uploads";
@@ -47,6 +46,8 @@ import { ProviderStatusBanner } from "@/components/session-ui/provider-status-ba
 import { QueuedMessagePill } from "@/components/session-ui/queued-message-pill";
 import { ScrollToEndPill } from "@/components/session-ui/scroll-to-end-pill";
 import { SyncStatusPill } from "@/components/session-ui/sync-status-pill";
+import { SentReviewCard } from "@/components/session-ui/diff-line-comments";
+import type { DiffComment } from "@/components/session-ui/diff-review";
 import {
   isUserStopSummary,
   ThreadErrorBanner,
@@ -54,7 +55,6 @@ import {
 import { ProjectThreadList } from "@/components/session-ui/project-thread-tree";
 import { WorkedForFold } from "@/components/session-ui/worked-for-fold";
 import { type BookmarkRow, BookmarksSection } from "@/components/shell/sidebar-bookmarks";
-import { cx } from "@/utils/cx";
 import { LongThreadSample } from "./long-thread-sample";
 import {
   agentRows,
@@ -207,6 +207,44 @@ export function SessionSample() {
   // The lab's Bookmarks keep their pins in state, so a rail row dragged (or
   // pinned) onto the section really lands there and unpins from it.
   const [pins, setPins] = useState<readonly BookmarkRow[]>(sampleBookmarks);
+  const [labReviewComments, setLabReviewComments] = useState<readonly DiffComment[]>([
+    {
+      id: "lab-unchanged",
+      path: "frontend/components/panel.tsx",
+      hunk: 0,
+      start: 4,
+      end: 4,
+      lines: [{ tone: "context", text: "const title = panel.name;", newLine: 18 }],
+      body: "Keep the title tied to the panel name.",
+    },
+    {
+      id: "lab-working",
+      path: "frontend/components/panel.tsx",
+      hunk: 0,
+      start: 8,
+      end: 8,
+      lines: [{ tone: "add", text: "return <Panel title={title} />;", newLine: 22 }],
+      body: "Preserve the loading state here.",
+    },
+    {
+      id: "lab-changed",
+      path: "frontend/lib/panels.ts",
+      hunk: 1,
+      start: 2,
+      end: 2,
+      lines: [{ tone: "add", text: "export const panelId = normalize(id);", newLine: 31 }],
+      body: "Use the shared identifier normalizer.",
+    },
+    {
+      id: "lab-unknown",
+      path: "frontend/lib/panels.ts",
+      hunk: 1,
+      start: 5,
+      end: 5,
+      lines: [{ tone: "add", text: "}", newLine: 34 }],
+      body: "Check this closing block.",
+    },
+  ]);
   const pinChat = (id: string) =>
     setPins((current) => {
       const row = sampleThreads.find((thread) => thread.id === id);
@@ -414,6 +452,13 @@ export function SessionSample() {
             >
               <div className="rounded-2xl border border-border-button-default bg-background-primary-default">
                 <FileDiffView files={changedFiles} patches={diffPatches} />
+                {labReviewComments.length > 0 && (
+                  <SentReviewCard
+                    comments={labReviewComments}
+                    statuses={["unchanged", "working", "changed", "unknown"]}
+                    onClear={() => setLabReviewComments([])}
+                  />
+                )}
               </div>
             </Surface>
 

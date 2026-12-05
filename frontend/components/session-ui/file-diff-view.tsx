@@ -10,7 +10,7 @@
 // receipt + stats with an explicit "patch content not recorded" note.
 
 import { RiArrowRightSLine } from "@remixicon/react";
-import { memo, useCallback, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { stepFailed } from "@/components/chat/file-entries";
 import { FileKindBadge } from "@/components/chat/tool-step-row";
 import {
@@ -18,15 +18,26 @@ import {
   asRecord,
   deriveTrace,
   type FileChangeKind,
+  isLiveStatus,
   parseFileEntries,
   parseStepCode,
 } from "@/components/chat/types";
 import { cx as cn } from "@/utils/cx";
 import { CHANGED_FILES_AUTO_EXPAND_FILE_LIMIT, type ChangedFile } from "./changed-files";
 import { ChangedFilesCard } from "./changed-files-tree";
-import { CommentableHunk, ReviewBar } from "./diff-line-comments";
-import { buildReviewMessage, type DiffComment, type DiffCommentDraft, useDiffComments } from "./diff-review";
-import { hasNonZeroStat, DiffStatLabel } from "./diff-stat-label";
+import { CommentableHunk, ReviewBar, SentReviewCard } from "./diff-line-comments";
+import {
+  buildReviewMessage,
+  type DiffComment,
+  type DiffCommentDraft,
+  type DiffCommentStatus,
+  type DiffReviewTurn,
+  findReviewTurn,
+  type SentDiffReview,
+  useDiffComments,
+  useSentDiffReview,
+} from "./diff-review";
+import { DiffStatLabel, hasNonZeroStat } from "./diff-stat-label";
 
 // ── Patch model (pure, exported for tests) ──────────────────────────────────
 
@@ -153,6 +164,109 @@ export function filePatchesFromSteps(steps: readonly ApiStep[]): Map<string, Dif
   return byPath;
 }
 
+const trimTrailingWhitespace = (text: string) => text.replace(/\s+$/, "");
+const substantiveCommentText = (comment: DiffComment): string[] =>
+  comment.lines
+    .filter((line) => line.tone === "add" || line.tone === "context")
+    .map((line) => trimTrailingWhitespace(line.text))
+    .filter((text) => /[\p{L}\p{N}]/u.test(text));
+
+const isFullWrite = (hunk: DiffHunk): boolean =>
+  hunk.length > 0 &&
+  hunk.every((line, index) => line.tone === "add" && line.newLine === index + 1);
+
+/** Classify one sent comment using only the first turn prompted by that exact
+ *  review and the patches that turn recorded. This detects a change at the
+ *  commented rows, not whether the resulting change is correct. */
+function substantiveCommentChanged(
+  commentedRows: readonly string[],
+  patches: ReadonlyMap<string, readonly DiffHunk[]>,
+  path: string,
+): boolean {
+  const hunks = patches.get(path);
+  if (!hunks) return false;
+  const commentedText = new Set(commentedRows);
+  for (const hunk of hunks) {
+    const addedText = new Set(
+      hunk
+        .filter((line) => line.tone === "add")
+        .map((line) => trimTrailingWhitespace(line.text)),
+    );
+    if (
+      hunk.some(
+        (line) => {
+          const text = trimTrailingWhitespace(line.text);
+          return (
+            line.tone === "del" &&
+            text.length > 0 &&
+            !addedText.has(text) &&
+            commentedText.has(text)
+          );
+        },
+      )
+    ) {
+      return true;
+    }
+    if (isFullWrite(hunk)) {
+      const writtenText = new Set(hunk.map((line) => trimTrailingWhitespace(line.text)));
+      if (commentedRows.some((text) => !writtenText.has(text))) return true;
+    }
+  }
+  return false;
+}
+
+interface StepPatchEvidence {
+  readonly patches: Map<string, DiffHunk[]>;
+  readonly ambiguousPaths: ReadonlySet<string>;
+}
+
+const patchEvidenceCache = new WeakMap<readonly ApiStep[], StepPatchEvidence>();
+
+function cachedStepPatchEvidence(steps: readonly ApiStep[]): StepPatchEvidence {
+  const cached = patchEvidenceCache.get(steps);
+  if (cached) return cached;
+  const ambiguousPaths = new Set<string>();
+  for (const step of steps) {
+    if (stepFailed(step)) continue;
+    const trace = deriveTrace(step);
+    if (trace.glyph !== "edit" && trace.glyph !== "write") continue;
+    const entries = parseFileEntries(step);
+    if (entries.length > 1) {
+      for (const entry of entries) ambiguousPaths.add(entry.path);
+    }
+  }
+  const evidence = { patches: filePatchesFromSteps(steps), ambiguousPaths };
+  patchEvidenceCache.set(steps, evidence);
+  return evidence;
+}
+
+/** Classify every comment from a turn that the caller already matched. The
+ *  null case is still waiting for that response turn to arrive. */
+export function reviewCommentStatusesForTurn(
+  sent: SentDiffReview,
+  turn: DiffReviewTurn | null,
+): DiffCommentStatus[] {
+  if (!turn) return sent.comments.map(() => "waiting");
+  if (turn.live || isLiveStatus(turn.status)) {
+    return sent.comments.map(() => "working");
+  }
+  const { patches, ambiguousPaths } = cachedStepPatchEvidence(turn.steps);
+  return sent.comments.map((comment) => {
+    const rows = substantiveCommentText(comment);
+    if (rows.length === 0) return "unknown";
+    if (substantiveCommentChanged(rows, patches, comment.path)) return "changed";
+    return ambiguousPaths.has(comment.path) ? "unknown" : "unchanged";
+  });
+}
+
+/** Convenience for callers that have not already located the review turn. */
+export function reviewCommentStatuses(
+  sent: SentDiffReview,
+  turns: readonly DiffReviewTurn[],
+): DiffCommentStatus[] {
+  return reviewCommentStatusesForTurn(sent, findReviewTurn(sent, turns));
+}
+
 // ── Presentation ────────────────────────────────────────────────────────────
 
 const LINE_TONE: Record<DiffLineTone, string> = {
@@ -217,6 +331,17 @@ interface SectionReview {
 }
 
 const NO_COMMENTS: readonly DiffComment[] = [];
+const NO_REVIEW_TURNS: readonly DiffReviewTurn[] = [];
+
+interface ReviewTurnMatch {
+  readonly sent: SentDiffReview;
+  readonly runId: string;
+  readonly index: number;
+}
+
+interface LocatedReviewTurn extends ReviewTurnMatch {
+  readonly turn: DiffReviewTurn;
+}
 
 const FileDiffSection = memo(function FileDiffSection(props: {
   file: ChangedFile;
@@ -307,6 +432,7 @@ const FileDiffSection = memo(function FileDiffSection(props: {
 export interface DiffReviewTarget {
   readonly key: string;
   readonly onSend: (message: string) => void;
+  readonly turns: readonly DiffReviewTurn[];
 }
 
 /**
@@ -365,6 +491,13 @@ export function FileDiffView({
   );
 
   const { comments, add, remove, clear } = useDiffComments(review?.key ?? "");
+  const {
+    sent,
+    remember: rememberSent,
+    clear: clearSent,
+  } = useSentDiffReview(review?.key ?? "");
+  const reviewTurns = review?.turns ?? NO_REVIEW_TURNS;
+  const reviewTurnMatch = useRef<ReviewTurnMatch | null>(null);
   const reviewByPath = useMemo(() => {
     const byPath = new Map<string, SectionReview>();
     for (const file of files) {
@@ -376,9 +509,58 @@ export function FileDiffView({
   const onSend = review?.onSend;
   const send = useCallback(() => {
     if (!onSend || comments.length === 0) return;
-    onSend(buildReviewMessage(comments));
+    const record = {
+      message: buildReviewMessage(comments),
+      comments: [...comments],
+      existingRunIds: new Set(reviewTurns.flatMap((turn) => (turn.run?.id ? [turn.run.id] : []))),
+      turnCountAtSend: reviewTurns.length,
+    };
+    rememberSent(record);
+    onSend(record.message);
     clear();
-  }, [onSend, comments, clear]);
+  }, [onSend, comments, reviewTurns, rememberSent, clear]);
+  const locatedReviewTurn = useMemo<LocatedReviewTurn | null>(() => {
+    if (!sent) return null;
+    const match = reviewTurnMatch.current;
+    if (match?.sent === sent) {
+      const direct = reviewTurns[match.index];
+      if (direct?.run?.id === match.runId) return { ...match, turn: direct };
+      const index = reviewTurns.findIndex((turn) => turn.run?.id === match.runId);
+      const reshaped = reviewTurns[index];
+      if (reshaped) return { sent, runId: match.runId, index, turn: reshaped };
+    }
+    const scanStart = Math.min(sent.turnCountAtSend, reviewTurns.length);
+    const candidates = reviewTurns.slice(scanStart);
+    const turn = findReviewTurn(sent, candidates);
+    if (!turn?.run?.id) return null;
+    const candidateIndex = candidates.indexOf(turn);
+    if (candidateIndex < 0) return null;
+    return {
+      sent,
+      runId: turn.run.id,
+      index: scanStart + candidateIndex,
+      turn,
+    };
+  }, [sent, reviewTurns]);
+  useEffect(() => {
+    reviewTurnMatch.current = locatedReviewTurn
+      ? {
+          sent: locatedReviewTurn.sent,
+          runId: locatedReviewTurn.runId,
+          index: locatedReviewTurn.index,
+        }
+      : null;
+  }, [locatedReviewTurn]);
+  const matchedReviewTurn = locatedReviewTurn?.turn ?? null;
+  const sentStatuses = useMemo(
+    () => (sent ? reviewCommentStatusesForTurn(sent, matchedReviewTurn) : []),
+    [
+      sent,
+      matchedReviewTurn?.steps,
+      matchedReviewTurn?.live,
+      matchedReviewTurn?.status,
+    ],
+  );
 
   if (files.length === 0) return null;
 
@@ -386,6 +568,9 @@ export function FileDiffView({
     <div data-session-ui="file-diff-view" className="space-y-3 p-3 pt-0">
       {review && comments.length > 0 && (
         <ReviewBar comments={comments} onSend={send} onDiscard={clear} />
+      )}
+      {review && sent && (
+        <SentReviewCard comments={sent.comments} statuses={sentStatuses} onClear={clearSent} />
       )}
       <ChangedFilesCard files={files} showCompactPreview={false} onOpenFile={openFile} />
       {files.map((file) => (
