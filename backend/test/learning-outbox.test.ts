@@ -197,9 +197,9 @@ describe("verified-outcome gate (6.4) at build time", () => {
     // Intent enqueued...
     expect((await getLearningIntent(id))!.status).toBe("pending");
     // ...but the worker produces no candidate (a clean skip, marked done).
-    const res = await processDueLearning();
-    expect(res.built).toBe(0);
-    expect(res.skipped).toBe(1);
+    // Background work from earlier test files can enqueue intents in the same
+    // window, so assert on this run's intent and drafts, not the worker totals.
+    await processDueLearning();
     expect((await getLearningIntent(id))!.status).toBe("done");
     expect(
       (await db.select().from(knowledgeDrafts).where(eq(knowledgeDrafts.runId, id))).length,
