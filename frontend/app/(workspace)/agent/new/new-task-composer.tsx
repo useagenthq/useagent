@@ -1,7 +1,7 @@
 "use client";
 
 import { desktopBridge, type UseAgentDesktopBridge } from "@/components/runners/desktop-bridge";
-import { useMachineRunsWork } from "@/components/runners/local-login-availability";
+import { useLocalLoginsKnown, useMachineRunsWork } from "@/components/runners/local-login-availability";
 import { type RunLocation, RunLocationMenu, submittedRunLocation } from "@/components/runners/run-location-menu";
 import { RiArrowUpLine, RiBookMarkedLine, RiFlashlightLine, RiGitBranchLine } from "@remixicon/react";
 import { useRouter } from "next/navigation";
@@ -156,6 +156,7 @@ export function NewTaskComposer({
   // the capability-driven engine manifest.
   const engineConfig = useEnabledEngineConfig({ machineLogins: onMachine });
   const machineRunsWork = useMachineRunsWork() && onMachine;
+  const localLoginsKnown = useLocalLoginsKnown();
   const enabledEngines = engineConfig.engines;
   const engineId = engine as EngineId;
   const selectableModels = modelOptionsForEngine(
@@ -530,9 +531,8 @@ export function NewTaskComposer({
   });
   const readyForQuickAsk = quickAskReady({
     engineConfigLoaded: engineConfig.loaded,
-    keysKnown: onMachine || startFree.known,
-    freeModelSettled,
-    bridgeStateSet,
+    keysKnown: onMachine ? localLoginsKnown : startFree.known,
+    freeModelSettled, bridgeStateSet,
     runLocationSettled: bridge === null || runLocation !== null,
     catalogSelectionSettled,
   });

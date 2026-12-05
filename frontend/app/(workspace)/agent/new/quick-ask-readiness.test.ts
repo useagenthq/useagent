@@ -32,10 +32,11 @@ describe("quick ask composer readiness", () => {
     }
   });
 
-  test("a Local run never waits on the cloud key reads", () => {
+  test("a Local run waits on this machine's logins, never on the cloud key reads", () => {
     // The composer owns a router and a capability catalog, so its wiring is read, not rendered.
     const composer = readFileSync(new URL("./new-task-composer.tsx", import.meta.url), "utf8");
-    expect(composer).toContain("keysKnown: onMachine || startFree.known,");
+    expect(composer).toContain("const localLoginsKnown = useLocalLoginsKnown();");
+    expect(composer).toContain("keysKnown: onMachine ? localLoginsKnown : startFree.known,");
   });
 
   test("takes valid text once through an available bridge method", async () => {

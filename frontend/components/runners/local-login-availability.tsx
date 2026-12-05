@@ -11,6 +11,11 @@ const ENGINE_LOGINS = [
   { engine: "claude", label: "Claude", login: "claude" },
 ] as const;
 
+/** This machine's logins are read (a failed read counts), so the logins a Local run can use are settled. */
+export function useLocalLoginsKnown(): boolean {
+  return useOptionalRunnerSettings()?.loading === false;
+}
+
 export function useLocalLoginOffers(): readonly EngineId[] {
   const settings = useOptionalRunnerSettings();
   const policy = settings?.policy ?? null;
