@@ -34,6 +34,7 @@ import { useSession } from "@/lib/auth";
 
 export const FREE_KEY_URL = "https://openrouter.ai/settings/keys";
 export const START_FREE_ERROR = "Add a model key to send. Free models cost nothing on your own OpenRouter key.";
+export const FREE_LANE_ENGINE = "opencode";
 
 export interface ModelKeyState {
   /** The reads below resolved; until then no model is marked or refused. */

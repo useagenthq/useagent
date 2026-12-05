@@ -1,12 +1,14 @@
 import {
   app,
-  type BrowserWindow,
+  BrowserWindow,
   dialog,
+  globalShortcut,
   ipcMain,
   Menu,
   type MessageBoxOptions,
   nativeImage,
   safeStorage,
+  screen,
   shell,
   Tray,
   type IpcMainEvent,
@@ -14,6 +16,7 @@ import {
 } from "electron";
 import { autoUpdater } from "electron-updater";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { desktopChannels } from "./desktop-api";
 import { createRunnerController, stopRunnerBeforeQuit, type RunnerStatus } from "./runner";
 import { desktopLoadErrorMessage, externalUrl, planeManifest, planeUrl, runnerToken, trustedIpcSender } from "./security";
@@ -38,6 +41,20 @@ import {
   openLogsDirectory,
   trayMenuTemplate,
 } from "./desktop-menu";
+import {
+  changeQuickAskShortcut,
+  createQuickAskInbox,
+  quickAskRegistrationFailure,
+  readQuickAskShortcut,
+  registerQuickAskShortcut,
+  shouldDestroyQuickAskWindow,
+  showsNewThread,
+  trustedQuickAskSender,
+  type QuickAskShortcut,
+  type QuickAskSubmitResult,
+  validateQuickAskPrompt,
+  writeQuickAskShortcut,
+} from "./quick-ask";
 const keepRunningInBackground = process.env.USEAGENT_KEEP_RUNNING_IN_BACKGROUND === "1";
 let mainWindow: BrowserWindow | undefined;
 let tray: Tray | undefined;
@@ -71,7 +88,8 @@ function runnerBinary(): string {
 }
 
 function trusted(event: IpcMainInvokeEvent | IpcMainEvent, origin: string): void {
-  if (!trustedIpcSender(event.senderFrame?.url ?? "", event.senderFrame === mainWindow?.webContents.mainFrame, origin)) {
+  const window = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+  if (!trustedIpcSender(event.senderFrame?.url ?? "", event.senderFrame === window?.webContents.mainFrame, origin)) {
     throw new Error("Unauthorized desktop request.");
   }
 }
@@ -101,7 +119,23 @@ function configureUpdater(failures: MainProcessFailureReporter): void {
 async function startDesktop(logsDirectory: string, failures: MainProcessFailureReporter): Promise<void> {
   app.setAboutPanelOptions(aboutPanelOptions(app.getVersion(), BUILD_STAMP, process.versions.electron, process.platform));
   const showLogs = (): void => openLogsFolder(logsDirectory);
-  Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenuTemplate(process.platform, showLogs)));
+  const settingsFile = join(app.getPath("userData"), "desktop-settings.json");
+  let quickAskShortcut = await readQuickAskShortcut(settingsFile);
+  Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenuTemplate(
+    process.platform,
+    quickAskShortcut,
+    {
+      openQuickAsk: () => undefined,
+      setQuickAskShortcut: () => undefined,
+      openLogsFolder: showLogs,
+      toggleWindow: () => {
+        const window = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+        if (window?.isVisible()) window.hide(); else window?.show();
+      },
+      quit: () => app.quit(),
+    },
+    false,
+  )));
   const plane = planeUrl(process.env.USEAGENT_PLANE_URL);
   const manifest = await loadManifest(plane.origin);
   const runnerStore = createTokenStore(join(app.getPath("userData"), "runner-token"), plane.origin, safeStorage);
@@ -112,12 +146,14 @@ async function startDesktop(logsDirectory: string, failures: MainProcessFailureR
     shareLogins: [],
     onTokenRejected: () => void runnerStore.remove(),
   });
+  // The quick ask shortcut setting is written in the background; Quit waits for it with the runner.
+  let settingsWrite = Promise.resolve();
   app.on("before-quit", (event) => {
     quitting = true;
     if (quitAfterRunnerStops) return;
     event.preventDefault();
     void stopRunnerBeforeQuit(
-      () => runner.stop(),
+      async () => { await Promise.all([runner.stop(), settingsWrite]); },
       () => {
         quitAfterRunnerStops = true;
         app.quit();
@@ -143,6 +179,11 @@ async function startDesktop(logsDirectory: string, failures: MainProcessFailureR
     trusted(event, plane.origin);
     return shellStatus ?? runner.getStatus();
   });
+  const quickAskInbox = createQuickAskInbox();
+  ipcMain.handle(desktopChannels.takeQuickAsk, async (event) => {
+    trusted(event, plane.origin);
+    return quickAskInbox.peek();
+  });
   ipcMain.on(desktopChannels.openExternal, (event, url: unknown) => {
     try {
       trusted(event, plane.origin);
@@ -156,11 +197,189 @@ async function startDesktop(logsDirectory: string, failures: MainProcessFailureR
     }
   });
 
-  const window = createDesktopWindow(plane);
-  mainWindow = window;
+  const desktopWindow = createDesktopWindow(plane);
+  mainWindow = desktopWindow;
+  const quickAskFile = join(app.getAppPath(), "quick-ask.html");
+  const quickAskUrl = pathToFileURL(quickAskFile).href;
+  let quickAskWindow: BrowserWindow | undefined;
+  let quickAskAvailable = false;
+  let destroyingQuickAsk = false;
+  let refreshApplicationMenu = (): void => undefined;
+  const destroyQuickAsk = (): void => {
+    destroyingQuickAsk = true;
+    quickAskAvailable = false;
+    if (quickAskWindow && !quickAskWindow.isDestroyed()) quickAskWindow.destroy();
+    if (!quitting) refreshApplicationMenu();
+  };
+  const quickAskStartupStopped = (): boolean =>
+    destroyingQuickAsk || quitting || !mainWindow || mainWindow.isDestroyed();
+  desktopWindow.on("close", (event) => {
+    if (keepRunningInBackground && !quitting) {
+      event.preventDefault();
+      if (!desktopWindow.isDestroyed()) desktopWindow.hide();
+    } else if (shouldDestroyQuickAskWindow(keepRunningInBackground, quitting)) {
+      destroyQuickAsk();
+    }
+  });
+  desktopWindow.on("closed", () => {
+    if (mainWindow === desktopWindow) mainWindow = undefined;
+  });
+
+  const trustedQuickAsk = (event: IpcMainEvent | IpcMainInvokeEvent): boolean => {
+    const currentQuickAskWindow = quickAskWindow;
+    return Boolean(currentQuickAskWindow && trustedQuickAskSender({
+      senderIsQuickAsk: !currentQuickAskWindow.isDestroyed() && event.sender === currentQuickAskWindow.webContents,
+      frameIsMainFrame: !currentQuickAskWindow.isDestroyed()
+        && event.senderFrame === currentQuickAskWindow.webContents.mainFrame,
+      frameUrl: event.senderFrame?.url ?? "",
+      expectedUrl: quickAskUrl,
+    }));
+  };
+  ipcMain.on(desktopChannels.quickAskClose, (event) => {
+    const currentQuickAskWindow = quickAskWindow;
+    if (trustedQuickAsk(event) && currentQuickAskWindow && !currentQuickAskWindow.isDestroyed()) {
+      currentQuickAskWindow.hide();
+    }
+  });
+  // Answers whether the app accepted the text; the window keeps it until New thread takes it.
+  ipcMain.handle(desktopChannels.quickAskSubmit, (event, value: unknown): QuickAskSubmitResult => {
+    if (!trustedQuickAsk(event)) return "refused";
+    const prompt = validateQuickAskPrompt(value);
+    const currentQuickAskWindow = quickAskWindow;
+    if (!mainWindow || mainWindow.isDestroyed()
+      || !currentQuickAskWindow || currentQuickAskWindow.isDestroyed()) return "refused";
+    if (!prompt) return typeof value === "string" && value.trim() ? "too-long" : "refused";
+    // An earlier quick ask the page has not taken yet is never overwritten; this one stays in the window.
+    if (!quickAskInbox.put(prompt)) return "busy";
+    // The main window is never moved off a page, which may hold unsaved work (an artifact being edited):
+    // off New thread the window stays up saying the quick ask waits for the next New thread.
+    if (!showsNewThread(mainWindow.webContents.getURL(), new URL("/agent/new", plane))) return "accepted";
+    currentQuickAskWindow.hide();
+    mainWindow.show();
+    mainWindow.focus();
+    // New thread decides: an untouched one loads fresh and starts it, any other keeps what it holds.
+    mainWindow.webContents.send(desktopChannels.quickAskWaiting);
+    return "accepted";
+  });
+  // New thread holds the quick ask now: the app lets it go and the quick ask window clears it.
+  ipcMain.on(desktopChannels.confirmQuickAsk, (event, value: unknown) => {
+    try {
+      trusted(event, plane.origin);
+    } catch {
+      return;
+    }
+    if (typeof value !== "string" || !quickAskInbox.confirm(value)) return;
+    const currentQuickAskWindow = quickAskWindow;
+    if (currentQuickAskWindow && !currentQuickAskWindow.isDestroyed()) {
+      currentQuickAskWindow.webContents.send(desktopChannels.quickAskTaken, value);
+    }
+  });
+
+  const activateQuickAsk = async (activatedQuickAskWindow: BrowserWindow): Promise<void> => {
+    quickAskWindow = activatedQuickAskWindow;
+    if (process.platform === "darwin") {
+      activatedQuickAskWindow.setVisibleOnAllWorkspaces(
+        true,
+        { visibleOnFullScreen: true, skipTransformProcessType: true },
+      );
+    }
+    activatedQuickAskWindow.webContents.on("will-attach-webview", event => event.preventDefault());
+    activatedQuickAskWindow.webContents.on("will-navigate", event => event.preventDefault());
+    activatedQuickAskWindow.webContents.on("will-redirect", event => event.preventDefault());
+    activatedQuickAskWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    activatedQuickAskWindow.on("blur", () => {
+      if (!activatedQuickAskWindow.isDestroyed()) activatedQuickAskWindow.hide();
+    });
+    activatedQuickAskWindow.on("close", (event) => {
+      if (!quitting && !destroyingQuickAsk) {
+        event.preventDefault();
+        activatedQuickAskWindow.hide();
+      }
+    });
+    try {
+      await activatedQuickAskWindow.loadFile(quickAskFile);
+      quickAskAvailable = true;
+    } catch (error) {
+      if (!destroyingQuickAsk) console.error("quick ask window failed to load:", error);
+      destroyQuickAsk();
+    }
+  };
+
+  const openQuickAsk = (): void => {
+    const currentQuickAskWindow = quickAskWindow;
+    if (!quickAskAvailable || !currentQuickAskWindow || !mainWindow || mainWindow.isDestroyed()
+      || currentQuickAskWindow.isDestroyed()) return;
+    const workArea = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+    currentQuickAskWindow.setPosition(
+      Math.round(workArea.x + (workArea.width - 640) / 2),
+      Math.round(workArea.y + (workArea.height - 144) / 2),
+    );
+    if (process.platform === "darwin") app.focus({ steal: true });
+    currentQuickAskWindow.webContents.send(desktopChannels.quickAskOpen);
+    currentQuickAskWindow.show();
+    currentQuickAskWindow.focus();
+  };
+  let registeredShortcut: QuickAskShortcut | undefined;
+  const applyQuickAskShortcut = (): void => {
+    if (registeredShortcut && registeredShortcut !== "off") globalShortcut.unregister(registeredShortcut);
+    registeredShortcut = undefined;
+    const registered = registerQuickAskShortcut(quickAskShortcut, (accelerator) =>
+      globalShortcut.register(accelerator, openQuickAsk));
+    if (registered && quickAskShortcut !== "off") registeredShortcut = quickAskShortcut;
+    if (!registered) {
+      const failure = quickAskRegistrationFailure(quickAskShortcut, process.platform);
+      console.error(`${failure.title}: ${failure.message}`);
+      void dialog.showMessageBox({ type: "warning", title: failure.title, message: failure.message });
+    }
+  };
+  const menuActions = {
+    openQuickAsk,
+    setQuickAskShortcut: (shortcut: QuickAskShortcut): void => {
+      if (!quickAskAvailable) return;
+      const previous = quickAskShortcut;
+      const result = changeQuickAskShortcut(
+        previous,
+        shortcut,
+        (accelerator) => globalShortcut.register(accelerator, openQuickAsk),
+        (accelerator) => globalShortcut.unregister(accelerator),
+      );
+      quickAskShortcut = result.shortcut;
+      if (result.accepted && result.shortcut === previous) return;
+      if (result.accepted) {
+        registeredShortcut = result.shortcut === "off" ? undefined : result.shortcut;
+      }
+      refreshApplicationMenu();
+      if (result.accepted) {
+        settingsWrite = settingsWrite.then(() => writeQuickAskShortcut(settingsFile, shortcut))
+          .catch((error: unknown) => console.error("quick ask settings write failed:", error));
+      } else {
+        const failure = quickAskRegistrationFailure(shortcut, process.platform);
+        console.error(`${failure.title}: ${failure.message}`);
+        void dialog.showMessageBox({ type: "warning", title: failure.title, message: failure.message });
+      }
+    },
+    openLogsFolder: showLogs,
+    toggleWindow: () => {
+      const window = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+      if (window?.isVisible()) window.hide(); else window?.show();
+    },
+    quit: () => app.quit(),
+  };
+  refreshApplicationMenu = () => {
+    Menu.setApplicationMenu(Menu.buildFromTemplate(applicationMenuTemplate(
+      process.platform,
+      quickAskShortcut,
+      menuActions,
+      quickAskAvailable,
+    )));
+  };
+  app.on("will-quit", () => {
+    if (registeredShortcut && registeredShortcut !== "off") globalShortcut.unregister(registeredShortcut);
+    destroyQuickAsk();
+  });
   signIn = createDesktopSignIn(
     plane,
-    window,
+    desktopWindow,
     createDesktopAuthClient(plane, app.getPath("userData")),
     async (organizations: readonly DesktopOrganization[]) => {
       const options: MessageBoxOptions = {
@@ -172,8 +391,8 @@ async function startDesktop(logsDirectory: string, failures: MainProcessFailureR
         cancelId: organizations.length,
         noLink: true,
       };
-      const result = window.isVisible()
-        ? await dialog.showMessageBox(window, options)
+      const result = !desktopWindow.isDestroyed() && desktopWindow.isVisible()
+        ? await dialog.showMessageBox(desktopWindow, options)
         : await dialog.showMessageBox(options);
       return organizations[result.response]?.id;
     },
@@ -181,13 +400,6 @@ async function startDesktop(logsDirectory: string, failures: MainProcessFailureR
   // A failed restore has already cleared Chromium's auth cookies; only a verified session opens the product.
   const restored = await signIn.restore();
   if (app.isPackaged) app.setAsDefaultProtocolClient("useagent");
-  mainWindow.on("close", (event) => {
-    if (keepRunningInBackground && !quitting) {
-      event.preventDefault();
-      mainWindow?.hide();
-    }
-  });
-
   const trayImage = nativeImage.createFromPath(join(app.getAppPath(), "resources/trayTemplate.svg"));
   trayImage.setTemplateImage(true);
   tray = new Tray(trayImage);
@@ -196,19 +408,53 @@ async function startDesktop(logsDirectory: string, failures: MainProcessFailureR
     const status = shellStatus ?? runner.getStatus();
     tray?.setContextMenu(
       Menu.buildFromTemplate(trayMenuTemplate(
-        { runner: status.state, image: manifest.image, visible: mainWindow?.isVisible() ?? false },
         {
-          openLogsFolder: showLogs,
-          toggleWindow: () => (mainWindow?.isVisible() ? mainWindow.hide() : mainWindow?.show()),
-          quit: () => app.quit(),
+          runner: status.state,
+          image: manifest.image,
+          visible: Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()),
         },
+        {
+          ...menuActions,
+        },
+        quickAskAvailable,
       )),
     );
   };
   refreshTray();
   setInterval(refreshTray, 1_000).unref();
   configureUpdater(failures);
-  await mainWindow.loadURL(restored ? plane.href : new URL("/login", plane).href);
+  await desktopWindow.loadURL(restored ? plane.href : new URL("/login", plane).href);
+  if (quickAskStartupStopped()) return;
+  const startupQuickAskWindow = new BrowserWindow({
+    width: 640,
+    height: 144,
+    show: false,
+    frame: false,
+    resizable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    backgroundColor: "#18181b",
+    webPreferences: {
+      preload: join(app.getAppPath(), "dist", "quick-ask-preload.cjs"),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      webSecurity: true,
+      webviewTag: false,
+      allowRunningInsecureContent: false,
+      experimentalFeatures: false,
+    },
+  });
+  await activateQuickAsk(startupQuickAskWindow);
+  if (quickAskStartupStopped()) {
+    destroyQuickAsk();
+    return;
+  }
+  refreshApplicationMenu();
+  if (quickAskAvailable) applyQuickAskShortcut();
 }
 
 const logging = afterSingleInstanceLock(app.requestSingleInstanceLock(), () => {
@@ -228,8 +474,10 @@ if (!logging) {
   app.on("second-instance", (_event, argv) => {
     const callback = argv.find(argument => argument.startsWith("useagent:"));
     if (callback) completeSignIn(callback);
-    mainWindow?.show();
-    mainWindow?.focus();
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.show();
+      mainWindow.focus();
+    }
   });
   app.whenReady().then(() => startDesktop(logging.logsDirectory, logging.failures)).catch((error: unknown) => {
     handleStartupFailure(

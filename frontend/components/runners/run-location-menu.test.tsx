@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { UseAgentDesktopBridge } from "./desktop-bridge";
 import {
@@ -41,10 +41,9 @@ describe("run location menu", () => {
 
   test("the new-task composer mounts the menu through the desktop bridge and sends the choice on the root run", () => {
     // The composer owns a router and a capability catalog, so its wiring is read, not rendered.
-    const composer = readFileSync(
-      new URL("../../app/(workspace)/agent/new/new-task-composer.tsx", import.meta.url),
-      "utf8",
-    );
+    const composerFile = new URL("../../app/(workspace)/agent/new/new-task-composer.tsx", import.meta.url);
+    expect(existsSync(composerFile)).toBe(true);
+    const composer = readFileSync(composerFile, "utf8");
     expect(composer).toContain("useEffect(() => setBridge(desktopBridge()), []);");
     expect(composer).toContain("const location = submittedRunLocation(runLocation, bridge !== null);");
     expect(composer).toContain("if (location !== runLocation) setRunLocation(location);");

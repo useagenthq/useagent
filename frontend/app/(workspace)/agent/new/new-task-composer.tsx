@@ -1,7 +1,7 @@
 "use client";
 
 import { desktopBridge, type UseAgentDesktopBridge } from "@/components/runners/desktop-bridge";
-import { useMachineRunsWork } from "@/components/runners/local-login-availability";
+import { useLocalLoginsKnown, useMachineRunsWork } from "@/components/runners/local-login-availability";
 import { type RunLocation, RunLocationMenu, submittedRunLocation } from "@/components/runners/run-location-menu";
 import { RiArrowUpLine, RiBookMarkedLine, RiFlashlightLine, RiGitBranchLine } from "@remixicon/react";
 import { useRouter } from "next/navigation";
@@ -68,6 +68,7 @@ import { type PickerGroup, SearchablePicker } from "./searchable-picker";
 import type { Skill } from "./skills-data";
 import {
   AddProviderKey,
+  FREE_LANE_ENGINE,
   keyRequiredError,
   START_FREE_ERROR,
   StartFreePrompt,
@@ -79,6 +80,8 @@ import { mentionedBotIds } from "@/components/chat/composer-mentions";
 import { composeForkPrompt } from "@/components/chat/fork-prompt";
 import { discardForkDraft, type ForkDraft, readForkDraft } from "@/components/chat/thread-fork";
 import { CloseButton } from "@/components/base/buttons/close-button";
+import { quickAskReady, quickAskSelectionSettled } from "./quick-ask-readiness";
+import { useQuickAskPrompt, useSubmitQuickAsk } from "./use-quick-ask";
 
 /**
  * The New Task composer: a prompt textarea over a control row of searchable
@@ -107,7 +110,6 @@ export function NewTaskComposer({
   forkKey?: string | null;
 }) {
   const router = useRouter();
-
   const [prompt, setPrompt] = useState(initialPrompt);
   const [selectedRepos, setSelectedRepos] = useState<string[]>([]);
   const [repos, setRepos] = useState<RepoItem[]>([]);
@@ -119,7 +121,10 @@ export function NewTaskComposer({
   // while this machine's runner is connected); the web app has no menu, sends
   // nothing and runs on the cloud. A machine login counts only on the machine.
   const [bridge, setBridge] = useState<UseAgentDesktopBridge | null>(null);
+  const [bridgeStateSet, setBridgeStateSet] = useState(false);
   useEffect(() => setBridge(desktopBridge()), []);
+  useEffect(() => setBridgeStateSet(true), []);
+  const pendingQuickAsk = useQuickAskPrompt(bridge, bridgeStateSet, prompt, setPrompt);
   const [runLocation, setRunLocation] = useState<RunLocation | null>(null);
   const onMachine = runLocation === "local";
   // Codex is the preferred default engine. Model membership and the default
@@ -151,6 +156,7 @@ export function NewTaskComposer({
   // the capability-driven engine manifest.
   const engineConfig = useEnabledEngineConfig({ machineLogins: onMachine });
   const machineRunsWork = useMachineRunsWork() && onMachine;
+  const localLoginsKnown = useLocalLoginsKnown();
   const enabledEngines = engineConfig.engines;
   const engineId = engine as EngineId;
   const selectableModels = modelOptionsForEngine(
@@ -169,8 +175,8 @@ export function NewTaskComposer({
   const keyAccess = onMachine ? null : startFree.access;
   const lockedBy =
     keyAccess?.missing(engineId, engineConfig.modelDetails[engineId]?.find((entry) => entry.id === model)?.provider) ?? null;
-  const runnableFree = (engineConfig.modelDetails.opencode ?? [])
-    .filter((entry) => entry.dispatchable && isFreeModel(entry.id) && !keyAccess?.missing("opencode", entry.provider))
+  const runnableFree = (engineConfig.modelDetails[FREE_LANE_ENGINE] ?? [])
+    .filter((entry) => entry.dispatchable && isFreeModel(entry.id) && !keyAccess?.missing(FREE_LANE_ENGINE, entry.provider))
     .map((entry) => entry.id);
   const modelPicked = useRef(false);
   const [fork, setFork] = useState<ForkDraft | null>(null);
@@ -189,7 +195,7 @@ export function NewTaskComposer({
   useEffect(() => {
     // A model picked here stays unless it needs a key the member lacks.
     if (!freeModel || (modelPicked.current && !lockedBy)) return;
-    setEngine("opencode");
+    setEngine(FREE_LANE_ENGINE);
     setModel(freeModel);
   }, [freeModel, lockedBy]);
   const refreshFreeModels = useCallback(
@@ -518,6 +524,19 @@ export function NewTaskComposer({
       setSubmitting(false);
     }
   }
+  const { freeModelSettled, catalogSelectionSettled } = quickAskSelectionSettled({
+    freeModel, modelPicked: modelPicked.current, lockedBy, engine, model,
+    resolvedEngine: resolveEnabledEngine(engineId, enabledEngines),
+    selectableModelValues: selectableModels.map((option) => option.value),
+  });
+  const readyForQuickAsk = quickAskReady({
+    engineConfigLoaded: engineConfig.loaded,
+    keysKnown: onMachine ? localLoginsKnown : startFree.known,
+    freeModelSettled, bridgeStateSet,
+    runLocationSettled: bridge === null || runLocation !== null,
+    catalogSelectionSettled,
+  });
+  useSubmitQuickAsk(pendingQuickAsk, readyForQuickAsk, prompt, submitting, submit);
 
   // The key a send refusal offers to add, read off the refusal itself.
   const errorKey =
@@ -662,7 +681,6 @@ export function NewTaskComposer({
                         fileInput.current?.click();
                       }}
                     />
-
                     <AddMenuDivider />
 
                     {/* Create: colored BoardUI plugin icons that seed a real artifact task. */}

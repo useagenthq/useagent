@@ -13,6 +13,9 @@ export interface UseAgentDesktopBridge {
   connectRunner(token: string): Promise<void>;
   runnerStatus(): Promise<DesktopRunnerStatus>;
   openExternal(url: string): void;
+  takeQuickAsk?(): Promise<string | null>;
+  confirmQuickAsk?(text: string): void;
+  onQuickAsk?(listener: () => void): () => void;
 }
 
 interface UserAgentData {
