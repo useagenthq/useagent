@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { RiCheckLine, RiFileCopyLine } from "@remixicon/react";
+import { RiCheckLine, RiErrorWarningLine, RiFileCopyLine } from "@remixicon/react";
+import { useCopyToClipboard } from "@/components/session-ui/use-copy-to-clipboard";
 import { cx } from "@/utils/cx";
 
 /** How long a block must stop changing before it is highlighted. */
@@ -67,25 +68,22 @@ function languageLabel(language: string): string {
 }
 
 export function CopyButton({ code }: { code: string }) {
-  const [copied, setCopied] = useState(false);
+  const { state, copy } = useCopyToClipboard(1400);
   return (
     <button
       type="button"
-      aria-label={copied ? "Copied" : "Copy code"}
-      onClick={() => {
-        void navigator.clipboard?.writeText(code).then(() => {
-          setCopied(true);
-          window.setTimeout(() => setCopied(false), 1400);
-        });
-      }}
+      aria-label="Copy code"
+      onClick={() => void copy(code)}
       className="text-text-tertiary hover:bg-background-secondary-hover hover:text-text-primary flex h-6 items-center gap-1 rounded-[6px] px-1.5 text-caption-1-medium transition-colors"
     >
-      {copied ? (
+      {state === "copied" ? (
         <RiCheckLine className="text-lime-600 size-3.5" aria-hidden />
+      ) : state === "failed" ? (
+        <RiErrorWarningLine className="text-text-error-primary size-3.5" aria-hidden />
       ) : (
         <RiFileCopyLine className="size-3.5" aria-hidden />
       )}
-      {copied ? "Copied" : "Copy"}
+      {state === "copied" ? "Copied" : state === "failed" ? "Couldn't copy" : "Copy"}
     </button>
   );
 }
