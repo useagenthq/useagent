@@ -6,10 +6,23 @@
 import process from "node:process";
 import { readFile, writeFile } from "node:fs/promises";
 import { toCliError } from "./errors";
-import { USAGE, parseFanArgs, parseRunArgs, parseStatusArgs } from "./args";
+import {
+  USAGE,
+  isHelpRequest,
+  parseFanArgs,
+  parseMcpArgs,
+  parseRunArgs,
+  parseStatusArgs,
+  usageFor,
+} from "./args";
 import { clientFromEnv, resolveBaseUrl } from "./config";
 import { fanCommand, runCommand, statusCommand, type CommandIO } from "./commands";
 import { runMcpServer } from "./mcp";
+
+function printHelp(command: Parameters<typeof usageFor>[0], io: CommandIO): number {
+  io.out(usageFor(command));
+  return 0;
+}
 
 async function main(argv: readonly string[]): Promise<number> {
   const [command, ...rest] = argv;
@@ -21,17 +34,29 @@ async function main(argv: readonly string[]): Promise<number> {
   };
 
   switch (command) {
-    case "run":
-      return runCommand(clientFromEnv(process.env), parseRunArgs(rest), io);
-    case "fan":
-      return fanCommand(clientFromEnv(process.env), parseFanArgs(rest), io);
-    case "status":
-      return statusCommand(clientFromEnv(process.env), parseStatusArgs(rest), io);
-    case "mcp":
+    case "run": {
+      const args = parseRunArgs(rest);
+      if (isHelpRequest(args)) return printHelp(command, io);
+      return runCommand(clientFromEnv(process.env), args, io);
+    }
+    case "fan": {
+      const args = parseFanArgs(rest);
+      if (isHelpRequest(args)) return printHelp(command, io);
+      return fanCommand(clientFromEnv(process.env), args, io);
+    }
+    case "status": {
+      const args = parseStatusArgs(rest);
+      if (isHelpRequest(args)) return printHelp(command, io);
+      return statusCommand(clientFromEnv(process.env), args, io);
+    }
+    case "mcp": {
+      const args = parseMcpArgs(rest);
+      if (isHelpRequest(args)) return printHelp(command, io);
       await runMcpServer(clientFromEnv(process.env));
       // The stdio transport owns the process lifetime; never resolve so we do not exit
       // out from under the connected client (the process ends when stdin closes).
       return new Promise<number>(() => {});
+    }
     case "help":
     case "--help":
     case "-h":
