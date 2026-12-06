@@ -462,7 +462,7 @@ describe("UseSkillClient", () => {
 
     expect(container.querySelectorAll('[role="status"]')[1]).toBe(warningStatus);
     expect(warningStatus?.textContent).toBe(
-      "This skill may send data out. Check it before you use it.",
+      "Notify skill may send data out. Check it before you use it.",
     );
     expect(scanStatus?.textContent).toBe("Found 1 skill");
   });
@@ -490,7 +490,7 @@ describe("UseSkillClient", () => {
 
     expect(container.querySelectorAll('[role="status"]')[1]).toBe(warningStatus);
     expect(warningStatus.textContent).toBe(
-      "This skill may send data out. Check it before you use it.",
+      "Notify skill may send data out. Check it before you use it.",
     );
     expect(scanStatus.textContent).toBe("Found 2 skills");
     const visibleWarning = Array.from(container.querySelectorAll<HTMLElement>("p")).find(
@@ -520,9 +520,45 @@ describe("UseSkillClient", () => {
 
     expect(container.querySelectorAll('[role="status"]')[1]).toBe(warningStatus);
     expect(warningStatus.textContent).toBe(
-      "This skill may send data out. Check it before you use it.",
+      "Notify skill may send data out. Check it before you use it.",
     );
     expect(scanStatus.textContent).toBe("Found 2 skills");
+  });
+
+  test("switching between outbound skills announces the selected skill", async () => {
+    const outbound = {
+      hosts: ["hooks.example.com"],
+      lines: [{ line: 8, kind: "webhook" as const, host: "hooks.example.com" }],
+      truncated: false,
+    };
+    scanResponse = () =>
+      scan(
+        candidate("skills/deploy/SKILL.md", "Deploy helper", outbound),
+        candidate("skills/notify/SKILL.md", "Notify helper", outbound),
+      );
+    await render({ repo: "acme/skills", linkedPath: null });
+
+    const liveRegions = container.querySelectorAll<HTMLElement>('[role="status"]');
+    const scanStatus = liveRegions[0];
+    const warningStatus = liveRegions[1];
+    if (!scanStatus || !warningStatus) throw new Error("expected two status regions");
+    const scanAnnouncement = scanStatus.textContent;
+
+    await click("Deploy helper");
+
+    expect(container.querySelectorAll('[role="status"]')[1]).toBe(warningStatus);
+    expect(warningStatus.textContent).toBe(
+      "Deploy helper may send data out. Check it before you use it.",
+    );
+    expect(scanStatus.textContent).toBe(scanAnnouncement);
+
+    await click("Notify helper");
+
+    expect(container.querySelectorAll('[role="status"]')[1]).toBe(warningStatus);
+    expect(warningStatus.textContent).toBe(
+      "Notify helper may send data out. Check it before you use it.",
+    );
+    expect(scanStatus.textContent).toBe(scanAnnouncement);
   });
 
   test("an outbound host containing markup renders as plain text", async () => {

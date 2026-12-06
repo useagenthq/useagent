@@ -331,7 +331,9 @@ export function UseSkillClient({
       : (importMessage ?? scanStatus)
     : scanStatus;
   const outboundWarning =
-    resultMatchesLink && selected && sendsDataOut(selected.outbound) ? OUTBOUND_WARNING : "";
+    resultMatchesLink && selected && sendsDataOut(selected.outbound)
+      ? `${selected.name} may send data out. Check it before you use it.`
+      : "";
 
   return (
     <>
