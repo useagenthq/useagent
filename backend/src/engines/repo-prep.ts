@@ -59,7 +59,7 @@ async function githubAuthEnv(
   return token
     ? {
         GIT_CONFIG_COUNT: "1",
-        GIT_CONFIG_KEY_0: "http.extraHeader",
+        GIT_CONFIG_KEY_0: "http.https://github.com/.extraHeader",
         GIT_CONFIG_VALUE_0: `Authorization: Basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`,
       }
     : {};
@@ -89,7 +89,9 @@ function shouldUseGithubCredential(
  * handled as narrowly as possible:
  *   - passed via GIT_CONFIG_* ENV, never in the command string / git argv (so it
  *     is not in our source, our logs, or `ps` inside the box);
- *   - applied one-shot as an http.extraHeader for THIS clone only;
+ *   - applied one-shot as an http.extraHeader for THIS clone only, scoped to
+ *     https://github.com/ so no other host the clone reaches (an LFS server a
+ *     repository names in .lfsconfig) receives it;
  *   - NOT written to .git/config - the stored remote stays the clean https URL,
  *     so the token does not persist on the sandbox disk.
  * Only this narrow read-scoped token ever enters the sandbox; broad backend

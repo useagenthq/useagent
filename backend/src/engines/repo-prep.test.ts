@@ -498,6 +498,8 @@ describe("repo-prep: shared engine-neutral repository preparation", () => {
     );
     expect(checkout?.cmd).toContain(`EXPECTED='${expectedHead}'`);
     expect(checkout?.cmd).not.toContain("github.com/acme/widget/pull/42");
+    // Scoped to github.com: an LFS or other host the repository names never gets the token.
+    expect(checkout?.env?.GIT_CONFIG_KEY_0).toBe("http.https://github.com/.extraHeader");
     expect(checkout?.env?.GIT_CONFIG_VALUE_0).toContain(
       Buffer.from(`x-access-token:${SENTINEL}`).toString("base64"),
     );
@@ -771,6 +773,8 @@ describe("repo-prep: shared engine-neutral repository preparation", () => {
     await ensureRepoClone(sandbox, "/w", "acme/private", ctx);
     const clone = cloneCmd(calls);
     const expectedHeader = Buffer.from(`x-access-token:${SENTINEL}`).toString("base64");
+    // Scoped to github.com: an LFS or other host the repository names never gets the token.
+    expect(clone?.env?.GIT_CONFIG_KEY_0).toBe("http.https://github.com/.extraHeader");
     expect(clone?.env?.GIT_CONFIG_VALUE_0).toContain(expectedHeader);
     expect(clone?.cmd).not.toContain(SENTINEL);
     expect(clone?.cmd).not.toContain("Authorization");
