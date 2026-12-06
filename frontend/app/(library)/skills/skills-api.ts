@@ -140,6 +140,10 @@ export interface SkillImportCandidate {
   name: string;
   description: string;
   sizeBytes: number;
+  /** SKILL.md allowed-tools; absent on older backends. */
+  allowedTools?: string[] | null;
+  /** True when allowedTools was capped by the backend; absent on older backends. */
+  allowedToolsTruncated?: boolean;
   /** This org already imported this (repo, path). */
   alreadyImported: boolean;
   /** Outbound references found during scanning; absent on older backends. */

@@ -29,6 +29,8 @@ const candidate = (
     lines: { line: number; kind: "url" | "command" | "webhook"; host: string | null }[];
     truncated: boolean;
   },
+  allowedTools?: string[] | null,
+  allowedToolsTruncated?: boolean,
 ) => ({
   path,
   name,
@@ -36,6 +38,8 @@ const candidate = (
   sizeBytes: 1536,
   alreadyImported: false,
   ...(outbound ? { outbound } : {}),
+  ...(allowedTools !== undefined ? { allowedTools } : {}),
+  ...(allowedToolsTruncated !== undefined ? { allowedToolsTruncated } : {}),
 });
 
 const scan = (...candidates: ReturnType<typeof candidate>[]) =>
@@ -382,6 +386,58 @@ describe("UseSkillClient", () => {
       (item) => item.textContent === "Use this skill",
     );
     expect(useButton?.hasAttribute("aria-describedby")).toBe(false);
+  });
+
+  test("the preview lists requested tools", async () => {
+    scanResponse = () => scan(candidate("SKILL.md", "Review changes", undefined, ["Read", "Grep"]));
+    await render({ repo: "acme/skills", linkedPath: null });
+
+    const tools = Array.from(container.querySelectorAll("dt")).find(
+      (item) => item.textContent === "Tools",
+    )?.nextElementSibling;
+    expect(tools?.textContent).toBe("Read, Grep");
+    expect(tools?.classList.contains("min-w-0")).toBe(true);
+    expect(tools?.classList.contains("break-all")).toBe(true);
+  });
+
+  test("the preview announces that a truncated tool list has more entries", async () => {
+    scanResponse = () =>
+      scan(candidate("SKILL.md", "Review changes", undefined, ["Read", "Grep"], true));
+    await render({ repo: "acme/skills", linkedPath: null });
+
+    const tools = Array.from(container.querySelectorAll("dt")).find(
+      (item) => item.textContent === "Tools",
+    )?.nextElementSibling;
+    expect(tools?.textContent).toBe("Read, Grep and more");
+  });
+
+  test("the preview says when no tools are requested", async () => {
+    scanResponse = () => scan(candidate("SKILL.md", "Review changes", undefined, []));
+    await render({ repo: "acme/skills", linkedPath: null });
+
+    const tools = Array.from(container.querySelectorAll("dt")).find(
+      (item) => item.textContent === "Tools",
+    )?.nextElementSibling;
+    expect(tools?.textContent).toBe("None requested");
+    expect(tools?.classList.contains("text-text-tertiary")).toBe(true);
+  });
+
+  test("the preview says when allowed-tools is not listed", async () => {
+    scanResponse = () => scan(candidate("SKILL.md", "Review changes", undefined, null));
+    await render({ repo: "acme/skills", linkedPath: null });
+
+    const tools = Array.from(container.querySelectorAll("dt")).find(
+      (item) => item.textContent === "Tools",
+    )?.nextElementSibling;
+    expect(tools?.textContent).toBe("Not listed in SKILL.md");
+    expect(tools?.classList.contains("text-text-tertiary")).toBe(true);
+  });
+
+  test("an older scan response does not show a Tools row", async () => {
+    scanResponse = () => scan(candidate("SKILL.md"));
+    await render({ repo: "acme/skills", linkedPath: null });
+
+    expect(Array.from(container.querySelectorAll("dt")).some((item) => item.textContent === "Tools")).toBe(false);
   });
 
   test("a webhook and link show the outbound caption and warning before Use", async () => {
