@@ -125,6 +125,16 @@ export async function deleteSkill(id: string): Promise<DeleteSkillOutcome> {
 /*  GitHub import (scan + import + per-skill resync)                            */
 /* -------------------------------------------------------------------------- */
 
+export interface SkillImportOutbound {
+  hosts: string[];
+  lines: {
+    line: number;
+    kind: "url" | "command" | "webhook";
+    host: string | null;
+  }[];
+  truncated: boolean;
+}
+
 export interface SkillImportCandidate {
   path: string;
   name: string;
@@ -132,6 +142,8 @@ export interface SkillImportCandidate {
   sizeBytes: number;
   /** This org already imported this (repo, path). */
   alreadyImported: boolean;
+  /** Outbound references found during scanning; absent on older backends. */
+  outbound?: SkillImportOutbound;
 }
 
 export interface SkillScanResult {

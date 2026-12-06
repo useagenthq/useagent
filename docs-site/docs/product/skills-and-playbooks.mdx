@@ -37,9 +37,12 @@ full procedure. Both are versioned and both are activated the same way.
 
 GitHub is the source of an organization's procedures. From `/skills` you can
 import `SKILL.md` files from a listed repository with one click, or paste a
-public GitHub repository. A periodic resync only sweeps the organization's own
-repositories and re-imports new or changed skills through the same path; it is
-off by default, enabled by an operator-set interval.
+public GitHub repository. On `/skills`, a skill whose SKILL.md has links,
+webhooks or network calls shows how many of each and the hosts they name, before
+you import it, and the page warns when a selected skill may send data out. A
+periodic resync only sweeps the organization's own repositories and re-imports
+new or changed skills through the same path; it is off by default, enabled by an
+operator-set interval.
 
 Link to `/use?skill=<GitHub repository or folder URL>` to let someone preview a
 skill, import it, and open a new thread with it selected. A folder containing
