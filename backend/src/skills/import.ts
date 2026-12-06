@@ -8,8 +8,10 @@ import {
   resolveRepoHeadSha,
 } from "../github/discovery";
 import type { GithubRepositoryAccess } from "../github/auth";
+import { trimTrailingChars } from "../util/trim-trailing";
 import type { SkillContent } from "./format";
 import { importSkillFromSource, listImportedPaths } from "./import-repo";
+import { findOutboundSends, type OutboundSummary } from "./outbound";
 
 // ---------------------------------------------------------------------------
 // Turn a repo's SKILL.md files into versioned org skills (import).
@@ -32,6 +34,8 @@ export interface SkillCandidate {
   sizeBytes: number;
   /** A skill with this repository identity and source_path exists in the org. */
   alreadyImported: boolean;
+  /** Lines of SKILL.md that link or send data outside. See outbound.ts. */
+  outbound: OutboundSummary;
 }
 
 export interface SkippedFile {
@@ -125,7 +129,7 @@ function splitFrontmatter(raw: string): {
 
 /** Classify a `## Heading` as one of the three canonical sections, or null. */
 function classifyHeading(heading: string): SectionKey | null {
-  const h = heading.trim().toLowerCase().replace(/[:.]+$/, "").trim();
+  const h = trimTrailingChars(heading.trim().toLowerCase(), ":.").trim();
   return (CANONICAL_SECTIONS as readonly string[]).includes(h) ? (h as SectionKey) : null;
 }
 
@@ -159,16 +163,41 @@ interface Block {
   lines: string[];
 }
 
+/** Return the capture from the historical /^##\s+(.+?)\s*$/ heading matcher. */
+export function h2Heading(line: string): string | null {
+  if (!line.startsWith("##")) return null;
+
+  const rest = line.slice(2);
+  if (!rest || rest[0]!.trim() !== "") return null;
+
+  const core = rest.trim();
+  if (core) {
+    for (const char of core) {
+      if (char === "\n" || char === "\r" || char === "\u2028" || char === "\u2029") return null;
+    }
+    return core;
+  }
+
+  // \s+ must consume at least one character before the capture. For an
+  // all-whitespace suffix, the lazy capture is the last character that `.`
+  // accepts while the remaining suffix is consumed by \s*.
+  for (let k = rest.length - 1; k >= 1; k--) {
+    const char = rest[k]!;
+    if (char !== "\n" && char !== "\r" && char !== "\u2028" && char !== "\u2029") return char;
+  }
+  return null;
+}
+
 /** Split a markdown body into blocks at top-level (`## `) headings. Deeper
  *  headings (`### `+) and the H1 title stay as block content. */
 function splitByH2(body: string): Block[] {
   const blocks: Block[] = [];
   let current: Block = { heading: null, lines: [] };
   for (const line of body.split(/\r?\n/)) {
-    const m = /^##\s+(.+?)\s*$/.exec(line);
-    if (m) {
+    const heading = h2Heading(line);
+    if (heading !== null) {
       blocks.push(current);
-      current = { heading: m[1]!, lines: [] };
+      current = { heading, lines: [] };
     } else {
       current.lines.push(line);
     }
@@ -213,6 +242,23 @@ export function deriveFallbackName(path: string, repo: string): string {
   return repo.split("/")[1] ?? repo;
 }
 
+/** Build the scan response for one readable SKILL.md file. */
+export function buildSkillCandidate(
+  file: { path: string; text: string; sizeBytes: number },
+  repo: string,
+  importedPaths: ReadonlySet<string>,
+): SkillCandidate {
+  const parsed = parseSkillMarkdown(file.text, deriveFallbackName(file.path, repo));
+  return {
+    path: file.path,
+    name: parsed.name,
+    description: parsed.description,
+    sizeBytes: file.sizeBytes,
+    alreadyImported: importedPaths.has(file.path),
+    outbound: findOutboundSends(file.text),
+  };
+}
+
 /** Scan a repo for importable SKILL.md files, marking which are already imported
  *  into this org. Throws DiscoveryError (mapped to a status by the route). */
 export async function scanSkillCandidates(
@@ -233,14 +279,7 @@ export async function scanSkillCandidates(
       skipped.push({ path: file.path, sizeBytes: file.sizeBytes, reason: "too_large" });
       continue;
     }
-    const parsed = parseSkillMarkdown(file.text, deriveFallbackName(file.path, repo));
-    candidates.push({
-      path: file.path,
-      name: parsed.name,
-      description: parsed.description,
-      sizeBytes: file.sizeBytes,
-      alreadyImported: importedPaths.has(file.path),
-    });
+    candidates.push(buildSkillCandidate({ ...file, text: file.text }, repo, importedPaths));
   }
   return {
     repo,

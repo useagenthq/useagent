@@ -1,3 +1,4 @@
+import { trimTrailingChars } from "../util/trim-trailing";
 import {
   RunIntakeError,
   type ResourceDescriptor,
@@ -9,7 +10,7 @@ const HTTP_REFERENCE_RE = /https?:\/\/[^\s<>|"'`)\]}]+/giu;
 const BARE_GITHUB_REFERENCE_RE = /(?<![\w.-])github\.com\/[^\s<>|"'`)\]}]+/giu;
 
 function trimTrailingPunctuation(raw: string): string {
-  return raw.replace(/[.,;:!?]+$/u, "");
+  return trimTrailingChars(raw, ".,;:!?");
 }
 
 export function extractResourceReferences(text: string): ResourceReference[] {
