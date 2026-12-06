@@ -450,6 +450,47 @@ describe("UseSkillClient", () => {
     expect(status.textContent).toBe("Found 2 skills");
   });
 
+  test("changing a scanning link to one that is not a GitHub link keeps the status region", async () => {
+    scanResponse = () => new Promise<Response>(() => {});
+    await render({ repo: "acme/skills", linkedPath: null });
+    const status = container.querySelector('[role="status"]');
+    expect(status?.textContent).toBe("Scanning repository...");
+
+    await render(null);
+
+    expect(container.querySelectorAll('[role="status"]')).toHaveLength(1);
+    expect(container.querySelector('[role="status"]')).toBe(status);
+    expect(status?.textContent).toBe(
+      "This link does not point to a GitHub repository or skill folder.",
+    );
+  });
+
+  test("changing to a repository link announces the scan and never zero skills", async () => {
+    scanResponse = () => scan(candidate("SKILL.md", "Root skill"));
+    await render(null);
+    const status = container.querySelector('[role="status"]');
+    if (!status) throw new Error("expected a status region");
+    const records: MutationRecord[] = [];
+    const observer = new window.MutationObserver((batch) => records.push(...batch));
+    observer.observe(status, {
+      characterData: true,
+      characterDataOldValue: true,
+      childList: true,
+      subtree: true,
+    });
+
+    await render({ repo: "acme/skills", linkedPath: null });
+    records.push(...observer.takeRecords());
+    observer.disconnect();
+
+    expect([...records.map((record) => record.oldValue), status.textContent]).toEqual([
+      "This link does not point to a GitHub repository or skill folder.",
+      "Scanning repository...",
+      "Found 1 skill",
+    ]);
+    expect(container.querySelector('[role="status"]')).toBe(status);
+  });
+
   test("a 403 scan uses the shared public repository message", async () => {
     scanResponse = () => new Response("forbidden", { status: 403 });
     await render({ repo: "acme/private", linkedPath: null });

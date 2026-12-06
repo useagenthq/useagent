@@ -268,23 +268,23 @@ export function UseSkillClient({
     }
   };
 
-  if (!skillRef) {
-    return (
-      <PlainState message="This link does not point to a GitHub repository or skill folder." />
-    );
-  }
-  // One live region for the scan, kept mounted from "Scanning repository..." to the result.
-  const status = scanning
-    ? "Scanning repository..."
-    : (scanMessage ??
-      (candidates.length === 1 ? "Found 1 skill" : `Found ${candidates.length} skills`));
+  // One live region for the page, kept mounted across links and from "Scanning repository..." to
+  // the result. The render before the scan effect runs for a new link has no result yet: that is
+  // scanning too, never "Found 0 skills".
+  const scanPending = scanning || (scanMessage === null && candidates.length === 0);
+  const status = !skillRef
+    ? "This link does not point to a GitHub repository or skill folder."
+    : scanPending
+      ? "Scanning repository..."
+      : (scanMessage ??
+        (candidates.length === 1 ? "Found 1 skill" : `Found ${candidates.length} skills`));
 
   return (
     <>
       <p role="status" className="sr-only">
         {status}
       </p>
-      {scanning || scanMessage ? (
+      {!skillRef || scanPending || scanMessage ? (
         <PlainState message={status} />
       ) : (
         <div className="flex flex-col gap-4">
