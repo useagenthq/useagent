@@ -15,6 +15,8 @@ import { Button, ButtonLink } from "@/components/base/buttons/button";
 import { Radio, RadioGroup } from "@/components/base/radio/radio";
 import { cx } from "@/utils/cx";
 
+const OUTBOUND_WARNING = "This skill may send data out. Check it before you use it.";
+
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   return `${(bytes / 1024).toFixed(1)} KB`;
@@ -127,7 +129,7 @@ export function SkillPreviewCard({
           id={outboundWarningId}
           className="mt-4 text-caption-1-regular text-status-yellow-text"
         >
-          This skill may send data out. Check it before you use it.
+          {OUTBOUND_WARNING}
         </p>
       ) : null}
       <div className="mt-4 flex items-center gap-2">
@@ -328,11 +330,16 @@ export function UseSkillClient({
       ? "Importing skill..."
       : (importMessage ?? scanStatus)
     : scanStatus;
+  const outboundWarning =
+    resultMatchesLink && selected && sendsDataOut(selected.outbound) ? OUTBOUND_WARNING : "";
 
   return (
     <>
       <p role="status" className="sr-only">
         {status}
+      </p>
+      <p role="status" className="sr-only">
+        {outboundWarning}
       </p>
       {!skillRef || scanPending || scanMessage ? (
         <PlainState message={scanStatus} />

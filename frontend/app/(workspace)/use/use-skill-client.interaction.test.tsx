@@ -405,7 +405,8 @@ describe("UseSkillClient", () => {
     );
     const warning = Array.from(container.querySelectorAll<HTMLElement>("p")).find(
       (item) =>
-        item.textContent === "This skill may send data out. Check it before you use it.",
+        item.textContent === "This skill may send data out. Check it before you use it." &&
+        item.classList.contains("text-status-yellow-text"),
     );
     const useButton = Array.from(container.querySelectorAll("button")).find(
       (item) => item.textContent === "Use this skill",
@@ -420,12 +421,142 @@ describe("UseSkillClient", () => {
     }
     expect(caption.id).not.toBe("");
     expect(warning.id).not.toBe("");
+    expect(warning.hasAttribute("role")).toBe(false);
     expect(useButton.getAttribute("aria-describedby")).toBe(`${caption.id} ${warning.id}`);
     expect(warning.compareDocumentPosition(useButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
       Node.DOCUMENT_POSITION_FOLLOWING,
     );
     expect(container.querySelectorAll('[role="status"], [role="alert"], [aria-live]')).toHaveLength(
-      1,
+      2,
+    );
+  });
+
+  test("the outbound warning status exists before a one-skill scan and updates in place", async () => {
+    let resolveScan: ((response: Response) => void) | undefined;
+    scanResponse = () =>
+      new Promise<Response>((resolve) => {
+        resolveScan = resolve;
+      });
+    await render({ repo: "acme/skills", linkedPath: null });
+
+    const liveRegions = container.querySelectorAll<HTMLElement>('[role="status"]');
+    expect(liveRegions).toHaveLength(2);
+    const scanStatus = liveRegions[0];
+    const warningStatus = liveRegions[1];
+    expect(scanStatus?.textContent).toBe("Scanning repository...");
+    expect(warningStatus?.textContent).toBe("");
+    expect(warningStatus?.classList.contains("sr-only")).toBe(true);
+
+    await act(async () =>
+      resolveScan?.(
+        scan(
+          candidate("SKILL.md", "Notify skill", {
+            hosts: ["hooks.example.com"],
+            lines: [{ line: 8, kind: "webhook", host: "hooks.example.com" }],
+            truncated: false,
+          }),
+        ),
+      ),
+    );
+    await flush();
+
+    expect(container.querySelectorAll('[role="status"]')[1]).toBe(warningStatus);
+    expect(warningStatus?.textContent).toBe(
+      "This skill may send data out. Check it before you use it.",
+    );
+    expect(scanStatus?.textContent).toBe("Found 1 skill");
+  });
+
+  test("the outbound warning status stays mounted and follows chooser selection", async () => {
+    scanResponse = () =>
+      scan(
+        candidate("skills/notify/SKILL.md", "Notify skill", {
+          hosts: ["hooks.example.com"],
+          lines: [{ line: 8, kind: "webhook", host: "hooks.example.com" }],
+          truncated: false,
+        }),
+        candidate("skills/safe/SKILL.md", "Safe skill"),
+      );
+    await render({ repo: "acme/skills", linkedPath: null });
+
+    const liveRegions = container.querySelectorAll<HTMLElement>('[role="status"]');
+    const scanStatus = liveRegions[0];
+    const warningStatus = liveRegions[1];
+    if (!scanStatus || !warningStatus) throw new Error("expected two status regions");
+    expect(warningStatus.textContent).toBe("");
+    expect(scanStatus.textContent).toBe("Found 2 skills");
+
+    await click("Notify skill");
+
+    expect(container.querySelectorAll('[role="status"]')[1]).toBe(warningStatus);
+    expect(warningStatus.textContent).toBe(
+      "This skill may send data out. Check it before you use it.",
+    );
+    expect(scanStatus.textContent).toBe("Found 2 skills");
+    const visibleWarning = Array.from(container.querySelectorAll<HTMLElement>("p")).find(
+      (item) => item.classList.contains("text-status-yellow-text"),
+    );
+    const useButton = Array.from(container.querySelectorAll("button")).find(
+      (item) => item.textContent === "Use this skill",
+    );
+    if (!visibleWarning || !useButton) {
+      throw new Error("expected a visible outbound warning and Use button");
+    }
+    expect(useButton.getAttribute("aria-describedby")?.split(" ")).toContain(
+      visibleWarning.id,
+    );
+    expect(useButton.getAttribute("aria-describedby")?.split(" ")).not.toContain(
+      warningStatus.id,
+    );
+
+    await click("Safe skill");
+
+    expect(container.querySelectorAll('[role="status"]')[1]).toBe(warningStatus);
+    expect(warningStatus.textContent).toBe("");
+    expect(useButton.hasAttribute("aria-describedby")).toBe(false);
+    expect(scanStatus.textContent).toBe("Found 2 skills");
+
+    await click("Notify skill");
+
+    expect(container.querySelectorAll('[role="status"]')[1]).toBe(warningStatus);
+    expect(warningStatus.textContent).toBe(
+      "This skill may send data out. Check it before you use it.",
+    );
+    expect(scanStatus.textContent).toBe("Found 2 skills");
+  });
+
+  test("an outbound host containing markup renders as plain text", async () => {
+    const hostileHost = '<img src=x onerror=alert(1)>';
+    scanResponse = () =>
+      scan(
+        candidate("SKILL.md", "Hostile host", {
+          hosts: [hostileHost],
+          lines: [{ line: 8, kind: "webhook", host: hostileHost }],
+          truncated: false,
+        }),
+      );
+    await render({ repo: "acme/skills", linkedPath: null });
+
+    expect(container.textContent).toContain(`Hosts: ${hostileHost}.`);
+    expect(container.querySelector("img")).toBeNull();
+  });
+
+  test("a truncated outbound summary keeps the existing at-least formatting", async () => {
+    scanResponse = () =>
+      scan(
+        candidate("SKILL.md", "Truncated scan", {
+          hosts: ["hooks.example.com"],
+          lines: [{ line: 8, kind: "webhook", host: "hooks.example.com" }],
+          truncated: true,
+        }),
+      );
+    await render({ repo: "acme/skills", linkedPath: null });
+
+    expect(container.textContent).toContain(
+      "Outbound: at least 1 webhook. Hosts: hooks.example.com.",
+    );
+    expect(container.textContent).toContain(
+      "This skill may send data out. Check it before you use it.",
     );
   });
 
@@ -597,7 +728,7 @@ describe("UseSkillClient", () => {
     );
     await flush();
 
-    expect(container.querySelectorAll('[role="status"]')).toHaveLength(1);
+    expect(container.querySelectorAll('[role="status"]')).toHaveLength(2);
     expect(container.querySelector('[role="status"]')).toBe(status);
     expect(status?.textContent).toBe("Found 2 skills");
   });
@@ -637,7 +768,7 @@ describe("UseSkillClient", () => {
 
     await render(null);
 
-    expect(container.querySelectorAll('[role="status"]')).toHaveLength(1);
+    expect(container.querySelectorAll('[role="status"]')).toHaveLength(2);
     expect(container.querySelector('[role="status"]')).toBe(status);
     expect(status?.textContent).toBe(
       "This link does not point to a GitHub repository or skill folder.",
@@ -995,16 +1126,18 @@ describe("UseSkillClient", () => {
     expect(replacements).toEqual([]);
   });
 
-  test("an import error is announced through the page's only live region", async () => {
+  test("an import error is announced without changing the outbound warning region", async () => {
     scanResponse = () => scan(candidate("SKILL.md"));
     importResponse = () => Promise.reject(new Error("unavailable"));
     await render({ repo: "acme/skills", linkedPath: null });
     await click("Use this skill");
 
     const liveRegions = container.querySelectorAll('[role="status"], [role="alert"], [aria-live]');
-    expect(liveRegions).toHaveLength(1);
+    expect(liveRegions).toHaveLength(2);
     expect(liveRegions[0]?.getAttribute("role")).toBe("status");
     expect(liveRegions[0]?.textContent).toBe("Could not import this skill. Try again in a moment.");
+    expect(liveRegions[1]?.getAttribute("role")).toBe("status");
+    expect(liveRegions[1]?.textContent).toBe("");
     expect(container.textContent).toContain("Could not import this skill. Try again in a moment.");
   });
 
