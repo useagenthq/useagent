@@ -1,0 +1,57 @@
+---
+title: Safe operations matcher
+description: The first slice of an approval preset for destructive commands.
+---
+
+# Safe operations matcher
+
+This first slice adds the command matcher and its readable rule list. Turning it
+on as an approval preset in workspace settings is the next step. When wired,
+the agent will show the exact matching command and a member can approve or deny
+it before execution.
+
+The matcher scans command lists, pipes, nested shell commands, common wrappers,
+shell command strings, and opaque script entry points. Workspaces can extend
+the list with plain program names and argument-token sequences. Extensions are
+data, not regular expressions.
+
+The source of truth is `backend/src/engines/safe-ops.ts`; its test checks every
+rule below so this page cannot silently drift.
+
+Limits: the matcher reads shell syntax only; commands hidden in other
+interpreters (for example `python3 -c`) or built at run time from variables are
+not matched, except that a program word that is itself an expansion fails
+closed. Plain `cp` and `mv` are not matched unless they touch a credential path;
+a workspace can add them as extra rules.
+
+| Rule | Category | Programs or syntax | What it matches |
+| --- | --- | --- | --- |
+| `delete.rm` | Delete or overwrite | `rm` | Removes files or directories with rm. |
+| `delete.file-tools` | Delete or overwrite | `rmdir`, `shred`, `truncate` | Deletes or destroys file contents with rmdir, shred, or truncate. |
+| `overwrite.dd` | Delete or overwrite | `dd` | Writes a dd output file through an of argument. |
+| `delete.filesystem` | Delete or overwrite | `mkfs`, `wipefs` | Creates or wipes a filesystem with mkfs or wipefs. |
+| `overwrite.redirect` | Delete or overwrite | output redirect syntax | Truncates a file with an output redirect other than /dev/null. |
+| `overwrite.in-place` | Delete or overwrite | `tee`, `sed`, `perl` | Overwrites files with tee or in-place sed and perl edits. |
+| `delete.find` | Delete or overwrite | `find` | Deletes paths through find -delete or find actions that run rm with -exec, -execdir, -ok, or -okdir. |
+| `delete.git` | Delete or overwrite | `git` | Discards repository files with git clean -f or git reset --hard. |
+| `delete.root-permissions` | Delete or overwrite | `chmod`, `chown` | Recursively changes ownership or permissions at the filesystem root. |
+| `services.systemctl` | Services | `systemctl` | Stops, disables, masks, restarts, kills, reloads, isolates, powers off, reboots, halts, kexecs, suspends, hibernates, or enters emergency or rescue mode through systemctl. |
+| `services.service` | Services | `service` | Stops or restarts a service through the service command. |
+| `services.power` | Services | `shutdown`, `reboot`, `halt`, `poweroff`, `init` | Shuts down, reboots, halts, powers off, or changes to init level 0 or 6. |
+| `services.process` | Services | `kill`, `pkill`, `killall` | Sends a terminating or state-changing signal to processes. |
+| `services.crontab` | Services | `crontab` | Removes the current crontab. |
+| `network.firewall` | Network | `iptables`, `ip6tables`, `nft`, `ufw`, `firewall-cmd` | Changes firewall rules with iptables, nft, ufw, or firewall-cmd. |
+| `network.ip` | Network | `ip` | Changes links, addresses, or routes through ip. |
+| `network.ifconfig` | Network | `ifconfig` | Changes an interface through ifconfig with arguments. |
+| `network.nmcli` | Network | `nmcli` | Modifies, deletes, or brings down a NetworkManager connection. |
+| `credentials.path` | Credentials | `cp`, `mv`, `install`, `touch`, `tee`, `sed`, `perl`, `ed`, `vi`, `vim`, `nano`, `emacs`, `sudoedit`, `rm`, `rmdir`, `shred`, `truncate` | Writes, moves, removes, or edits SSH, account, cloud, sudoers, or environment credential files. |
+| `credentials.password` | Credentials | `passwd`, `chpasswd` | Changes account passwords with passwd or chpasswd. |
+| `credentials.user` | Credentials | `useradd`, `userdel`, `usermod` | Adds, removes, or modifies a user account. |
+| `credentials.ssh-key` | Credentials | `ssh-keygen` | Generates an SSH key at an explicit output path that may replace a key. |
+| `delete.container` | Delete or overwrite | `docker`, `podman` | Removes containers, images, volumes, or prunes container data. |
+| `delete.kubernetes` | Delete or overwrite | `kubectl` | Deletes Kubernetes resources. |
+| `delete.terraform` | Delete or overwrite | `terraform` | Destroys infrastructure through Terraform destroy or apply -destroy. |
+| `delete.database` | Delete or overwrite | `psql`, `mysql` | Runs DROP or TRUNCATE SQL through psql or mysql command text. |
+| `delete.script` | Delete or overwrite | `sh`, `bash`, `zsh`, `dash`, `ksh`, `mksh`, `fish`, and script syntax | Runs a script whose contents the control plane cannot inspect. |
+| `delete.shell-stream` | Delete or overwrite | `sh`, `bash`, `zsh`, `dash`, `ksh`, `mksh`, `fish` | Runs shell commands supplied through a pipe or heredoc. |
+| `delete.unreadable` | Delete or overwrite | unreadable shell syntax | Cannot safely read a command because it is too large, malformed, or nested too deeply. |
