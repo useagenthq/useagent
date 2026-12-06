@@ -393,6 +393,9 @@ export async function scanSkillCandidates(
       skipped.push({ path: file.path, sizeBytes: file.sizeBytes, reason: "too_large" });
       continue;
     }
+    // Parsing and the outbound check run on the backend's one thread: a turn of the event loop
+    // before each file keeps a repository of 1,000 large files from holding every other request.
+    await new Promise<void>((resolve) => setImmediate(resolve));
     candidates.push(buildSkillCandidate({ ...file, text: file.text }, repo, importedPaths));
   }
   return {

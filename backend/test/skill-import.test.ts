@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -10,6 +10,7 @@ import {
   adoptImportedSkillSourceId,
   importSkillFromSource,
 } from "../src/skills/import-repo";
+import * as outbound from "../src/skills/outbound";
 import { createOrgSession, json, type OrgSession } from "./helpers";
 
 // ---------------------------------------------------------------------------
@@ -886,6 +887,37 @@ describe("GET /api/skills/import/scan", () => {
     expect(scan.body.error).toBe(
       "GitHub repository visibility read returned an unreadable response for pub/unreadable",
     );
+  });
+
+  test("another timer runs between files while a large repository is scanned", async () => {
+    // Each file is one 64 KiB line of short URLs, just under the size cap.
+    const text = "http://a ".repeat(7_281);
+    const paths = Array.from({ length: 40 }, (_, index) => `skills/s${index}/SKILL.md`);
+    fixture = {
+      ...defaultFixture(),
+      files: Object.fromEntries(paths.map((path) => [path, { text }])),
+      scanPaths: paths,
+    };
+    const checks = spyOn(outbound, "findOutboundSends");
+    // How many files the scan had checked each time the timer ran: a scan that holds the event
+    // loop from its first file to its last lets the timer see only none or all of them.
+    const checkedWhenTimerRan: number[] = [];
+    const timer = setInterval(() => checkedWhenTimerRan.push(checks.mock.calls.length), 1);
+    try {
+      const scan = await json<any>(`/api/skills/import/scan?repo=acme/tools`, { cookies: A.cookies });
+      expect(scan.status).toBe(200);
+      expect(scan.body.candidates).toHaveLength(40);
+      expect(scan.body.candidates[0].outbound).toEqual({
+        hosts: ["a"],
+        lines: [{ line: 1, kind: "url", host: "a" }],
+        truncated: false,
+      });
+      expect(checks).toHaveBeenCalledTimes(40);
+    } finally {
+      clearInterval(timer);
+      checks.mockRestore();
+    }
+    expect(checkedWhenTimerRan.some((checked) => checked > 0 && checked < 40)).toBe(true);
   });
 });
 

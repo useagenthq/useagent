@@ -14,20 +14,26 @@ function trimTrailingPunctuation(raw: string): string {
 }
 
 export function extractResourceReferences(text: string): ResourceReference[] {
-  const references: ResourceReference[] = [];
+  let references: ResourceReference[] = [];
   for (const pattern of [HTTP_REFERENCE_RE, BARE_GITHUB_REFERENCE_RE]) {
+    // `references` is in order and disjoint, and one pattern's matches come in order without
+    // overlapping each other, so a match overlaps a kept reference only if it overlaps the first
+    // one that ends after it starts. That pointer only moves forward, so the walk is linear;
+    // checking every kept reference for each match was quadratic (30 ms on 64 KiB of short URLs).
+    const kept: ResourceReference[] = [];
+    let next = 0;
     for (const match of text.matchAll(pattern)) {
       const start = match.index;
       if (start === undefined) continue;
       const raw = trimTrailingPunctuation(match[0]);
       const end = start + raw.length;
-      if (references.some((reference) => start < reference.end && end > reference.start)) {
-        continue;
-      }
-      references.push({ raw, start, end });
+      while (next < references.length && references[next]!.end <= start) next++;
+      if (next < references.length && references[next]!.start < end) continue;
+      kept.push({ raw, start, end });
     }
+    references = [...references, ...kept].toSorted((left, right) => left.start - right.start);
   }
-  return references.toSorted((left, right) => left.start - right.start);
+  return references;
 }
 
 export class ResourceResolverRegistry {
