@@ -9,7 +9,7 @@ import { parsePublicSkillRef } from "@/app/(library)/skills/public-repo-ref";
 if (typeof window === "undefined") GlobalRegistrator.register({ url: "http://localhost:3000/" });
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const { act, createElement } = await import("react");
+const { act, createElement, Fragment, useLayoutEffect } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { UseSkillClient } = await import("./use-skill-client");
 
@@ -62,6 +62,32 @@ const router = () =>
     prefetch() {},
   }) as unknown as AppRouterInstance;
 
+function LayoutProbe({ onLayout }: { onLayout: () => void }) {
+  useLayoutEffect(() => {
+    onLayout();
+  }, [onLayout]);
+  return null;
+}
+
+function clientTree(
+  skillRef: { repo: string; linkedPath: string[] | null } | null,
+  onLayout?: () => void,
+) {
+  return createElement(
+    AppRouterContext.Provider,
+    { value: router() },
+    createElement(
+      Fragment,
+      null,
+      createElement(UseSkillClient, {
+        skillRef,
+        navigation: { replace: (path) => replacements.push(path) },
+      }),
+      onLayout ? createElement(LayoutProbe, { onLayout }) : null,
+    ),
+  );
+}
+
 async function flush() {
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -70,18 +96,41 @@ async function flush() {
 
 async function render(skillRef: { repo: string; linkedPath: string[] | null } | null) {
   await act(async () => {
+    root.render(clientTree(skillRef));
+  });
+  await flush();
+}
+
+async function renderBeforePassiveEffects(
+  tree: ReturnType<typeof createElement> | null,
+  onLayout: () => void,
+) {
+  let markCommitted: (() => void) | undefined;
+  const committed = new Promise<void>((resolve) => {
+    markCommitted = resolve;
+  });
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
+  try {
     root.render(
       createElement(
-        AppRouterContext.Provider,
-        { value: router() },
-        createElement(UseSkillClient, {
-          skillRef,
-          navigation: { replace: (path) => replacements.push(path) },
+        Fragment,
+        null,
+        tree,
+        createElement(LayoutProbe, {
+          onLayout: () => {
+            onLayout();
+            markCommitted?.();
+          },
         }),
       ),
     );
-  });
-  await flush();
+    await committed;
+    await Promise.resolve();
+    await Promise.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  } finally {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  }
 }
 
 async function click(label: string) {
@@ -491,6 +540,46 @@ describe("UseSkillClient", () => {
     expect(container.querySelector('[role="status"]')).toBe(status);
   });
 
+  test("a completed link is hidden in the commit before the next scan starts", async () => {
+    scanResponse = () => scan(candidate("SKILL.md", "Old skill"));
+    await render({ repo: "acme/old", linkedPath: null });
+    scanResponse = () => new Promise<Response>(() => {});
+    let committedText = "";
+
+    await act(async () => {
+      root.render(
+        clientTree({ repo: "acme/new", linkedPath: null }, () => {
+          committedText = container.textContent ?? "";
+        }),
+      );
+    });
+
+    expect(committedText).toContain("Scanning repository...");
+    expect(committedText).not.toContain("Found 1 skill");
+    expect(committedText).not.toContain("Old skill");
+    expect(committedText).not.toContain("Skill preview");
+  });
+
+  test("a scan error is hidden in the commit before the next scan starts", async () => {
+    scanResponse = () => new Response("forbidden", { status: 403 });
+    await render({ repo: "acme/private", linkedPath: null });
+    scanResponse = () => new Promise<Response>(() => {});
+    let committedText = "";
+
+    await act(async () => {
+      root.render(
+        clientTree({ repo: "acme/new", linkedPath: null }, () => {
+          committedText = container.textContent ?? "";
+        }),
+      );
+    });
+
+    expect(committedText).toContain("Scanning repository...");
+    expect(committedText).not.toContain(
+      "acme/private was not found, is private, or GitHub is not connected for this organization.",
+    );
+  });
+
   test("a 403 scan uses the shared public repository message", async () => {
     scanResponse = () => new Response("forbidden", { status: 403 });
     await render({ repo: "acme/private", linkedPath: null });
@@ -751,6 +840,36 @@ describe("UseSkillClient", () => {
     expect(replacements).toEqual([]);
   });
 
+  test("an import error is announced through the page's only live region", async () => {
+    scanResponse = () => scan(candidate("SKILL.md"));
+    importResponse = () => Promise.reject(new Error("unavailable"));
+    await render({ repo: "acme/skills", linkedPath: null });
+    await click("Use this skill");
+
+    const liveRegions = container.querySelectorAll('[role="status"], [role="alert"], [aria-live]');
+    expect(liveRegions).toHaveLength(1);
+    expect(liveRegions[0]?.getAttribute("role")).toBe("status");
+    expect(liveRegions[0]?.textContent).toBe("Could not import this skill. Try again in a moment.");
+    expect(container.textContent).toContain("Could not import this skill. Try again in a moment.");
+  });
+
+  test("a retried import announces progress instead of the scan result", async () => {
+    scanResponse = () => scan(candidate("SKILL.md"));
+    importResponse = () => Promise.reject(new Error("unavailable"));
+    await render({ repo: "acme/skills", linkedPath: null });
+    await click("Use this skill");
+    expect(container.querySelector('[role="status"]')?.textContent).toBe(
+      "Could not import this skill. Try again in a moment.",
+    );
+
+    importResponse = () => new Promise<Response>(() => {});
+    await click("Use this skill");
+
+    const status = container.querySelector('[role="status"]');
+    expect(status?.textContent).toBe("Importing skill...");
+    expect(status?.textContent).not.toContain("Found 1 skill");
+  });
+
   test("an import answer without a matching outcome shows a retry message", async () => {
     scanResponse = () => scan(candidate("SKILL.md"));
     importResponse = () =>
@@ -766,6 +885,34 @@ describe("UseSkillClient", () => {
       "This skill could not be opened. Try again in a moment.",
     );
     expect(replacements).toEqual([]);
+  });
+
+  test("an import answer between the link-change commit and passive effects is ignored", async () => {
+    let resolveImport: ((response: Response) => void) | undefined;
+    scanResponse = (repo) => scan(candidate("SKILL.md", repo === "acme/old" ? "Old" : "New"));
+    importResponse = () =>
+      new Promise<Response>((resolve) => {
+        resolveImport = resolve;
+      });
+    await render({ repo: "acme/old", linkedPath: null });
+
+    await click("Use this skill");
+    await renderBeforePassiveEffects(clientTree({ repo: "acme/new", linkedPath: null }), () => {
+      // This layout effect resolves after the link-change commit but before passive cleanup.
+      resolveImport?.(
+        Response.json({
+          repo: "acme/old",
+          sha: "1234567890",
+          results: [{ path: "SKILL.md", action: "created", skillId: "old-skill" }],
+        }),
+      );
+    });
+    await flush();
+
+    expect(replacements).toEqual([]);
+    expect(container.textContent).toContain("New");
+    expect(container.textContent).not.toContain("could not");
+    expect(container.textContent).not.toContain("Could not");
   });
 
   test("an import answer that arrives after the link changed is ignored", async () => {
@@ -794,6 +941,31 @@ describe("UseSkillClient", () => {
     expect(container.textContent).toContain("New");
     expect(container.textContent).not.toContain("could not");
     expect(container.textContent).not.toContain("Could not");
+  });
+
+  test("an import answer between unmount and passive cleanup does not navigate", async () => {
+    let resolveImport: ((response: Response) => void) | undefined;
+    scanResponse = () => scan(candidate("SKILL.md"));
+    importResponse = () =>
+      new Promise<Response>((resolve) => {
+        resolveImport = resolve;
+      });
+    await render({ repo: "acme/skills", linkedPath: null });
+    await click("Use this skill");
+
+    await renderBeforePassiveEffects(null, () => {
+      // The probe mounts after the client unmounts but before its passive cleanup.
+      resolveImport?.(
+        Response.json({
+          repo: "acme/skills",
+          sha: "1234567890",
+          results: [{ path: "SKILL.md", action: "created", skillId: "skill-42" }],
+        }),
+      );
+    });
+    await flush();
+
+    expect(replacements).toEqual([]);
   });
 
   test("an import answer that arrives after unmount does not navigate", async () => {

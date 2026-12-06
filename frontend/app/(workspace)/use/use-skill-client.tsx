@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { PublicSkillRef } from "@/app/(library)/skills/public-repo-ref";
 import {
   importSkillPaths,
@@ -95,9 +95,7 @@ export function SkillPreviewCard({
         </p>
       ) : null}
       {error ? (
-        <p role="alert" className="mt-3 text-caption-1-regular text-text-error-primary">
-          {error}
-        </p>
+        <p className="mt-3 text-caption-1-regular text-text-error-primary">{error}</p>
       ) : null}
       <div className="mt-4 flex items-center gap-2">
         <Button size="small" disabled={importing} onClick={onUse}>
@@ -134,11 +132,20 @@ export function UseSkillClient({
   const [scanRepo, setScanRepo] = useState<string | null>(null);
   const [scanTruncated, setScanTruncated] = useState(false);
   const [scanHasSkipped, setScanHasSkipped] = useState(false);
+  const [scanResultKey, setScanResultKey] = useState<string | null>(null);
   const [importing, setImporting] = useState(false);
   const [importMessage, setImportMessage] = useState<string | null>(null);
   const generation = useRef(0);
   const repo = skillRef?.repo ?? null;
   const linkedKey = skillRef?.linkedPath ? skillRef.linkedPath.join("/") : null;
+  const requestKey = JSON.stringify([repo, linkedKey]);
+
+  useLayoutEffect(
+    () => () => {
+      generation.current += 1;
+    },
+    [repo, linkedKey],
+  );
 
   useEffect(() => {
     const current = ++generation.current;
@@ -153,9 +160,7 @@ export function UseSkillClient({
     setImporting(false);
     if (!repo) {
       setScanning(false);
-      return () => {
-        generation.current += 1;
-      };
+      return;
     }
     setScanning(true);
     void scanSkillImports(repo)
@@ -198,6 +203,7 @@ export function UseSkillClient({
         setScanHasSkipped(
           matchesComeFromList && skippedBelow.length > 0 && !directSkipped,
         );
+        setScanResultKey(requestKey);
         if (matches.length === 1) setSelectedPath(matches[0]?.path ?? "");
         if (matches.length === 0) {
           const linkedFolder = folder ?? linkedPath?.slice(1).join("/") ?? "";
@@ -230,14 +236,12 @@ export function UseSkillClient({
         const message =
           error instanceof SkillImportRequestError ? (error.responseMessage ?? "") : "";
         setScanMessage(skillScanErrorMessage(repo, status, message));
+        setScanResultKey(requestKey);
       })
       .finally(() => {
         if (generation.current === current) setScanning(false);
       });
-    return () => {
-      generation.current += 1;
-    };
-  }, [repo, linkedKey]);
+  }, [repo, linkedKey, requestKey]);
 
   const selected = candidates.find((candidate) => candidate.path === selectedPath) ?? null;
 
@@ -271,13 +275,21 @@ export function UseSkillClient({
   // One live region for the page, kept mounted across links and from "Scanning repository..." to
   // the result. The render before the scan effect runs for a new link has no result yet: that is
   // scanning too, never "Found 0 skills".
-  const scanPending = scanning || (scanMessage === null && candidates.length === 0);
-  const status = !skillRef
+  const resultMatchesLink = scanResultKey === requestKey;
+  const scanPending =
+    Boolean(skillRef) &&
+    (!resultMatchesLink || scanning || (scanMessage === null && candidates.length === 0));
+  const scanStatus = !skillRef
     ? "This link does not point to a GitHub repository or skill folder."
     : scanPending
       ? "Scanning repository..."
       : (scanMessage ??
         (candidates.length === 1 ? "Found 1 skill" : `Found ${candidates.length} skills`));
+  const status = resultMatchesLink
+    ? importing
+      ? "Importing skill..."
+      : (importMessage ?? scanStatus)
+    : scanStatus;
 
   return (
     <>
@@ -285,7 +297,7 @@ export function UseSkillClient({
         {status}
       </p>
       {!skillRef || scanPending || scanMessage ? (
-        <PlainState message={status} />
+        <PlainState message={scanStatus} />
       ) : (
         <div className="flex flex-col gap-4">
           {candidates.length > 1 ? (
