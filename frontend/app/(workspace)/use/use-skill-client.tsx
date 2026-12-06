@@ -90,6 +90,23 @@ export function SkillPreviewCard({
           <dt className="text-text-tertiary">Size</dt>
           <dd className="text-text-primary">{formatBytes(candidate.sizeBytes)}</dd>
         </div>
+        {candidate.allowedTools !== undefined ? (
+          <div className="flex gap-2">
+            <dt className="text-text-tertiary">Tools</dt>
+            <dd
+              className={cx(
+                "min-w-0 break-all",
+                candidate.allowedTools?.length ? "text-text-primary" : "text-text-tertiary",
+              )}
+            >
+              {candidate.allowedTools?.length
+                ? `${candidate.allowedTools.join(", ")}${candidate.allowedToolsTruncated ? " and more" : ""}`
+                : candidate.allowedTools === null
+                  ? "Not listed in SKILL.md"
+                  : "None requested"}
+            </dd>
+          </div>
+        ) : null}
         {outbound ? (
           <div>
             <dt className="sr-only">Outbound details</dt>

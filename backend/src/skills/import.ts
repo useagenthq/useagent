@@ -32,6 +32,10 @@ export interface SkillCandidate {
   name: string;
   description: string;
   sizeBytes: number;
+  /** Tools requested by SKILL.md frontmatter; null when absent or invalid. */
+  allowedTools: string[] | null;
+  /** More than 50 distinct tools were listed. */
+  allowedToolsTruncated: boolean;
   /** A skill with this repository identity and source_path exists in the org. */
   alreadyImported: boolean;
   /** Lines of SKILL.md that link or send data outside. See outbound.ts. */
@@ -83,19 +87,113 @@ const MAX_IMPORT_BYTES = 128 * 1024 * 1024;
 const IMPORT_DEADLINE_MS = 210_000;
 
 const FRONTMATTER_FENCE = "---";
+const MAX_ALLOWED_TOOLS = 50;
+const MAX_ALLOWED_TOOL_LENGTH = 200;
+const ALLOWED_TOOLS_KEY_LINE = /^["']?allowed-tools["']?[ \t]*:/m;
 const CANONICAL_SECTIONS = ["overview", "procedure", "verify"] as const;
 type SectionKey = (typeof CANONICAL_SECTIONS)[number];
+
+/** Split a scalar at top-level commas when present, otherwise at top-level
+ * whitespace. Parenthesized tool patterns stay intact. */
+function splitAllowedToolsScalar(raw: string): string[] {
+  const value = raw.trim();
+  if (!value) return [];
+
+  let depth = 0;
+  let hasTopLevelComma = false;
+  for (const char of value) {
+    if (char === "(") {
+      depth++;
+    } else if (char === ")" && depth > 0) {
+      depth--;
+    } else if (char === "," && depth === 0) {
+      hasTopLevelComma = true;
+    }
+  }
+
+  const parts: string[] = [];
+  let start = 0;
+  depth = 0;
+  for (let index = 0; index < value.length; index++) {
+    const char = value[index]!;
+    if (char === "(") {
+      depth++;
+    } else if (char === ")" && depth > 0) {
+      depth--;
+    } else if (depth === 0 && (hasTopLevelComma ? char === "," : /\s/.test(char))) {
+      parts.push(value.slice(start, index));
+      start = index + 1;
+    }
+  }
+  parts.push(value.slice(start));
+  return parts.map((part) => part.trim()).filter(Boolean);
+}
+
+function normalizeAllowedTools(values: string[]): {
+  allowedTools: string[];
+  allowedToolsTruncated: boolean;
+} {
+  // Deduplicate and count the full values; the length cap only shortens what is shown.
+  const unique = [...new Set(values.map((value) => value.trim()).filter(Boolean))];
+  return {
+    allowedTools: unique
+      .slice(0, MAX_ALLOWED_TOOLS)
+      .map((tool) =>
+        tool.length > MAX_ALLOWED_TOOL_LENGTH
+          ? `${tool.slice(0, MAX_ALLOWED_TOOL_LENGTH - 3)}...`
+          : tool,
+      ),
+    allowedToolsTruncated: unique.length > MAX_ALLOWED_TOOLS,
+  };
+}
+
+function parseAllowedTools(frontmatterText: string): {
+  allowedTools: string[] | null;
+  allowedToolsTruncated: boolean;
+} {
+  // Parse only when a top-level line names the key; other frontmatter costs nothing extra.
+  if (!ALLOWED_TOOLS_KEY_LINE.test(frontmatterText)) {
+    return { allowedTools: null, allowedToolsTruncated: false };
+  }
+
+  try {
+    const parsed = Bun.YAML.parse(frontmatterText) as unknown;
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+      return { allowedTools: null, allowedToolsTruncated: false };
+    }
+    const record = parsed as Record<string, unknown>;
+    if (!Object.hasOwn(record, "allowed-tools")) {
+      return { allowedTools: null, allowedToolsTruncated: false };
+    }
+    const value = record["allowed-tools"];
+    if (value === null) return { allowedTools: [], allowedToolsTruncated: false };
+    if (typeof value === "string") return normalizeAllowedTools(splitAllowedToolsScalar(value));
+    if (Array.isArray(value)) {
+      return normalizeAllowedTools(value.filter((item): item is string => typeof item === "string"));
+    }
+  } catch {
+    // Invalid YAML must not reject a candidate or alter legacy metadata parsing.
+  }
+  // Unsupported values fail closed as not parsed rather than guessing at YAML.
+  return { allowedTools: null, allowedToolsTruncated: false };
+}
 
 /** Split leading YAML frontmatter (if any) from the markdown body, returning the
  *  parsed frontmatter keys we care about plus the remaining body. */
 function splitFrontmatter(raw: string): {
   frontmatter: Record<string, string>;
+  allowedTools: string[] | null;
+  allowedToolsTruncated: boolean;
   body: string;
 } {
   const lines = raw.split(/\r?\n/);
-  if (lines[0]?.trim() !== FRONTMATTER_FENCE) return { frontmatter: {}, body: raw };
+  if (lines[0]?.trim() !== FRONTMATTER_FENCE) {
+    return { frontmatter: {}, allowedTools: null, allowedToolsTruncated: false, body: raw };
+  }
   const closeIdx = lines.findIndex((l, i) => i > 0 && l.trim() === FRONTMATTER_FENCE);
-  if (closeIdx === -1) return { frontmatter: {}, body: raw };
+  if (closeIdx === -1) {
+    return { frontmatter: {}, allowedTools: null, allowedToolsTruncated: false, body: raw };
+  }
 
   const frontmatter: Record<string, string> = {};
   const fmLines = lines.slice(1, closeIdx);
@@ -124,7 +222,13 @@ function splitFrontmatter(raw: string): {
     }
     frontmatter[key] = value;
   }
-  return { frontmatter, body: lines.slice(closeIdx + 1).join("\n") };
+  const { allowedTools, allowedToolsTruncated } = parseAllowedTools(fmLines.join("\n"));
+  return {
+    frontmatter,
+    allowedTools,
+    allowedToolsTruncated,
+    body: lines.slice(closeIdx + 1).join("\n"),
+  };
 }
 
 /** Classify a `## Heading` as one of the three canonical sections, or null. */
@@ -213,8 +317,12 @@ function splitByH2(body: string): Block[] {
  * directly, and any preamble or non-canonical section folds into Overview so no
  * content is dropped. Deterministic: identical input yields identical output.
  */
-export function parseSkillMarkdown(raw: string, fallbackName: string): SkillContent {
-  const { frontmatter, body } = splitFrontmatter(raw);
+function parseSkillDocument(raw: string, fallbackName: string): {
+  content: SkillContent;
+  allowedTools: string[] | null;
+  allowedToolsTruncated: boolean;
+} {
+  const { frontmatter, allowedTools, allowedToolsTruncated, body } = splitFrontmatter(raw);
   const name = frontmatter.name?.trim() || fallbackName;
   const description = frontmatter.description?.trim() || "";
 
@@ -230,7 +338,11 @@ export function parseSkillMarkdown(raw: string, fallbackName: string): SkillCont
       sections.overview.push(block.heading.trim(), ...toItems(block.lines));
     }
   }
-  return { name, description, sections };
+  return { content: { name, description, sections }, allowedTools, allowedToolsTruncated };
+}
+
+export function parseSkillMarkdown(raw: string, fallbackName: string): SkillContent {
+  return parseSkillDocument(raw, fallbackName).content;
 }
 
 /** Fallback skill name from a SKILL.md path: its parent directory (the skill
@@ -248,12 +360,14 @@ export function buildSkillCandidate(
   repo: string,
   importedPaths: ReadonlySet<string>,
 ): SkillCandidate {
-  const parsed = parseSkillMarkdown(file.text, deriveFallbackName(file.path, repo));
+  const parsed = parseSkillDocument(file.text, deriveFallbackName(file.path, repo));
   return {
     path: file.path,
-    name: parsed.name,
-    description: parsed.description,
+    name: parsed.content.name,
+    description: parsed.content.description,
     sizeBytes: file.sizeBytes,
+    allowedTools: parsed.allowedTools,
+    allowedToolsTruncated: parsed.allowedToolsTruncated,
     alreadyImported: importedPaths.has(file.path),
     outbound: findOutboundSends(file.text),
   };
