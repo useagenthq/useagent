@@ -11,6 +11,7 @@ export const desktopChannels = {
   quickAskOpen: "useagent-desktop:quick-ask-open",
   quickAskSubmit: "useagent-desktop:quick-ask-submit",
   quickAskClose: "useagent-desktop:quick-ask-close",
+  quickAskDraftStarted: "useagent-desktop:quick-ask-draft-started",
 } as const;
 
 export type DesktopApi = {
