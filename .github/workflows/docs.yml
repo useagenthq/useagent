@@ -39,7 +39,7 @@ jobs:
           restore-keys: bun-store-${{ runner.os }}-docs-
       - run: bun install --frozen-lockfile
         working-directory: docs-site
-      - run: bun test scripts/agent-docs.test.ts
+      - run: bun test scripts/agent-docs.test.ts docs-site/lib/use-in-useagent-badge.test.ts
       - run: bun run build
         working-directory: docs-site
       - run: bunx blume validate

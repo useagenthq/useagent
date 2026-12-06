@@ -39,11 +39,12 @@
  * Diagram: the Repository map's package graph must draw every app and package
  * and every `file:` dependency between them (see packageGraphFacts).
  * Configuration: the reference names every setting read in backend/src/env.ts and every sandbox provider src/plugin.ts (direct reads, reads through a named constant, credentialEnv and templateEnv).
- * Badge: the public SVG and README PNG dimensions stay in sync with the docs page attributes.
+ * Badges: both public SVGs and both README PNGs keep the dimensions their docs pages give them.
  */
 import { expect, test } from "bun:test";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { posix, resolve } from "node:path";
+import { generateUseInUseAgentBadge } from "../docs-site/lib/use-in-useagent-badge";
 
 const ROOT = resolve(import.meta.dir, "..");
 
@@ -549,6 +550,54 @@ test("the Built with UseAgent badge and page keep their public contract", () => 
   expect(page).toContain("https://app.useagent.org/agent/new?prompt=");
   expect(existsSync(metaFile)).toBe(true);
   expect(readFileSync(metaFile, "utf8")).toContain('"badge"');
+});
+
+test("the Use in UseAgent badge and page keep their public contract", () => {
+  const badgePath = "docs-site/public/badges/use-in-useagent.svg";
+  const pagePath = "docs-site/docs/getting-started/use-in-useagent-badge.mdx";
+  const sourceMarkPath = "docs-site/public/useagent-mark.svg";
+  const badgeFile = resolve(ROOT, badgePath);
+  const pageFile = resolve(ROOT, pagePath);
+  const sourceMarkFile = resolve(ROOT, sourceMarkPath);
+  expect(existsSync(badgeFile)).toBe(true);
+  const badge = readFileSync(badgeFile, "utf8");
+  expect(statSync(badgeFile).size).toBeLessThan(5_000);
+  expect(badge).toContain("<title>Use in UseAgent</title>");
+  expect(badge).toContain('role="img"');
+  expect(badge).toContain('aria-label="Use in UseAgent"');
+  expect(existsSync(sourceMarkFile)).toBe(true);
+  const sourceMark = readFileSync(sourceMarkFile, "utf8");
+  const sourcePath = sourceMark.match(/<path d="([^"]+)"/)?.[1];
+  expect(sourcePath).toBeTruthy();
+  expect(badge).toContain(`d="${sourcePath}"`);
+
+  expect(existsSync(pageFile)).toBe(true);
+  const page = readFileSync(pageFile, "utf8");
+  const badgeWidth = badge.match(/<svg[^>]* width="(\d+)"/)?.[1];
+  const pageBadgeWidth = page.match(
+    /<img\s+src="\/badges\/use-in-useagent\.svg"[\s\S]*?width="(\d+)"/,
+  )?.[1];
+  expect(badgeWidth).toBe("127");
+  expect(pageBadgeWidth).toBe(badgeWidth);
+  expect(page).toContain("<UseInUseAgentBadge />");
+  const readmeImageFile = resolve(ROOT, "docs-site/public/badges/use-in-useagent-in-readme.png");
+  expect(existsSync(readmeImageFile)).toBe(true);
+  const readmeImage = readFileSync(readmeImageFile);
+  expect([...readmeImage.subarray(0, 8)]).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
+  const readmeImageTag = page.match(/<img\s+src="\/badges\/use-in-useagent-in-readme\.png"[\s\S]*?\/>/)?.[0];
+  expect(readmeImageTag).toBeTruthy();
+  expect(readmeImageTag?.match(/\bwidth="(\d+)"/)?.[1]).toBe(String(readmeImage.readUInt32BE(16)));
+  expect(readmeImageTag?.match(/\bheight="(\d+)"/)?.[1]).toBe(String(readmeImage.readUInt32BE(20)));
+  const meta = readFileSync(resolve(ROOT, "docs-site/docs/getting-started/meta.ts"), "utf8");
+  expect(meta).toContain('"badge",\n    "use-in-useagent-badge"');
+
+  const expectedMarkdown =
+    "[![Use in UseAgent](https://raw.githubusercontent.com/useagenthq/useagent/main/docs-site/public/badges/use-in-useagent.svg)](https://app.useagent.org/use?skill=https%3A%2F%2Fgithub.com%2Fowner%2Frepo)";
+  const pageMarkdown = page.match(/```markdown\n([^\n]+)\n```/)?.[1];
+  expect(pageMarkdown).toBe(expectedMarkdown);
+  const generated = generateUseInUseAgentBadge("https://github.com/owner/repo", "");
+  expect(generated.ok).toBe(true);
+  expect(generated.ok && generated.markdown).toBe(expectedMarkdown);
 });
 
 const PRODUCT_SCREEN_PAGES = [

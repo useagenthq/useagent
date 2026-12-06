@@ -112,7 +112,7 @@ jobs:
       # Agent docs cite only paths, symbols and scripts that exist. Repo script
       # tests keep package installs and typecheck behavior working.
       - name: Agent docs and repo script tests are current
-        run: bun test scripts/agent-docs.test.ts scripts/typecheck.test.ts scripts/install-package.test.ts
+        run: bun test scripts/agent-docs.test.ts docs-site/lib/use-in-useagent-badge.test.ts scripts/typecheck.test.ts scripts/install-package.test.ts
       - name: Cache bun install store
         uses: actions/cache@v4
         with:
