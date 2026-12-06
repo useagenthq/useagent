@@ -10,8 +10,9 @@ import {
   adoptImportedSkillSourceId,
   importSkillFromSource,
 } from "../src/skills/import-repo";
+import backend from "../src/index";
 import * as outbound from "../src/skills/outbound";
-import { createOrgSession, json, type OrgSession } from "./helpers";
+import { createOrgSession, joinOrg, json, ORIGIN, type OrgSession } from "./helpers";
 
 // ---------------------------------------------------------------------------
 // GitHub skill-import routes, end-to-end against the real Hono app + test DB.
@@ -918,6 +919,126 @@ describe("GET /api/skills/import/scan", () => {
       checks.mockRestore();
     }
     expect(checkedWhenTimerRan.some((checked) => checked > 0 && checked < 40)).toBe(true);
+  });
+
+  test("closing the tab stops the scan before the remaining files are checked", async () => {
+    const paths = Array.from({ length: 200 }, (_, index) => `skills/closed-${index}/SKILL.md`);
+    fixture = {
+      ...defaultFixture(),
+      files: Object.fromEntries(paths.map((path) => [path, { text: canonicalDoc("Closed", "left early") }])),
+      scanPaths: paths,
+    };
+    const tab = new AbortController();
+    const check = outbound.findOutboundSends;
+    let checked = 0;
+    const checks = spyOn(outbound, "findOutboundSends").mockImplementation((text: string) => {
+      checked += 1;
+      // The member closes the tab while the third file is checked.
+      if (checked === 3) tab.abort();
+      return check(text);
+    });
+    // A real listener, so the closed connection reaches the route as it does in production.
+    const { promise: answered, resolve: answer } = Promise.withResolvers<number>();
+    const server = Bun.serve({
+      port: 0,
+      async fetch(request) {
+        const response = await backend.fetch(request, { requestIP: () => ({ address: "127.0.0.1" }) });
+        answer(response.status);
+        return response;
+      },
+    });
+    try {
+      const client = await fetch(
+        `http://127.0.0.1:${server.port}/api/skills/import/scan?repo=acme/tools`,
+        { headers: { cookie: A.cookies, origin: ORIGIN }, signal: tab.signal },
+      ).then(
+        () => "answered",
+        (error: Error) => error.name,
+      );
+      expect(client).toBe("AbortError");
+      // The route has answered, so the scan is over: no file is checked after this.
+      expect(await answered).toBe(499);
+    } finally {
+      checks.mockRestore();
+      await server.stop(true);
+    }
+    expect(checked).toBeLessThan(paths.length);
+  });
+
+  test("a scan still checking files at its deadline stops with a plain 413", async () => {
+    const paths = Array.from({ length: 40 }, (_, index) => `skills/slow-${index}/SKILL.md`);
+    fixture = {
+      ...defaultFixture(),
+      files: Object.fromEntries(paths.map((path) => [path, { text: canonicalDoc("Slow", "checked slowly") }])),
+      scanPaths: paths,
+    };
+    const realNow = Date.now;
+    let offsetMs = 0;
+    Date.now = () => realNow() + offsetMs;
+    const check = outbound.findOutboundSends;
+    let checked = 0;
+    const checks = spyOn(outbound, "findOutboundSends").mockImplementation((text: string) => {
+      // Each file takes 9 s on this clock: after 23 it is 207 s, after 24 it is 216 s, past 3.5 minutes.
+      checked += 1;
+      offsetMs += 9_000;
+      return check(text);
+    });
+    let scan: { status: number; body: any };
+    try {
+      scan = await json<any>(`/api/skills/import/scan?repo=acme/tools`, { cookies: A.cookies });
+    } finally {
+      Date.now = realNow;
+      checks.mockRestore();
+    }
+    expect(scan.status).toBe(413);
+    expect(scan.body.error).toBe(
+      "Scanning acme/tools took longer than 3.5 minutes, so it was stopped. Try again later.",
+    );
+    expect(checked).toBe(24);
+    expect(offsetMs).toBeLessThan(255_000);
+  });
+});
+
+describe("GET /api/skills/import/scan limits", () => {
+  // An organization without a GitHub connection: every admitted scan is a 403
+  // before any GitHub read, so a refusal can only be the limit's.
+  const scanAs = (session: OrgSession) =>
+    json<any>(`/api/skills/import/scan?repo=pub/skills`, { cookies: session.cookies });
+  const limited = {
+    status: 429,
+    body: { error: "Too many repository scans in the last 10 minutes. Try again in 10 minutes." },
+  };
+
+  test("the 31st scan of a member in ten minutes is a plain 429 until the window passes", async () => {
+    const member = await createOrgSession("imp-scan-member");
+    for (let index = 0; index < 30; index++) expect((await scanAs(member)).status).toBe(403);
+
+    expect(await scanAs(member)).toEqual(limited);
+    expect(visibilityRequests).toEqual([]);
+
+    const realNow = Date.now;
+    Date.now = () => realNow() + 10 * 60_000 + 1;
+    try {
+      expect((await scanAs(member)).status).toBe(403);
+    } finally {
+      Date.now = realNow;
+    }
+  });
+
+  test("the 101st scan of an organization is a 429 for a member under their own limit", async () => {
+    const owner = await createOrgSession("imp-scan-org");
+    const members = [owner];
+    for (const label of ["imp-scan-org-b", "imp-scan-org-c", "imp-scan-org-d"]) {
+      members.push(await joinOrg(owner, label));
+    }
+    // 30 + 30 + 30 + 10: each member within their own 30, the organization at 100.
+    for (const [index, member] of members.entries()) {
+      for (let scan = 0; scan < (index < 3 ? 30 : 10); scan++) {
+        expect((await scanAs(member)).status).toBe(403);
+      }
+    }
+
+    expect(await scanAs(members[3]!)).toEqual(limited);
   });
 });
 

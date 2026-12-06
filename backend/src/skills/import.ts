@@ -85,6 +85,11 @@ const MAX_IMPORT_BYTES = 128 * 1024 * 1024;
  *  backend's 255 s idle timeout. The largest real skill repository (542 files)
  *  fits at about 0.37 s per serial read. */
 const IMPORT_DEADLINE_MS = 210_000;
+/** The import's 3.5 minutes, counted the same way. The access check's GitHub
+ *  reads (8 s each) and the 120 s clone end well inside it, so it stops only a
+ *  scan whose files take minutes to check, and the refusal still reaches the
+ *  caller inside the backend's 255 s idle timeout. */
+const SCAN_DEADLINE_MS = IMPORT_DEADLINE_MS;
 
 const FRONTMATTER_FENCE = "---";
 const MAX_ALLOWED_TOOLS = 50;
@@ -374,13 +379,29 @@ export function buildSkillCandidate(
 }
 
 /** Scan a repo for importable SKILL.md files, marking which are already imported
- *  into this org. Throws DiscoveryError (mapped to a status by the route). */
+ *  into this org. Throws DiscoveryError (mapped to a status by the route). The
+ *  scan stops before its clone and between files once `signal` fires (throwing
+ *  its reason) or the deadline counted from `startedAt` has passed; it writes
+ *  nothing, so a stopped scan leaves nothing behind. */
 export async function scanSkillCandidates(
   orgId: string,
   repo: string,
   sourceRepoId: number | null,
   access: GithubRepositoryAccess,
+  signal?: AbortSignal,
+  startedAt: number = Date.now(),
 ): Promise<ScanResult> {
+  const deadline = startedAt + SCAN_DEADLINE_MS;
+  const stopIfDone = (): void => {
+    signal?.throwIfAborted();
+    if (Date.now() > deadline) {
+      throw new DiscoveryError(
+        `Scanning ${repo} took longer than ${SCAN_DEADLINE_MS / 60_000} minutes, so it was stopped. Try again later.`,
+        "too_large",
+      );
+    }
+  };
+  stopIfDone();
   const [discovered, importedPaths] = await Promise.all([
     discoverSkillFiles(repo, access),
     listImportedPaths(orgId, repo, sourceRepoId),
@@ -396,6 +417,8 @@ export async function scanSkillCandidates(
     // Parsing and the outbound check run on the backend's one thread: a turn of the event loop
     // before each file keeps a repository of 1,000 large files from holding every other request.
     await new Promise<void>((resolve) => setImmediate(resolve));
+    // That turn is also when a closed tab reaches the signal.
+    stopIfDone();
     candidates.push(buildSkillCandidate({ ...file, text: file.text }, repo, importedPaths));
   }
   return {

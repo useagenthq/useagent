@@ -976,6 +976,15 @@ describe("UseSkillClient", () => {
     );
   });
 
+  test("a 429 scan shows the backend's scan limit message", async () => {
+    const message = "Too many repository scans in the last 10 minutes. Try again in 7 minutes.";
+    scanResponse = () => Response.json({ error: message }, { status: 429 });
+    await render({ repo: "acme/skills", linkedPath: null });
+
+    expect(container.textContent).toContain(message);
+    expect(container.textContent).not.toContain("GitHub rate limit");
+  });
+
   test("Use imports the selected path and opens a new thread with its skill id", async () => {
     scanResponse = () => scan(candidate("skills/review/SKILL.md"));
     importResponse = () =>

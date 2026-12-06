@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { fixedWindow } from "../auth/signup-routes";
 import {
   isGithubConnectionForbiddenError,
   resolveGithubRepositoryAccess,
@@ -22,14 +23,38 @@ import { listImportedPaths } from "./import-repo";
 // GitHub skill import routes ("import Skills from a repo"). Mounted
 // at /api/skills/import, org-scoped like the rest of the skills surface. The
 // GitHub credential stays server-side. A bad ref / unconfigured backend is a
-// 400, GitHub rate limits are 429, oversized scans and imports over their caps
-// are 413, and other GitHub failures are 502. A repository is accepted when it
-// is in the org's listing or GitHub says it is public; anything else is a 403.
+// 400, GitHub rate limits and the scan limits below are 429, oversized scans,
+// imports over their caps and work past its deadline are 413, and other GitHub
+// failures are 502. A repository is accepted when it is in the org's listing or
+// GitHub says it is public; anything else is a 403.
 // ---------------------------------------------------------------------------
 
 export const skillImportRoutes = new Hono<AppEnv>();
 
 skillImportRoutes.use("*", orgScope);
+
+const SCAN_WINDOW_MS = 10 * 60_000;
+/** Each link a member opens starts one scan and they read what it found, so by
+ *  hand that is a few a minute at most; one account holds at most 2 minutes of
+ *  the backend's CPU per window even on crafted repositories (about 4 s each). */
+const SCANS_PER_MEMBER = 30;
+/** Several members of one organization browsing at once stay under it. */
+const SCANS_PER_ORG = 100;
+const scansPerMember = fixedWindow(SCANS_PER_MEMBER, SCAN_WINDOW_MS);
+const scansPerOrg = fixedWindow(SCANS_PER_ORG, SCAN_WINDOW_MS);
+
+/** Count one scan, or refuse it with the 429 the Skills and /use pages show.
+ *  The member's own limit is checked first, so a member past it spends none of
+ *  the organization's. */
+function admitScan(orgId: string, userId: string | null): void {
+  const waitMs = (userId ? scansPerMember(userId) : 0) || scansPerOrg(orgId);
+  if (waitMs === 0) return;
+  const minutes = Math.ceil(waitMs / 60_000);
+  throw new DiscoveryError(
+    `Too many repository scans in the last ${SCAN_WINDOW_MS / 60_000} minutes. Try again in ${minutes} minute${minutes === 1 ? "" : "s"}.`,
+    "rate_limited",
+  );
+}
 
 /** Map discovery failures to the import API's explicit status codes. */
 function discoveryErrorStatus(e: DiscoveryError): 400 | 413 | 429 | 502 {
@@ -106,20 +131,34 @@ async function resolveImportAccess(
 // GET /api/skills/import/scan?repo=owner/name — the SKILL.md files the repo
 // offers, each tagged with whether this org already imported it.
 skillImportRoutes.get("/scan", async (c) => {
+  // The scan deadline counts from here, so the access check counts too.
+  const startedAt = Date.now();
   const repo = c.req.query("repo")?.trim() ?? "";
   if (!parseRepoRef(repo)) {
     return c.json({ error: "repo query param must be owner/name" }, 400);
   }
+  const signal = c.req.raw.signal;
   try {
+    admitScan(c.get("orgId"), c.get("userId"));
     const resolved = await resolveImportAccess(repo, c.get("orgId"), true);
     if (!resolved) {
       return c.json({ error: "repository is not available to this organization" }, 403);
     }
     return c.json(
-      await scanSkillCandidates(c.get("orgId"), resolved.repo, resolved.repoId, resolved.access),
+      await scanSkillCandidates(
+        c.get("orgId"),
+        resolved.repo,
+        resolved.repoId,
+        resolved.access,
+        signal,
+        startedAt,
+      ),
     );
   } catch (e) {
     if (e instanceof DiscoveryError) return c.json({ error: e.message }, discoveryErrorStatus(e));
+    // The member closed the tab and the scan stopped: nobody reads this answer
+    // (499 is the usual mark for a request its client closed).
+    if (signal.aborted && e === signal.reason) return new Response(null, { status: 499 });
     throw e;
   }
 });
