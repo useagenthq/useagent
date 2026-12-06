@@ -273,65 +273,75 @@ export function UseSkillClient({
       <PlainState message="This link does not point to a GitHub repository or skill folder." />
     );
   }
-  if (scanning) return <PlainState message="Scanning repository..." />;
-  if (scanMessage) return <PlainState message={scanMessage} />;
+  // One live region for the scan, kept mounted from "Scanning repository..." to the result.
+  const status = scanning
+    ? "Scanning repository..."
+    : (scanMessage ??
+      (candidates.length === 1 ? "Found 1 skill" : `Found ${candidates.length} skills`));
 
   return (
-    <div className="flex flex-col gap-4">
-      {candidates.length > 1 ? (
-        <section className="rounded-2xl border border-border-button-default bg-background-primary-default p-5 shadow-sm">
-          <h1 className="text-title-1-medium text-text-primary">Choose a skill</h1>
-          <p className="mt-1 text-caption-1-regular text-text-secondary">
-            {skillRef.linkedPath && skillRef.linkedPath.length > 1
-              ? "This folder contains several skills. Choose one to preview."
-              : "This repository contains several skills. Choose one to preview."}
-          </p>
-          <RadioGroup
-            aria-label="Skill to use"
-            value={selectedPath}
-            isDisabled={importing}
-            onChange={(value) => {
-              setSelectedPath(String(value));
-              setImportMessage(null);
-            }}
-            className="mt-4"
-          >
-            {candidates.map((candidate) => (
-              <Radio key={candidate.path} value={candidate.path} size="sm">
-                {candidate.name} ({candidate.path})
-              </Radio>
-            ))}
-          </RadioGroup>
-          {!selected ? (
-            <ButtonLink href="/skills" variant="secondary" size="small" className="mt-4">
-              Cancel
-            </ButtonLink>
+    <>
+      <p role="status" className="sr-only">
+        {status}
+      </p>
+      {scanning || scanMessage ? (
+        <PlainState message={status} />
+      ) : (
+        <div className="flex flex-col gap-4">
+          {candidates.length > 1 ? (
+            <section className="rounded-2xl border border-border-button-default bg-background-primary-default p-5 shadow-sm">
+              <h1 className="text-title-1-medium text-text-primary">Choose a skill</h1>
+              <p className="mt-1 text-caption-1-regular text-text-secondary">
+                {skillRef.linkedPath && skillRef.linkedPath.length > 1
+                  ? "This folder contains several skills. Choose one to preview."
+                  : "This repository contains several skills. Choose one to preview."}
+              </p>
+              <RadioGroup
+                aria-label="Skill to use"
+                value={selectedPath}
+                isDisabled={importing}
+                onChange={(value) => {
+                  setSelectedPath(String(value));
+                  setImportMessage(null);
+                }}
+                className="mt-4"
+              >
+                {candidates.map((candidate) => (
+                  <Radio key={candidate.path} value={candidate.path} size="sm">
+                    {candidate.name} ({candidate.path})
+                  </Radio>
+                ))}
+              </RadioGroup>
+              {!selected ? (
+                <ButtonLink href="/skills" variant="secondary" size="small" className="mt-4">
+                  Cancel
+                </ButtonLink>
+              ) : null}
+              <ScanWarnings truncated={scanTruncated} hasSkipped={scanHasSkipped} />
+            </section>
           ) : null}
-          <ScanWarnings truncated={scanTruncated} hasSkipped={scanHasSkipped} />
-        </section>
-      ) : null}
-      {selected ? (
-        <SkillPreviewCard
-          candidate={selected}
-          importedFromDefaultBranch={skillRef.linkedPath !== null}
-          importing={importing}
-          error={importMessage}
-          onUse={() => void useSkill()}
-          titleAsHeading2={candidates.length > 1}
-          scanTruncated={candidates.length === 1 && scanTruncated}
-          scanHasSkipped={candidates.length === 1 && scanHasSkipped}
-        />
-      ) : null}
-    </div>
+          {selected ? (
+            <SkillPreviewCard
+              candidate={selected}
+              importedFromDefaultBranch={skillRef.linkedPath !== null}
+              importing={importing}
+              error={importMessage}
+              onUse={() => void useSkill()}
+              titleAsHeading2={candidates.length > 1}
+              scanTruncated={candidates.length === 1 && scanTruncated}
+              scanHasSkipped={candidates.length === 1 && scanHasSkipped}
+            />
+          ) : null}
+        </div>
+      )}
+    </>
   );
 }
 
 function PlainState({ message }: { message: string }) {
   return (
     <section className="rounded-2xl border border-border-button-default bg-background-primary-default p-5 shadow-sm">
-      <p role="status" className="text-body-2-regular text-text-secondary">
-        {message}
-      </p>
+      <p className="text-body-2-regular text-text-secondary">{message}</p>
       <ButtonLink href="/skills" variant="secondary" size="small" className="mt-4">
         Go to Skills
       </ButtonLink>

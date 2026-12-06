@@ -400,6 +400,56 @@ describe("UseSkillClient", () => {
     );
   });
 
+  test("the scan status live region announces how many skills were found", async () => {
+    let resolveScan: ((response: Response) => void) | undefined;
+    scanResponse = () =>
+      new Promise<Response>((resolve) => {
+        resolveScan = resolve;
+      });
+    await render({ repo: "acme/skills", linkedPath: null });
+
+    const status = container.querySelector('[role="status"]');
+    expect(status?.textContent).toBe("Scanning repository...");
+
+    await act(async () =>
+      resolveScan?.(
+        scan(candidate("skills/a/SKILL.md", "Skill A"), candidate("skills/b/SKILL.md", "Skill B")),
+      ),
+    );
+    await flush();
+
+    expect(container.querySelectorAll('[role="status"]')).toHaveLength(1);
+    expect(container.querySelector('[role="status"]')).toBe(status);
+    expect(status?.textContent).toBe("Found 2 skills");
+  });
+
+  test("a scan with one candidate announces one skill", async () => {
+    scanResponse = () => scan(candidate("SKILL.md", "Root skill"));
+    await render({ repo: "acme/skills", linkedPath: null });
+
+    expect(container.querySelector('[role="status"]')?.textContent).toBe("Found 1 skill");
+  });
+
+  test("choosing a skill or rerendering the same link leaves the scan status untouched", async () => {
+    scanResponse = () =>
+      scan(candidate("skills/a/SKILL.md", "Skill A"), candidate("skills/b/SKILL.md", "Skill B"));
+    await render({ repo: "acme/skills", linkedPath: null });
+    const status = container.querySelector('[role="status"]');
+    if (!status) throw new Error("expected a status region");
+    const mutations: MutationRecord[] = [];
+    const observer = new window.MutationObserver((records) => mutations.push(...records));
+    observer.observe(status, { childList: true, characterData: true, subtree: true });
+
+    await click("Skill A");
+    await render({ repo: "acme/skills", linkedPath: null });
+    mutations.push(...observer.takeRecords());
+    observer.disconnect();
+
+    expect(mutations).toHaveLength(0);
+    expect(container.querySelector('[role="status"]')).toBe(status);
+    expect(status.textContent).toBe("Found 2 skills");
+  });
+
   test("a 403 scan uses the shared public repository message", async () => {
     scanResponse = () => new Response("forbidden", { status: 403 });
     await render({ repo: "acme/private", linkedPath: null });
