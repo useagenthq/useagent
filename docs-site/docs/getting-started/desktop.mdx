@@ -61,9 +61,14 @@ thread in UseAgent. Press **Shift+Enter** for a new line or **Escape** to close
 the window.
 
 If UseAgent shows any page but New thread, or you have typed or clicked anything
-in New thread, the quick ask waits in its window, so nothing you are working on
-is lost, and starts the next time New thread opens. A quick ask sent while you
-are signed out starts after you sign in.
+in New thread, the quick ask waits, so nothing you are working on is lost, and
+starts the next time New thread opens in the workspace you sent it from. If you
+switch to another workspace or account first, it keeps waiting for that
+workspace and UseAgent tells you instead of starting it there. Text you started
+typing while another workspace was open is sent only when you press **Enter** a
+second time. A quick ask that is still waiting when you quit starts after you
+open UseAgent again. While you are signed out a quick ask is not sent: the
+window keeps your text until you sign in and press **Enter** again.
 
 To choose another shortcut or turn quick ask off, open **File > Quick ask
 shortcut**. You can also open the window from **File > Quick ask** or the tray

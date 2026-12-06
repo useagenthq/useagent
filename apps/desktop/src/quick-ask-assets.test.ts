@@ -42,66 +42,145 @@ test("quick ask focuses from the explicit open message and keeps an unsent draft
   expect(renderer).not.toContain('window.addEventListener("focus"');
 });
 
-test("the window keeps an accepted quick ask, says it is waiting, and clears once New thread takes it", async () => {
-  const renderer = asset("quick-ask-renderer.js");
-  let onOpen: (() => void) | undefined;
-  let onTaken: ((text: string) => void) | undefined;
-  let onKeyDown: ((event: unknown) => Promise<void>) | undefined;
-  let focusCalls = 0;
-  let answer = "busy";
-  const submitted: string[] = [];
-  const prompt = {
-    value: "draft from before I switched apps",
-    focus: () => { focusCalls += 1; },
-    addEventListener: (_type: string, listener: (event: unknown) => Promise<void>) => { onKeyDown = listener; },
+/** Runs the quick ask page script against a stand-in field, status line and bridge. */
+function quickAskPage(text: string) {
+  const listeners = new Map<string, (event: unknown) => unknown>();
+  const page = {
+    answer: "busy" as string | Promise<string>,
+    submitted: [] as string[],
+    focusCalls: 0,
+    draftsStarted: 0,
+    onOpen: undefined as (() => void) | undefined,
+    onTaken: undefined as ((text: string) => void) | undefined,
+    prompt: {
+      value: text,
+      focus: () => { page.focusCalls += 1; },
+      addEventListener: (type: string, listener: (event: unknown) => unknown) => { listeners.set(type, listener); },
+    },
+    status: { textContent: "Enter to start, Esc to close" },
+    press: async (event: unknown) => { await listeners.get("keydown")?.(event); },
+    type: (value: string) => {
+      page.prompt.value = value;
+      listeners.get("input")?.({});
+    },
   };
-  const status = { textContent: "Enter to start, Esc to close" };
   const quickAsk = {
-    submit: async (text: string) => { submitted.push(text); return answer; },
+    submit: async (value: string) => { page.submitted.push(value); return page.answer; },
     close: () => undefined,
-    onOpen: (callback: () => void) => { onOpen = callback; },
-    onTaken: (callback: (text: string) => void) => { onTaken = callback; },
+    draftStarted: () => { page.draftsStarted += 1; },
+    onOpen: (callback: () => void) => { page.onOpen = callback; },
+    onTaken: (callback: (text: string) => void) => { page.onTaken = callback; },
   };
-  Function("document", "window", renderer)(
-    { getElementById: (id: string) => (id === "status" ? status : prompt) },
+  Function("document", "window", asset("quick-ask-renderer.js"))(
+    { getElementById: (id: string) => (id === "status" ? page.status : page.prompt) },
     { useagentQuickAsk: quickAsk },
   );
+  return page;
+}
+
+test("the window keeps an accepted quick ask, says it is waiting, and clears once New thread takes it", async () => {
+  const page = quickAskPage("draft from before I switched apps");
+  const { prompt, status, submitted } = page;
+  const onKeyDown = page.press;
   const enter = { key: "Enter", shiftKey: false, isComposing: false, keyCode: 13, preventDefault: () => undefined };
 
-  onOpen?.();
+  page.onOpen?.();
   expect(prompt.value).toBe("draft from before I switched apps");
-  expect(focusCalls).toBe(1);
+  expect(page.focusCalls).toBe(1);
 
   // Refused while an earlier quick ask waits: the text stays, and the status line says why.
-  await onKeyDown?.(enter);
+  await onKeyDown(enter);
   expect(submitted).toEqual(["draft from before I switched apps"]);
   expect(prompt.value).toBe("draft from before I switched apps");
   expect(status.textContent).toBe("Not sent yet. An earlier quick ask is still waiting for New thread.");
 
   // Too long: the whole text stays, and the status line says so.
-  answer = "too-long";
-  await onKeyDown?.(enter);
+  page.answer = "too-long";
+  await onKeyDown(enter);
   expect(prompt.value).toBe("draft from before I switched apps");
   expect(status.textContent).toBe("Too long to send. Shorten it and press Enter again.");
 
-  // Accepted: the text stays, and the status line says it waits for New thread.
-  answer = "accepted";
-  await onKeyDown?.(enter);
+  // Signed out, typed in another workspace, or the workspace could not be checked: the text stays,
+  // and the status line says what to do.
+  page.answer = "signed-out";
+  await onKeyDown(enter);
   expect(prompt.value).toBe("draft from before I switched apps");
-  expect(status.textContent).toBe("Waiting for New thread. It starts the next time New thread opens.");
+  expect(status.textContent).toBe("Not sent yet. Sign in to a workspace in UseAgent, then press Enter again.");
+  page.answer = "changed";
+  await onKeyDown(enter);
+  expect(prompt.value).toBe("draft from before I switched apps");
+  expect(status.textContent).toBe("Not sent yet. This was typed in another workspace. Press Enter to send it to the one open now.");
+  page.answer = "unchecked";
+  await onKeyDown(enter);
+  expect(prompt.value).toBe("draft from before I switched apps");
+  expect(status.textContent).toBe("Not sent yet. Press Enter again to send it to the workspace open now.");
+  page.answer = "failed";
+  await onKeyDown(enter);
+  expect(prompt.value).toBe("draft from before I switched apps");
+  expect(status.textContent).toBe("Not sent yet. Something went wrong. Press Enter to try again.");
+
+  // Accepted: the text stays, and the status line says it waits for New thread in this workspace.
+  page.answer = "accepted";
+  await onKeyDown(enter);
+  expect(prompt.value).toBe("draft from before I switched apps");
+  expect(status.textContent).toBe("Waiting. It starts the next time New thread opens in the workspace you sent it from.");
 
   // New thread took it: the field clears and the hint comes back.
-  onTaken?.("draft from before I switched apps");
+  page.onTaken?.("draft from before I switched apps");
   expect(prompt.value).toBe("");
   expect(status.textContent).toBe("Enter to start, Esc to close");
 
   // Edited after sending: the newer words stay when the earlier quick ask is taken.
   prompt.value = "first ask";
-  await onKeyDown?.(enter);
+  await onKeyDown(enter);
   prompt.value = "first ask, edited";
-  onTaken?.("first ask");
+  page.onTaken?.("first ask");
   expect(prompt.value).toBe("first ask, edited");
   expect(status.textContent).toBe("Enter to start, Esc to close");
+});
+
+test("one Enter at a time: another Enter or a held key waits until the first answer is on the status line", async () => {
+  const page = quickAskPage("Plan typed in workspace A");
+  const enter = { key: "Enter", shiftKey: false, isComposing: false, keyCode: 13, preventDefault: () => undefined };
+  const firstAnswer = Promise.withResolvers<string>();
+  page.answer = firstAnswer.promise;
+  const first = page.press(enter);
+  await page.press(enter);
+  await page.press({ ...enter, repeat: true });
+  expect(page.submitted).toEqual(["Plan typed in workspace A"]);
+  firstAnswer.resolve("changed");
+  await first;
+  expect(page.status.textContent).toBe("Not sent yet. This was typed in another workspace. Press Enter to send it to the one open now.");
+  // The warning is up: a key still held down does not answer it, a fresh Enter does.
+  page.answer = "accepted";
+  await page.press({ ...enter, repeat: true });
+  expect(page.submitted).toHaveLength(1);
+  await page.press(enter);
+  expect(page.submitted).toHaveLength(2);
+  expect(page.status.textContent).toBe("Waiting. It starts the next time New thread opens in the workspace you sent it from.");
+});
+
+test("the window tells the app when a new draft starts in an empty field, and only then", () => {
+  const page = quickAskPage("");
+  page.type("H");
+  page.type("Hello");
+  expect(page.draftsStarted).toBe(1);
+  // Emptied and typed again: a new draft. Spaces alone are not one.
+  page.type("");
+  page.type("  ");
+  expect(page.draftsStarted).toBe(1);
+  page.type("  New");
+  expect(page.draftsStarted).toBe(2);
+  // New thread took it and the field cleared: the next words start a new draft.
+  page.onTaken?.("New");
+  expect(page.prompt.value).toBe("");
+  page.type("x");
+  expect(page.draftsStarted).toBe(3);
+  // Taken while edited: the words stay, and so does the draft they belong to.
+  page.type("first ask, edited");
+  page.onTaken?.("first ask");
+  page.type("first ask, edited more");
+  expect(page.draftsStarted).toBe(3);
 });
 
 test("quick ask styles include neutral light and dark modes", () => {
@@ -125,7 +204,7 @@ test("a quick ask never moves the main window off another page, such as an artif
   // No page is navigated away from: unsaved work there (an artifact being edited, a settings form) stays.
   expect(main).not.toContain('loadURL(new URL("/agent/new", plane)');
   const submit = main.indexOf("ipcMain.handle(desktopChannels.quickAskSubmit");
-  const keep = main.indexOf('if (!quickAskInbox.put(prompt)) return "busy";', submit);
+  const keep = main.indexOf('if (kept !== "accepted" ||', submit);
   // Off New thread: the window stays up with its waiting status, and the main window is left as it is.
   const waits = main.indexOf('if (!showsNewThread(mainWindow.webContents.getURL(), new URL("/agent/new", plane))) return "accepted";', keep);
   const hide = main.indexOf("currentQuickAskWindow.hide();", waits);
@@ -142,16 +221,46 @@ test("a quick ask never moves the main window off another page, such as an artif
 test("the page only reads the waiting quick ask; its confirm lets it go and clears the window", () => {
   const main = asset("src/main.ts");
   const take = main.indexOf("ipcMain.handle(desktopChannels.takeQuickAsk");
-  expect(main.indexOf("return quickAskInbox.peek();", take)).toBeGreaterThan(take);
+  expect(main.indexOf("trusted(event, plane.origin);", take)).toBeGreaterThan(take);
+  expect(main.indexOf("return quickAskInbox.peek(", take)).toBeGreaterThan(take);
   expect(main).not.toContain("quickAskInbox.take()");
+  const clearWindow = main.indexOf("const clearQuickAskWindow = (text: string): void => {");
+  const clear = main.indexOf("webContents.send(desktopChannels.quickAskTaken, text);", clearWindow);
   const confirm = main.indexOf("ipcMain.on(desktopChannels.confirmQuickAsk, (event, value: unknown) => {");
   const trust = main.indexOf("trusted(event, plane.origin);", confirm);
-  const release = main.indexOf("quickAskInbox.confirm(value)", trust);
-  const clear = main.indexOf("webContents.send(desktopChannels.quickAskTaken, value);", release);
-  expect(confirm).toBeGreaterThan(-1);
+  const release = main.indexOf('if (typeof value === "string" && quickAskInbox.confirm(value)) clearQuickAskWindow(value);', trust);
+  expect(clearWindow).toBeGreaterThan(-1);
+  expect(clear).toBeGreaterThan(clearWindow);
+  expect(confirm).toBeGreaterThan(clear);
   expect(trust).toBeGreaterThan(confirm);
   expect(release).toBeGreaterThan(trust);
-  expect(clear).toBeGreaterThan(release);
+});
+
+test("a quick ask is kept for the main window's own account and workspace, next to this plane's sign-in", () => {
+  const main = asset("src/main.ts");
+  expect(main).toContain('join(app.getPath("userData"), `quick-ask.${authScope(plane.origin)}.json`)');
+  // Every workspace check reads the main window's cookies, and is not trusted across a page load there; what
+  // the member sees is not read while a page loads, while New thread's own check may run as its page loads.
+  const check = main.indexOf("return withoutPageLoad(");
+  expect(main.indexOf("() => readQuickAskIdentity(plane, (url) => window.webContents.session.cookies.get({ url })),", check))
+    .toBeGreaterThan(check);
+  expect(main.indexOf("() => (!whileLoading && window.webContents.isLoadingMainFrame() ? null : mainPageLoads),", check))
+    .toBeGreaterThan(check);
+  expect(main).toContain("{ shown: mainWindowWorkspace(false), signedIn: mainWindowWorkspace(true) }");
+  const loads = main.indexOf('desktopWindow.webContents.on("did-start-navigation", (details) => {');
+  expect(main.indexOf("if (details.isMainFrame && !details.isSameDocument) mainPageLoads += 1;", loads)).toBeGreaterThan(loads);
+  // Opening notes the workspace shown; a draft started in it belongs there, as only the quick ask window says.
+  const open = main.indexOf("const openQuickAsk = (): void =>");
+  const opened = main.indexOf("quickAskInbox.opened();", open);
+  expect(opened).toBeGreaterThan(open);
+  expect(main.indexOf("currentQuickAskWindow.webContents.send(desktopChannels.quickAskOpen)", opened)).toBeGreaterThan(opened);
+  const drafting = main.indexOf("ipcMain.on(desktopChannels.quickAskDraftStarted, (event) => {");
+  expect(main.indexOf("if (trustedQuickAsk(event)) quickAskInbox.draftStarted();", drafting)).toBeGreaterThan(drafting);
+  // Elsewhere the member is told once for each waiting quick ask, and may delete that one only; Escape keeps it.
+  expect(main).toContain("if (toldAbout === drop) return;");
+  expect(main).toContain('buttons: ["Keep it", "Delete it"]');
+  expect(main).toContain("cancelId: 0");
+  expect(main).toContain("if (response === 1 && drop()) clearQuickAskWindow(text);");
 });
 
 test("the quick ask window is hardened, cursor-centered, hidden, and never puts text in the URL", () => {
@@ -211,9 +320,9 @@ test("closing the real main window destroys quick ask and clears the stale refer
   expect(main).toContain("if (mainWindow === desktopWindow) mainWindow = undefined");
   const submitHandler = main.indexOf("ipcMain.handle(desktopChannels.quickAskSubmit");
   const submitGuard = main.indexOf('|| !currentQuickAskWindow || currentQuickAskWindow.isDestroyed()) return "refused";', submitHandler);
-  // Too long or busy: the window hears why, and keeps the text.
+  // Too long, busy, signed out or failed: the window hears why, and keeps the text.
   const tooLong = main.indexOf('if (!prompt) return typeof value === "string" && value.trim() ? "too-long" : "refused";', submitGuard);
-  const keepWaiting = main.indexOf('if (!quickAskInbox.put(prompt)) return "busy";', tooLong);
+  const keepWaiting = main.indexOf('if (kept !== "accepted" || !mainWindow || mainWindow.isDestroyed() || currentQuickAskWindow.isDestroyed()) return kept;', tooLong);
   expect(tooLong).toBeGreaterThan(submitGuard);
   const hide = main.indexOf("currentQuickAskWindow.hide();", keepWaiting);
   expect(submitHandler).toBeGreaterThan(-1);

@@ -21,6 +21,7 @@ import { desktopChannels } from "./desktop-api";
 import { createRunnerController, stopRunnerBeforeQuit, type RunnerStatus } from "./runner";
 import { desktopLoadErrorMessage, externalUrl, planeManifest, planeUrl, runnerToken, trustedIpcSender } from "./security";
 import { createTokenStore } from "./token-store";
+import { authScope } from "./auth-storage";
 import { createDesktopWindow } from "./window";
 import { createDesktopSignIn, desktopOrganizationLabel, type DesktopOrganization } from "./sign-in";
 import { createDesktopAuthClient } from "./auth-client";
@@ -45,14 +46,17 @@ import {
   changeQuickAskShortcut,
   createQuickAskInbox,
   quickAskRegistrationFailure,
+  readQuickAskIdentity,
   readQuickAskShortcut,
   registerQuickAskShortcut,
   shouldDestroyQuickAskWindow,
   showsNewThread,
   trustedQuickAskSender,
+  type QuickAskIdentity,
   type QuickAskShortcut,
   type QuickAskSubmitResult,
   validateQuickAskPrompt,
+  withoutPageLoad,
   writeQuickAskShortcut,
 } from "./quick-ask";
 const keepRunningInBackground = process.env.USEAGENT_KEEP_RUNNING_IN_BACKGROUND === "1";
@@ -179,11 +183,22 @@ async function startDesktop(logsDirectory: string, failures: MainProcessFailureR
     trusted(event, plane.origin);
     return shellStatus ?? runner.getStatus();
   });
-  const quickAskInbox = createQuickAskInbox();
-  ipcMain.handle(desktopChannels.takeQuickAsk, async (event) => {
-    trusted(event, plane.origin);
-    return quickAskInbox.peek();
-  });
+  // A waiting quick ask is saved next to this plane's sign-in state. The main window's own cookies say which
+  // account and workspace it is in, as long as it loads no other page meanwhile; what the member sees is not
+  // read while a page is still loading, since the screen may still show the last one.
+  let mainPageLoads = 0;
+  const mainWindowWorkspace = (whileLoading: boolean) => async (): Promise<QuickAskIdentity | null> => {
+    const window = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+    if (!window) throw new Error("The UseAgent window is closed.");
+    return withoutPageLoad(
+      () => readQuickAskIdentity(plane, (url) => window.webContents.session.cookies.get({ url })),
+      () => (!whileLoading && window.webContents.isLoadingMainFrame() ? null : mainPageLoads),
+    );
+  };
+  const quickAskInbox = await createQuickAskInbox(
+    join(app.getPath("userData"), `quick-ask.${authScope(plane.origin)}.json`),
+    { shown: mainWindowWorkspace(false), signedIn: mainWindowWorkspace(true) },
+  );
   ipcMain.on(desktopChannels.openExternal, (event, url: unknown) => {
     try {
       trusted(event, plane.origin);
@@ -199,6 +214,9 @@ async function startDesktop(logsDirectory: string, failures: MainProcessFailureR
 
   const desktopWindow = createDesktopWindow(plane);
   mainWindow = desktopWindow;
+  desktopWindow.webContents.on("did-start-navigation", (details) => {
+    if (details.isMainFrame && !details.isSameDocument) mainPageLoads += 1;
+  });
   const quickAskFile = join(app.getAppPath(), "quick-ask.html");
   const quickAskUrl = pathToFileURL(quickAskFile).href;
   let quickAskWindow: BrowserWindow | undefined;
@@ -242,15 +260,20 @@ async function startDesktop(logsDirectory: string, failures: MainProcessFailureR
     }
   });
   // Answers whether the app accepted the text; the window keeps it until New thread takes it.
-  ipcMain.handle(desktopChannels.quickAskSubmit, (event, value: unknown): QuickAskSubmitResult => {
+  ipcMain.handle(desktopChannels.quickAskSubmit, async (event, value: unknown): Promise<QuickAskSubmitResult> => {
     if (!trustedQuickAsk(event)) return "refused";
     const prompt = validateQuickAskPrompt(value);
     const currentQuickAskWindow = quickAskWindow;
     if (!mainWindow || mainWindow.isDestroyed()
       || !currentQuickAskWindow || currentQuickAskWindow.isDestroyed()) return "refused";
     if (!prompt) return typeof value === "string" && value.trim() ? "too-long" : "refused";
-    // An earlier quick ask the page has not taken yet is never overwritten; this one stays in the window.
-    if (!quickAskInbox.put(prompt)) return "busy";
+    // Kept for the account and workspace the main window shows, on disk before it is accepted. An earlier
+    // quick ask the page has not taken yet is never overwritten; this one stays in the window.
+    const kept = await quickAskInbox.put(prompt).catch((error: unknown) => {
+      console.error("quick ask could not be kept:", error);
+      return "failed" as const;
+    });
+    if (kept !== "accepted" || !mainWindow || mainWindow.isDestroyed() || currentQuickAskWindow.isDestroyed()) return kept;
     // The main window is never moved off a page, which may hold unsaved work (an artifact being edited):
     // off New thread the window stays up saying the quick ask waits for the next New thread.
     if (!showsNewThread(mainWindow.webContents.getURL(), new URL("/agent/new", plane))) return "accepted";
@@ -261,18 +284,61 @@ async function startDesktop(logsDirectory: string, failures: MainProcessFailureR
     mainWindow.webContents.send(desktopChannels.quickAskWaiting);
     return "accepted";
   });
-  // New thread holds the quick ask now: the app lets it go and the quick ask window clears it.
+  // The app let the quick ask go (New thread took it, or the member deleted it): its window clears it.
+  const clearQuickAskWindow = (text: string): void => {
+    const currentQuickAskWindow = quickAskWindow;
+    if (currentQuickAskWindow && !currentQuickAskWindow.isDestroyed()) {
+      currentQuickAskWindow.webContents.send(desktopChannels.quickAskTaken, text);
+    }
+  };
+  // New thread holds the quick ask now: the app lets it go.
   ipcMain.on(desktopChannels.confirmQuickAsk, (event, value: unknown) => {
     try {
       trusted(event, plane.origin);
     } catch {
       return;
     }
-    if (typeof value !== "string" || !quickAskInbox.confirm(value)) return;
-    const currentQuickAskWindow = quickAskWindow;
-    if (currentQuickAskWindow && !currentQuickAskWindow.isDestroyed()) {
-      currentQuickAskWindow.webContents.send(desktopChannels.quickAskTaken, value);
-    }
+    if (typeof value === "string" && quickAskInbox.confirm(value)) clearQuickAskWindow(value);
+  });
+  // A quick ask typed in another account or workspace keeps waiting for it. The member hears so once for
+  // each waiting quick ask, and may delete it rather than switch back.
+  let toldAbout: (() => boolean) | undefined;
+  const tellQuickAskWaitsElsewhere = async (text: string, drop: () => boolean): Promise<void> => {
+    if (toldAbout === drop) return;
+    toldAbout = drop;
+    const options: MessageBoxOptions = {
+      type: "info",
+      title: "Quick ask not sent",
+      message: "Your quick ask is waiting for another workspace",
+      detail: "You typed it while another workspace or account was open, so it was not sent here. "
+        + "Open New thread in that workspace to send it, or delete it.",
+      buttons: ["Keep it", "Delete it"],
+      defaultId: 0,
+      cancelId: 0,
+      noLink: true,
+    };
+    const window = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
+    const { response } = window ? await dialog.showMessageBox(window, options) : await dialog.showMessageBox(options);
+    // Deletes only the quick ask this dialog was about, and only while it is still waiting.
+    if (response === 1 && drop()) clearQuickAskWindow(text);
+  };
+  // New thread reads the waiting quick ask only in the account and workspace it was typed in.
+  ipcMain.handle(desktopChannels.takeQuickAsk, async (event) => {
+    trusted(event, plane.origin);
+    return quickAskInbox.peek((text, drop) => {
+      tellQuickAskWaitsElsewhere(text, drop).catch((error: unknown) => {
+        // Not shown: the next New thread elsewhere tries again.
+        if (toldAbout === drop) toldAbout = undefined;
+        console.error("quick ask notice failed:", error);
+      });
+    }).catch((error: unknown) => {
+      console.error("quick ask could not be handed over:", error);
+      return null;
+    });
+  });
+  // A draft typed into an empty quick ask belongs to the account and workspace shown when quick ask opened.
+  ipcMain.on(desktopChannels.quickAskDraftStarted, (event) => {
+    if (trustedQuickAsk(event)) quickAskInbox.draftStarted();
   });
 
   const activateQuickAsk = async (activatedQuickAskWindow: BrowserWindow): Promise<void> => {
@@ -315,6 +381,7 @@ async function startDesktop(logsDirectory: string, failures: MainProcessFailureR
       Math.round(workArea.y + (workArea.height - 144) / 2),
     );
     if (process.platform === "darwin") app.focus({ steal: true });
+    quickAskInbox.opened();
     currentQuickAskWindow.webContents.send(desktopChannels.quickAskOpen);
     currentQuickAskWindow.show();
     currentQuickAskWindow.focus();
