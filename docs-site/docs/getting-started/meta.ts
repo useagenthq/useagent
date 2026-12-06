@@ -11,6 +11,7 @@ export default defineMeta({
     "desktop",
     "cli",
     "badge",
+    "use-in-useagent-badge",
     "repository-map",
     "students",
     "students-workshop",

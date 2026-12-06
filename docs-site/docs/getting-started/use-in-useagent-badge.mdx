@@ -1,0 +1,45 @@
+---
+title: Use in UseAgent badge
+description: Add a badge that lets readers preview and use a skill from your README.
+sidebar:
+  order: 4
+---
+
+Skill authors can add this badge to a README. A visitor clicks it to preview the
+skill, import it, and open a new thread with the skill selected. A signed-out
+visitor signs in first and returns to the same link.
+
+<img src="/badges/use-in-useagent.svg" alt="Use in UseAgent" width="127" height="20" />
+
+<div style={{ background: "#ffffff", border: "1px solid #ebebeb", borderRadius: "12px", padding: "12px", margin: "16px 0 8px" }}>
+  <img
+    src="/badges/use-in-useagent-in-readme.png"
+    alt="A GitHub README showing the Use in UseAgent badge from the Markdown snippet and from the HTML snippet"
+    style={{ display: "block", width: "100%", height: "auto" }}
+    width="1740"
+    height="621"
+  />
+</div>
+
+## Make your badge
+
+<UseInUseAgentBadge />
+
+## Static example
+
+For `https://github.com/owner/repo`, use this Markdown:
+
+```markdown
+[![Use in UseAgent](https://raw.githubusercontent.com/useagenthq/useagent/main/docs-site/public/badges/use-in-useagent.svg)](https://app.useagent.org/use?skill=https%3A%2F%2Fgithub.com%2Fowner%2Frepo)
+```
+
+Or use HTML:
+
+```html
+<a href="https://app.useagent.org/use?skill=https%3A%2F%2Fgithub.com%2Fowner%2Frepo"><img src="https://raw.githubusercontent.com/useagenthq/useagent/main/docs-site/public/badges/use-in-useagent.svg" alt="Use in UseAgent"></a>
+```
+
+The link reads the repository's default branch. Branch names with a slash are not
+supported. A SKILL.md file link opens its folder. A folder link opens that folder,
+and a folder with several skills opens a chooser. Self-hosted deployments should
+replace the UseAgent address with their own.
