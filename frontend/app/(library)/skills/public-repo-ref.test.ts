@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { parsePublicRepoRef } from "./public-repo-ref";
+import { parsePublicRepoRef, parsePublicSkillRef } from "./public-repo-ref";
 
 describe("parsePublicRepoRef", () => {
   test("accepts owner/name", () => {
@@ -66,5 +66,96 @@ describe("parsePublicRepoRef", () => {
   test("rejects invalid repository characters", () => {
     expect(parsePublicRepoRef("pub/skill space")).toBeNull();
     expect(parsePublicRepoRef("https://github.com/pub/skill%20space")).toBeNull();
+  });
+});
+
+describe("parsePublicSkillRef", () => {
+  test("parses a repository URL", () => {
+    expect(parsePublicSkillRef("https://github.com/pub/skills")).toEqual({
+      repo: "pub/skills",
+      linkedPath: null,
+    });
+  });
+
+  test("parses a tree folder URL", () => {
+    expect(parsePublicSkillRef("https://github.com/pub/skills/tree/main/skills/review")).toEqual({
+      repo: "pub/skills",
+      linkedPath: ["main", "skills", "review"],
+    });
+  });
+
+  test("parses a blob SKILL.md URL as its folder", () => {
+    expect(
+      parsePublicSkillRef("https://github.com/pub/skills/blob/main/skills/review/SKILL.md"),
+    ).toEqual({
+      repo: "pub/skills",
+      linkedPath: ["main", "skills", "review"],
+    });
+  });
+
+  test("keeps every possible ref and folder segment for slash-containing branches", () => {
+    expect(
+      parsePublicSkillRef("https://github.com/pub/skills/tree/release/1.0/skills/review"),
+    ).toEqual({
+      repo: "pub/skills",
+      linkedPath: ["release", "1.0", "skills", "review"],
+    });
+  });
+
+  test("drops the file segment from every blob URL", () => {
+    expect(
+      parsePublicSkillRef("https://github.com/pub/skills/blob/main/skills/review/README.md"),
+    ).toEqual({
+      repo: "pub/skills",
+      linkedPath: ["main", "skills", "review"],
+    });
+  });
+
+  test("keeps an explicit tree or blob ref even when it points to the root", () => {
+    expect(parsePublicSkillRef("https://github.com/pub/skills/tree/dev")).toEqual({
+      repo: "pub/skills",
+      linkedPath: ["dev"],
+    });
+    expect(parsePublicSkillRef("https://github.com/pub/skills/blob/dev/SKILL.md")).toEqual({
+      repo: "pub/skills",
+      linkedPath: ["dev"],
+    });
+  });
+
+  test("parses owner/name", () => {
+    expect(parsePublicSkillRef("pub/skills")).toEqual({ repo: "pub/skills", linkedPath: null });
+  });
+
+  test("parses a www link without a scheme", () => {
+    expect(parsePublicSkillRef("www.github.com/pub/skills/tree/main/review")).toEqual({
+      repo: "pub/skills",
+      linkedPath: ["main", "review"],
+    });
+  });
+
+  test("accepts a trailing slash", () => {
+    expect(parsePublicSkillRef("https://github.com/pub/skills/")).toEqual({
+      repo: "pub/skills",
+      linkedPath: null,
+    });
+  });
+
+  test("strips .git", () => {
+    expect(parsePublicSkillRef("https://github.com/pub/skills.git")).toEqual({
+      repo: "pub/skills",
+      linkedPath: null,
+    });
+  });
+
+  test("rejects a non-GitHub host", () => {
+    expect(parsePublicSkillRef("https://gitlab.com/pub/skills")).toBeNull();
+  });
+
+  test("rejects credentials in a URL", () => {
+    expect(parsePublicSkillRef("https://user:pass@github.com/pub/skills")).toBeNull();
+  });
+
+  test("rejects an empty value", () => {
+    expect(parsePublicSkillRef("")).toBeNull();
   });
 });

@@ -157,6 +157,18 @@ export class SkillImportRequestError extends Error {
   }
 }
 
+/** User-facing scan failure copy shared by the Skills page and /use links. */
+export function skillScanErrorMessage(repo: string, status: number, responseMessage = ""): string {
+  if (status === 429) {
+    return responseMessage || "GitHub rate limit was reached. Try again later.";
+  }
+  if (status === 413) return responseMessage || `${repo} is too large to scan.`;
+  if (status === 403) {
+    return `${repo} was not found, is private, or GitHub is not connected for this organization.`;
+  }
+  return `Could not scan ${repo}. Try again in a moment.`;
+}
+
 async function importRequestError(res: Response): Promise<SkillImportRequestError> {
   let message: string | undefined;
   try {
