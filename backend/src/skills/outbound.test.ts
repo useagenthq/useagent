@@ -323,6 +323,50 @@ describe("findOutboundSends", () => {
     expect(elapsed).toBeLessThan(1000);
   });
 
+  test("scans a file of 65,536 blank lines 20 times in under 300 ms", () => {
+    const blankLines = "\n".repeat(65_536);
+    expect(findOutboundSends(blankLines)).toEqual({ hosts: [], lines: [], truncated: false });
+
+    const startedAt = performance.now();
+    for (let iteration = 0; iteration < 20; iteration++) findOutboundSends(blankLines);
+    const elapsed = performance.now() - startedAt;
+
+    expect(elapsed).toBeLessThan(300);
+  });
+
+  test("scans files of 32,768 one-character lines 20 times each in under 200 ms", () => {
+    const plainLines = "a\n".repeat(32_768);
+    const whitespaceLines = " \n".repeat(32_768);
+    expect(findOutboundSends(plainLines)).toEqual({ hosts: [], lines: [], truncated: false });
+    expect(findOutboundSends(whitespaceLines)).toEqual({ hosts: [], lines: [], truncated: false });
+
+    const startedAt = performance.now();
+    for (let iteration = 0; iteration < 20; iteration++) {
+      findOutboundSends(plainLines);
+      findOutboundSends(whitespaceLines);
+    }
+    const elapsed = performance.now() - startedAt;
+
+    expect(elapsed).toBeLessThan(200);
+  });
+
+  // Regression guards for the skipped extraction: line numbers must still count every line.
+  test("keeps line numbers across blank lines", () => {
+    expect(findOutboundSends("\n\n\ncurl https://example.com/x")).toEqual({
+      hosts: ["example.com"],
+      lines: [{ line: 4, kind: "command", host: "example.com" }],
+      truncated: false,
+    });
+  });
+
+  test("keeps a URL's line number after many blank lines", () => {
+    expect(findOutboundSends(`${"\n".repeat(4096)}https://example.com/x`)).toEqual({
+      hosts: ["example.com"],
+      lines: [{ line: 4097, kind: "url", host: "example.com" }],
+      truncated: false,
+    });
+  });
+
   test("counts CRLF lines", () => {
     expect(findOutboundSends("first\r\nsecond\r\ncurl $ENDPOINT")).toEqual({
       hosts: [],

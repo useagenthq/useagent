@@ -23,6 +23,10 @@ export const MAX_OUTBOUND_LINES = 50;
 export const MAX_OUTBOUND_HOSTS = 50;
 
 const HTTP_SCHEME_RE = /^https?:\/\//iu;
+// A line without this text cannot hold a reference that parseHttpReferences keeps, so the scan
+// skips extraction for it. Keep it at least as loose as extractResourceReferences.
+const HTTP_SCHEME_ANYWHERE_RE = /https?:\/\//iu;
+const WEBHOOK_SUBSTRING_RE = /webhook/iu;
 const WEBHOOK_WORD_RE = /\bwebhooks?\b/iu;
 const NETWORK_COMMAND_RE =
   /\b(?:curl|wget|Invoke-WebRequest|Invoke-RestMethod)\b|\bfetch\s*\(|\burlopen\s*\(|\b(?:navigator\s*\.\s*)?sendBeacon\s*\(|\bXMLHttpRequest\b|\b(?:requests|httpx)\.(?:get|head|post|put|patch|delete|request)\s*\(|\baxios(?:\.(?:get|head|post|put|patch|delete|request))?\s*\(|\bhttps?\.(?:get|request)\s*\(/iu;
@@ -48,6 +52,8 @@ function parseHttpReferences(line: string): ParsedHttpReference[] {
 }
 
 function hasWebhookIdentifier(line: string): boolean {
+  if (!WEBHOOK_SUBSTRING_RE.test(line)) return false;
+
   for (const match of line.matchAll(/webhook/giu)) {
     const start = match.index;
     const end = start + match[0].length;
@@ -74,7 +80,7 @@ export function findOutboundSends(markdown: string): OutboundSummary {
   let hostsTruncated = false;
 
   for (const [index, text] of markdown.split(/\r?\n/).entries()) {
-    const references = parseHttpReferences(text);
+    const references = HTTP_SCHEME_ANYWHERE_RE.test(text) ? parseHttpReferences(text) : [];
     const firstHost = references[0]?.host ?? null;
     const command = NETWORK_COMMAND_RE.test(text);
     const webhook =
