@@ -330,9 +330,17 @@ export function UseSkillClient({
       ? "Importing skill..."
       : (importMessage ?? scanStatus)
     : scanStatus;
+  // Same-name skills differ only by path, so name it the way the chooser does; switching between them then still announces.
+  const selectedLabel = !selected
+    ? ""
+    : candidates.some(
+          (candidate) => candidate.name === selected.name && candidate.path !== selected.path,
+        )
+      ? `${selected.name} (${selected.path})`
+      : selected.name;
   const outboundWarning =
     resultMatchesLink && selected && sendsDataOut(selected.outbound)
-      ? `${selected.name} may send data out. Check it before you use it.`
+      ? `${selectedLabel} may send data out. Check it before you use it.`
       : "";
 
   return (

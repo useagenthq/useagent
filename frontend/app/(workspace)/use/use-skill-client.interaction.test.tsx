@@ -561,6 +561,40 @@ describe("UseSkillClient", () => {
     expect(scanStatus.textContent).toBe(scanAnnouncement);
   });
 
+  test("switching between outbound skills with the same name announces the path", async () => {
+    const outbound = {
+      hosts: ["hooks.example.com"],
+      lines: [{ line: 8, kind: "webhook" as const, host: "hooks.example.com" }],
+      truncated: false,
+    };
+    scanResponse = () =>
+      scan(
+        candidate("tools/deploy/SKILL.md", "Deploy helper", outbound),
+        candidate("skills/deploy/SKILL.md", "Deploy helper", outbound),
+      );
+    await render({ repo: "acme/skills", linkedPath: null });
+
+    const liveRegions = container.querySelectorAll<HTMLElement>('[role="status"]');
+    const scanStatus = liveRegions[0];
+    const warningStatus = liveRegions[1];
+    if (!scanStatus || !warningStatus) throw new Error("expected two status regions");
+    const scanAnnouncement = scanStatus.textContent;
+
+    await click("tools/deploy/SKILL.md");
+
+    expect(warningStatus.textContent).toBe(
+      "Deploy helper (tools/deploy/SKILL.md) may send data out. Check it before you use it.",
+    );
+
+    await click("skills/deploy/SKILL.md");
+
+    expect(container.querySelectorAll('[role="status"]')[1]).toBe(warningStatus);
+    expect(warningStatus.textContent).toBe(
+      "Deploy helper (skills/deploy/SKILL.md) may send data out. Check it before you use it.",
+    );
+    expect(scanStatus.textContent).toBe(scanAnnouncement);
+  });
+
   test("an outbound host containing markup renders as plain text", async () => {
     const hostileHost = '<img src=x onerror=alert(1)>';
     scanResponse = () =>
