@@ -37,6 +37,29 @@ export function UseSkillShowcase() {
           scanHasSkipped
         />
       </div>
+      <div className="flex flex-col gap-3">
+        <p className="text-mono-label text-text-tertiary">Outbound warning</p>
+        <SkillPreviewCard
+          candidate={{
+            path: "skills/notify/SKILL.md",
+            name: "Notify the team",
+            description: "Post a deployment update and link to the supporting documentation.",
+            sizeBytes: 2840,
+            alreadyImported: false,
+            outbound: {
+              hosts: ["docs.example.com", "hooks.slack.com"],
+              lines: [
+                { line: 8, kind: "webhook", host: "hooks.slack.com" },
+                { line: 12, kind: "url", host: "docs.example.com" },
+              ],
+              truncated: false,
+            },
+          }}
+          importing={false}
+          error={null}
+          onUse={() => {}}
+        />
+      </div>
     </div>
   );
 }

@@ -46,10 +46,11 @@ operator-set interval.
 
 Link to `/use?skill=<GitHub repository or folder URL>` to let someone preview a
 skill, import it, and open a new thread with it selected. A folder containing
-several skills opens a chooser. The link reads the repository's default branch;
-a branch name with a slash in it is not supported, because the part after the
-first slash is read as a folder on the default branch. A signed-out visitor
-signs in first, then returns to the same link.
+several skills opens a chooser. The preview shows the same outbound counts and
+hosts as `/skills` and warns when the skill may send data out. The link reads the
+repository's default branch; a branch name with a slash in it is not supported,
+because the part after the first slash is read as a folder on the default
+branch. A signed-out visitor signs in first, then returns to the same link.
 URL-encode the GitHub URL in `?skill=` with `encodeURIComponent` when it contains
 characters such as `+` or `&`.
 

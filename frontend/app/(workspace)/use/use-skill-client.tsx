@@ -1,7 +1,8 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { formatOutbound, sendsDataOut } from "@/app/(library)/skills/outbound-summary";
 import type { PublicSkillRef } from "@/app/(library)/skills/public-repo-ref";
 import {
   importSkillPaths,
@@ -12,6 +13,7 @@ import {
 } from "@/app/(library)/skills/skills-api";
 import { Button, ButtonLink } from "@/components/base/buttons/button";
 import { Radio, RadioGroup } from "@/components/base/radio/radio";
+import { cx } from "@/utils/cx";
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -59,6 +61,15 @@ export function SkillPreviewCard({
   scanTruncated?: boolean;
   scanHasSkipped?: boolean;
 }) {
+  const outbound = formatOutbound(candidate.outbound);
+  const maySendDataOut = sendsDataOut(candidate.outbound);
+  const outboundId = useId();
+  const outboundWarningId = useId();
+  const useDescription =
+    [outbound ? outboundId : null, maySendDataOut ? outboundWarningId : null]
+      .filter(Boolean)
+      .join(" ") || undefined;
+
   return (
     <section className="rounded-2xl border border-border-button-default bg-background-primary-default p-5 shadow-sm">
       <p className="text-mono-label text-text-tertiary">Skill preview</p>
@@ -77,6 +88,20 @@ export function SkillPreviewCard({
           <dt className="text-text-tertiary">Size</dt>
           <dd className="text-text-primary">{formatBytes(candidate.sizeBytes)}</dd>
         </div>
+        {outbound ? (
+          <div>
+            <dt className="sr-only">Outbound details</dt>
+            <dd
+              id={outboundId}
+              className={cx(
+                "break-words text-caption-1-regular",
+                maySendDataOut ? "text-status-yellow-text" : "text-text-tertiary",
+              )}
+            >
+              {outbound}
+            </dd>
+          </div>
+        ) : null}
       </dl>
       {candidate.alreadyImported ? (
         <div className="mt-3 text-caption-1-medium text-text-secondary">
@@ -97,8 +122,21 @@ export function SkillPreviewCard({
       {error ? (
         <p className="mt-3 text-caption-1-regular text-text-error-primary">{error}</p>
       ) : null}
+      {maySendDataOut ? (
+        <p
+          id={outboundWarningId}
+          className="mt-4 text-caption-1-regular text-status-yellow-text"
+        >
+          This skill may send data out. Check it before you use it.
+        </p>
+      ) : null}
       <div className="mt-4 flex items-center gap-2">
-        <Button size="small" disabled={importing} onClick={onUse}>
+        <Button
+          size="small"
+          disabled={importing}
+          onClick={onUse}
+          aria-describedby={useDescription}
+        >
           {importing ? "Importing..." : "Use this skill"}
         </Button>
         {importing ? (

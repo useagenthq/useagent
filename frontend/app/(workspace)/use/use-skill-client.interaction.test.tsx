@@ -21,12 +21,21 @@ let importBodies: string[];
 let scanResponse: (repo: string) => Response | Promise<Response>;
 let importResponse: () => Response | Promise<Response>;
 
-const candidate = (path: string, name = "Review changes") => ({
+const candidate = (
+  path: string,
+  name = "Review changes",
+  outbound?: {
+    hosts: string[];
+    lines: { line: number; kind: "url" | "command" | "webhook"; host: string | null }[];
+    truncated: boolean;
+  },
+) => ({
   path,
   name,
   description: "Review a change carefully.",
   sizeBytes: 1536,
   alreadyImported: false,
+  ...(outbound ? { outbound } : {}),
 });
 
 const scan = (...candidates: ReturnType<typeof candidate>[]) =>
@@ -365,6 +374,86 @@ describe("UseSkillClient", () => {
     expect(container.textContent).toContain("Root skill");
     expect(container.textContent).toContain("SKILL.md");
     expect(container.textContent).not.toContain("Imported from the default branch.");
+    expect(container.textContent).not.toContain("Outbound:");
+    expect(container.textContent).not.toContain(
+      "This skill may send data out. Check it before you use it.",
+    );
+    const useButton = Array.from(container.querySelectorAll("button")).find(
+      (item) => item.textContent === "Use this skill",
+    );
+    expect(useButton?.hasAttribute("aria-describedby")).toBe(false);
+  });
+
+  test("a webhook and link show the outbound caption and warning before Use", async () => {
+    scanResponse = () =>
+      scan(
+        candidate("SKILL.md", "Notify the team", {
+          hosts: ["docs.example.com", "hooks.slack.com"],
+          lines: [
+            { line: 8, kind: "webhook", host: "hooks.slack.com" },
+            { line: 12, kind: "url", host: "docs.example.com" },
+          ],
+          truncated: false,
+        }),
+      );
+    await render({ repo: "acme/skills", linkedPath: null });
+
+    const caption = Array.from(container.querySelectorAll<HTMLElement>("dd")).find(
+      (item) =>
+        item.textContent ===
+        "Outbound: 1 webhook, 1 link. Hosts: hooks.slack.com, docs.example.com.",
+    );
+    const warning = Array.from(container.querySelectorAll<HTMLElement>("p")).find(
+      (item) =>
+        item.textContent === "This skill may send data out. Check it before you use it.",
+    );
+    const useButton = Array.from(container.querySelectorAll("button")).find(
+      (item) => item.textContent === "Use this skill",
+    );
+
+    expect(caption?.classList.contains("text-caption-1-regular")).toBe(true);
+    expect(caption?.classList.contains("text-status-yellow-text")).toBe(true);
+    expect(caption?.classList.contains("break-words")).toBe(true);
+    expect(warning?.classList.contains("text-status-yellow-text")).toBe(true);
+    if (!caption || !warning || !useButton) {
+      throw new Error("expected outbound caption, warning, and Use button");
+    }
+    expect(caption.id).not.toBe("");
+    expect(warning.id).not.toBe("");
+    expect(useButton.getAttribute("aria-describedby")).toBe(`${caption.id} ${warning.id}`);
+    expect(warning.compareDocumentPosition(useButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    expect(container.querySelectorAll('[role="status"], [role="alert"], [aria-live]')).toHaveLength(
+      1,
+    );
+  });
+
+  test("a link-only candidate shows a tertiary caption without a warning", async () => {
+    scanResponse = () =>
+      scan(
+        candidate("SKILL.md", "Read the docs", {
+          hosts: ["docs.example.com"],
+          lines: [{ line: 12, kind: "url", host: "docs.example.com" }],
+          truncated: false,
+        }),
+      );
+    await render({ repo: "acme/skills", linkedPath: null });
+
+    const caption = Array.from(container.querySelectorAll<HTMLElement>("dd")).find(
+      (item) => item.textContent === "Outbound: 1 link. Hosts: docs.example.com.",
+    );
+    expect(caption?.classList.contains("text-text-tertiary")).toBe(true);
+    expect(caption?.classList.contains("text-status-yellow-text")).toBe(false);
+    const useButton = Array.from(container.querySelectorAll("button")).find(
+      (item) => item.textContent === "Use this skill",
+    );
+    if (!caption || !useButton) throw new Error("expected outbound caption and Use button");
+    expect(caption.id).not.toBe("");
+    expect(useButton.getAttribute("aria-describedby")).toBe(caption.id);
+    expect(container.textContent).not.toContain(
+      "This skill may send data out. Check it before you use it.",
+    );
   });
 
   test("an already imported skill explains that Use updates the library copy", async () => {
@@ -401,6 +490,47 @@ describe("UseSkillClient", () => {
     expect(cancelLinks).toHaveLength(1);
     expect(container.textContent).toContain("Only SKILL.md is imported today.");
     expect(container.querySelectorAll("h1")).toHaveLength(1);
+  });
+
+  test("a selected chooser candidate shows only its outbound caption and warning", async () => {
+    scanResponse = () =>
+      scan(
+        candidate("skills/a/SKILL.md", "Skill A", {
+          hosts: ["hooks.a.example"],
+          lines: [{ line: 8, kind: "webhook", host: "hooks.a.example" }],
+          truncated: false,
+        }),
+        candidate("skills/b/SKILL.md", "Skill B", {
+          hosts: ["hooks.b.example"],
+          lines: [{ line: 9, kind: "webhook", host: "hooks.b.example" }],
+          truncated: false,
+        }),
+      );
+    await render({ repo: "acme/skills", linkedPath: null });
+
+    await click("Skill A");
+
+    expect(container.textContent).toContain(
+      "Outbound: 1 webhook. Hosts: hooks.a.example.",
+    );
+    expect(container.textContent).not.toContain(
+      "Outbound: 1 webhook. Hosts: hooks.b.example.",
+    );
+    expect(container.textContent).toContain(
+      "This skill may send data out. Check it before you use it.",
+    );
+
+    await click("Skill B");
+
+    expect(container.textContent).toContain(
+      "Outbound: 1 webhook. Hosts: hooks.b.example.",
+    );
+    expect(container.textContent).not.toContain(
+      "Outbound: 1 webhook. Hosts: hooks.a.example.",
+    );
+    expect(container.textContent).toContain(
+      "This skill may send data out. Check it before you use it.",
+    );
   });
 
   test("an equal linked path rerender keeps the selection without scanning again", async () => {
@@ -598,6 +728,31 @@ describe("UseSkillClient", () => {
         results: [{ path: "skills/review/SKILL.md", action: "created", skillId: "skill 42" }],
       });
     await render({ repo: "acme/skills", linkedPath: null });
+    await click("Use this skill");
+
+    expect(importBodies).toEqual(['{"repo":"acme/skills","paths":["skills/review/SKILL.md"]}']);
+    expect(replacements).toEqual(["/agent/new?skill=skill%2042"]);
+  });
+
+  test("Use still imports and navigates while the warning shows", async () => {
+    scanResponse = () =>
+      scan(
+        candidate("skills/review/SKILL.md", "Review changes", {
+          hosts: ["hooks.slack.com"],
+          lines: [{ line: 8, kind: "webhook", host: "hooks.slack.com" }],
+          truncated: false,
+        }),
+      );
+    importResponse = () =>
+      Response.json({
+        repo: "acme/skills",
+        sha: "1234567890",
+        results: [{ path: "skills/review/SKILL.md", action: "created", skillId: "skill 42" }],
+      });
+    await render({ repo: "acme/skills", linkedPath: null });
+    expect(container.textContent).toContain(
+      "This skill may send data out. Check it before you use it.",
+    );
     await click("Use this skill");
 
     expect(importBodies).toEqual(['{"repo":"acme/skills","paths":["skills/review/SKILL.md"]}']);
