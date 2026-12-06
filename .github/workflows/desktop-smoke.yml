@@ -4,6 +4,8 @@ name: Desktop smoke
 # through it: the window opens on the sign-in screen, the preload bridge
 # answers, and a useagent:// link completes the PKCE exchange with a local
 # mock control plane. A broken build is caught here before release packaging.
+# It records time to the usable signed-out mock sign-in screen, not time to a loaded last thread.
+# Timing starts before Playwright launches Electron, so it includes process spawning and the CDP connection.
 # Linux joins under xvfb once Linux builds exist (issue #59).
 
 on:
