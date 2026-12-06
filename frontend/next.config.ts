@@ -22,6 +22,14 @@ function resolveDistDir(phase: string): string {
   return resolveBuildDist(phase === PHASE_PRODUCTION_BUILD || phase === PHASE_PRODUCTION_SERVER);
 }
 
+/** How long the /api rewrite waits on a backend response that sends nothing before it
+ *  answers a bare 500 (Next's default is 30 s). The backend holds a silent request for up
+ *  to 255 s (Bun's maximum idle timeout, backend/src/index.ts) and its slowest routes,
+ *  the skill scan and import, answer by 240 s, so just above 255 s the backend always
+ *  answers or closes first. Production sends /api from the edge straight to the
+ *  backend; this rewrite serves dev, local preview and a self-hosted `next start`. */
+const API_PROXY_TIMEOUT_MS = 260_000;
+
 export default function nextConfig(phase: string): NextConfig {
   return {
     output: "standalone",
@@ -54,6 +62,7 @@ export default function nextConfig(phase: string): NextConfig {
     // actually referenced.
     experimental: {
       optimizePackageImports: ["@remixicon/react", "react-aria-components"],
+      proxyTimeout: API_PROXY_TIMEOUT_MS,
     },
     generateBuildId: async () => process.env.NEXT_PUBLIC_USEAGENT_RELEASE_COMMIT || null,
     // We maintain AGENTS.md by hand — stop Next 16 from regenerating it.
