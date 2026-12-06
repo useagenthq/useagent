@@ -34,6 +34,18 @@ function encodeMarkdownUrlValue(value: string): string {
   );
 }
 
+// `new URL()` keeps characters such as `"` and `)` in a host, and either would end the
+// HTML attribute or the Markdown link early, so a host is letters, digits, dots and hyphens.
+const HOST_NAME = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/;
+
+function escapeHtmlAttribute(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}
+
 function normalizedOrigin(input: string): string | null {
   if (!input.trim()) return DEFAULT_USEAGENT_ORIGIN;
   let url: URL;
@@ -48,7 +60,8 @@ function normalizedOrigin(input: string): string | null {
     url.password ||
     url.pathname !== "/" ||
     url.search ||
-    url.hash
+    url.hash ||
+    !HOST_NAME.test(url.hostname)
   ) {
     return null;
   }
@@ -67,8 +80,7 @@ export function generateUseInUseAgentBadge(
 
   const link = `${origin}/use?skill=${encodeMarkdownUrlValue(skillUrl)}`;
   const markdown = `[![Use in UseAgent](${USE_BADGE_IMAGE_URL})](${link})`;
-  // Escape ampersands defensively because this value is placed in an HTML attribute.
-  const htmlLink = link.replaceAll("&", "&amp;");
+  const htmlLink = escapeHtmlAttribute(link);
   const html = `<a href="${htmlLink}"><img src="${USE_BADGE_IMAGE_URL}" alt="Use in UseAgent"></a>`;
   return { ok: true, skillUrl, link, markdown, html };
 }

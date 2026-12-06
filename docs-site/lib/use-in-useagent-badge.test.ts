@@ -164,6 +164,13 @@ describe("generateUseInUseAgentBadge", () => {
     );
   });
 
+  test("keeps a port and a punycode host", () => {
+    const result = generateUseInUseAgentBadge("owner/repo", "https://xn--bcher-kva.example:8443");
+    expect(result.ok && result.link).toBe(
+      "https://xn--bcher-kva.example:8443/use?skill=https%3A%2F%2Fgithub.com%2Fowner%2Frepo",
+    );
+  });
+
   test("normalizes the origin host and accepts http", () => {
     const result = generateUseInUseAgentBadge("owner/repo", "http://Agents.Example.COM/");
     expect(result.ok && result.link).toBe(
@@ -178,6 +185,10 @@ describe("generateUseInUseAgentBadge", () => {
     "https://agents.example.com/#badge",
     "ftp://agents.example.com/",
     "not a URL",
+    'https://x"onclick="alert(1)"',
+    "https://app.useagent.org)",
+    "https://agents_example.com/",
+    "http://[::1]:3000/",
   ]) {
     test(`rejects invalid origin ${origin}`, () => {
       expect(generateUseInUseAgentBadge("owner/repo", origin)).toEqual({
