@@ -1,7 +1,7 @@
 "use client";
 
 import { RiGithubLine } from "@remixicon/react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { type PickerGroup, SearchablePicker } from "@/app/(workspace)/agent/new/searchable-picker";
 import { Chip, type ChipProps } from "@/components/base/badges/chip";
@@ -131,6 +131,8 @@ export function GithubImportSection({
   const [importErrorStatus, setImportErrorStatus] = useState<number | null>(null);
   const [importErrorMessage, setImportErrorMessage] = useState("");
   const [outcomes, setOutcomes] = useState<Record<string, SkillImportOutcome>>({});
+  const selectedOutboundWarningId = useId();
+  const outboundCaptionIdPrefix = useId();
   const currentRepo = useRef("");
   const repoGeneration = useRef(0);
   const scanGeneration = useRef(0);
@@ -184,6 +186,10 @@ export function GithubImportSection({
       ).length ?? 0,
     [scan, selected],
   );
+  const selectedOutboundWarning =
+    selectedOutboundCount > 0
+      ? `${selectedOutboundCount} selected ${selectedOutboundCount === 1 ? "skill" : "skills"} may send data out. Check ${selectedOutboundCount === 1 ? "it" : "them"} before importing.`
+      : "";
 
   const selectRepo = (next: string) => {
     repoGeneration.current += 1;
@@ -372,13 +378,25 @@ export function GithubImportSection({
       {scan && scan.candidates.length > 0 && (
         <div className="mt-4">
           <ul className="divide-y divide-separator-border overflow-hidden rounded-2xl border border-border-button-default bg-background-primary-default shadow-xs">
-            {scan.candidates.map((candidate) => {
+            {scan.candidates.map((candidate, index) => {
               const outcome = outcomes[candidate.path];
               const outbound = formatOutbound(candidate.outbound);
+              const outboundCaptionId = outbound
+                ? `${outboundCaptionIdPrefix}-${index}`
+                : undefined;
+              const describedBy = [
+                outboundCaptionId,
+                selected.has(candidate.path) && sendsDataOut(candidate.outbound)
+                  ? selectedOutboundWarningId
+                  : undefined,
+              ]
+                .filter((id): id is string => id !== undefined)
+                .join(" ");
               return (
                 <li key={candidate.path} className="flex items-center gap-3 px-4 py-3">
                   <Checkbox
                     aria-label={`Import ${candidate.name}`}
+                    aria-describedby={describedBy || undefined}
                     isSelected={selected.has(candidate.path)}
                     isDisabled={importing}
                     onChange={(next) => toggle(candidate.path, next)}
@@ -392,6 +410,7 @@ export function GithubImportSection({
                     </p>
                     {outbound && (
                       <p
+                        id={outboundCaptionId}
                         className={cx(
                           "mt-0.5 break-words text-caption-1-regular",
                           sendsDataOut(candidate.outbound)
@@ -429,37 +448,44 @@ export function GithubImportSection({
               {scan.truncated && "The repository listing was truncated; this list may be incomplete."}
             </p>
           )}
+        </div>
+      )}
 
-          {selectedOutboundCount > 0 && (
-            <p className="mt-2 text-caption-1-regular text-status-yellow-text">
-              {selectedOutboundCount} selected {selectedOutboundCount === 1 ? "skill" : "skills"}{" "}
-              may send data out. Check {selectedOutboundCount === 1 ? "it" : "them"} before
-              importing.
+      <p
+        id={selectedOutboundWarningId}
+        role="status"
+        className={
+          selectedOutboundWarning
+            ? "mt-2 text-caption-1-regular text-status-yellow-text"
+            : undefined
+        }
+      >
+        {selectedOutboundWarning}
+      </p>
+
+      {scan && scan.candidates.length > 0 && (
+        <div className="mt-3 flex items-center gap-3">
+          <Button
+            aria-describedby={selectedOutboundWarning ? selectedOutboundWarningId : undefined}
+            variant="primary"
+            size="small"
+            disabled={selected.size === 0 || importing}
+            onClick={onImport}
+          >
+            {importing && activeImportRepo === repo
+              ? "Importing..."
+              : `Import selected${selected.size > 0 ? ` (${selected.size})` : ""}`}
+          </Button>
+          {importErrorStatus !== null && (
+            <p className="text-caption-1-regular text-text-error-primary">
+              {importErrorStatus === 429
+                ? importErrorMessage || "GitHub rate limit was reached. Try again later."
+                : importErrorStatus === 413
+                  ? importErrorMessage ||
+                    "Too much to import at once. Select fewer skills and try again."
+                  : "Could not import the selected skills. Try again in a moment."}
             </p>
           )}
-
-          <div className="mt-3 flex items-center gap-3">
-            <Button
-              variant="primary"
-              size="small"
-              disabled={selected.size === 0 || importing}
-              onClick={onImport}
-            >
-              {importing && activeImportRepo === repo
-                ? "Importing..."
-                : `Import selected${selected.size > 0 ? ` (${selected.size})` : ""}`}
-            </Button>
-            {importErrorStatus !== null && (
-              <p className="text-caption-1-regular text-text-error-primary">
-                {importErrorStatus === 429
-                  ? importErrorMessage || "GitHub rate limit was reached. Try again later."
-                  : importErrorStatus === 413
-                    ? importErrorMessage ||
-                      "Too much to import at once. Select fewer skills and try again."
-                    : "Could not import the selected skills. Try again in a moment."}
-              </p>
-            )}
-          </div>
         </div>
       )}
     </section>

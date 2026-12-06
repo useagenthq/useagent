@@ -62,13 +62,14 @@ function candidate(
     lines: { line: number; kind: "url" | "command" | "webhook"; host: string | null }[];
     truncated: boolean;
   },
+  alreadyImported = false,
 ) {
   return {
     path,
     name,
     description: `${name} description.`,
     sizeBytes: 120,
-    alreadyImported: false,
+    alreadyImported,
     ...(outbound ? { outbound } : {}),
   };
 }
@@ -77,6 +78,22 @@ function checkbox(name: string): HTMLElement {
   const match = container?.querySelector<HTMLElement>(`[aria-label="Import ${name}"]`);
   if (!match) throw new Error(`no checkbox for ${name}`);
   return match;
+}
+
+function checkboxInput(name: string): HTMLInputElement {
+  const match = container?.querySelector<HTMLInputElement>(
+    `input[type="checkbox"][aria-label="Import ${name}"]`,
+  );
+  if (!match) throw new Error(`no checkbox input for ${name}`);
+  return match;
+}
+
+function describedByIds(element: Element): string[] {
+  return element.getAttribute("aria-describedby")?.split(/\s+/).filter(Boolean) ?? [];
+}
+
+function featureDescribedByIds(element: Element, featureIds: string[]): string[] {
+  return describedByIds(element).filter((id) => featureIds.includes(id));
 }
 
 function exactText(text: string): HTMLElement | undefined {
@@ -350,5 +367,95 @@ describe("GithubImportSection outbound warnings", () => {
     expect(importRequests).toEqual([
       '{"repo":"acme/skills","paths":["skills/link/SKILL.md","skills/webhook/SKILL.md"]}',
     ]);
+  });
+
+  test("announces a pre-selected new risky skill through the existing status node", async () => {
+    const status = container?.querySelector<HTMLElement>('[role="status"]');
+    if (!status) throw new Error("selected outbound status not found before scan");
+    expect(status.textContent).toBe("");
+
+    candidates = [
+      candidate("skills/webhook/SKILL.md", "Webhook skill", {
+        hosts: ["hooks.example"],
+        lines: [{ line: 2, kind: "webhook", host: "hooks.example" }],
+        truncated: false,
+      }),
+    ];
+    await scanRepository();
+
+    expect(container?.querySelector('[role="status"]')).toBe(status);
+    expect(status.textContent).toBe(
+      "1 selected skill may send data out. Check it before importing.",
+    );
+    expect(status.className).toContain("text-status-yellow-text");
+    expect(status.nextElementSibling?.contains(button("Import selected (1)"))).toBe(true);
+  });
+
+  test("announces selected risks and describes the affected controls", async () => {
+    candidates = [
+      candidate(
+        "skills/webhook/SKILL.md",
+        "Webhook skill",
+        {
+          hosts: ["hooks.example"],
+          lines: [{ line: 2, kind: "webhook", host: "hooks.example" }],
+          truncated: false,
+        },
+        true,
+      ),
+      candidate("skills/link/SKILL.md", "Link skill", {
+        hosts: ["docs.example"],
+        lines: [{ line: 2, kind: "url", host: "docs.example" }],
+        truncated: false,
+      }),
+      candidate("skills/plain/SKILL.md", "Plain skill", undefined, true),
+    ];
+    await scanRepository();
+
+    const status = container?.querySelector<HTMLElement>('[role="status"]');
+    if (!status) throw new Error("selected outbound status not found");
+    const webhookCaption = exactText("Outbound: 1 webhook. Hosts: hooks.example.");
+    const linkCaption = exactText("Outbound: 1 link. Hosts: docs.example.");
+    if (!webhookCaption || !linkCaption) throw new Error("outbound caption not found");
+    const featureIds = [webhookCaption.id, linkCaption.id, status.id];
+    expect(status.textContent).toBe("");
+    expect(describedByIds(button("Import selected (1)")).includes(status.id)).toBe(false);
+    expect(featureDescribedByIds(checkboxInput("Webhook skill"), featureIds)).toEqual([
+      webhookCaption.id,
+    ]);
+    expect(featureDescribedByIds(checkboxInput("Link skill"), featureIds)).toEqual([
+      linkCaption.id,
+    ]);
+    expect(featureDescribedByIds(checkboxInput("Plain skill"), featureIds)).toEqual([]);
+
+    await click(checkbox("Webhook skill"));
+
+    const warning = "1 selected skill may send data out. Check it before importing.";
+    expect(container?.querySelector('[role="status"]')).toBe(status);
+    expect(status.textContent).toBe(warning);
+    expect(status.className).toContain("text-status-yellow-text");
+    expect(status.id).not.toBe("");
+    expect(button("Import selected (2)").getAttribute("aria-describedby")).toBe(status.id);
+    expect(featureDescribedByIds(checkboxInput("Webhook skill"), featureIds)).toEqual([
+      webhookCaption.id,
+      status.id,
+    ]);
+    expect(featureDescribedByIds(checkboxInput("Link skill"), featureIds)).toEqual([
+      linkCaption.id,
+    ]);
+    expect(featureDescribedByIds(checkboxInput("Plain skill"), featureIds)).toEqual([]);
+
+    await click(checkbox("Webhook skill"));
+
+    expect(container?.querySelector('[role="status"]')).toBe(status);
+    expect(status.textContent).toBe("");
+    expect(describedByIds(button("Import selected (1)")).includes(status.id)).toBe(false);
+    expect(featureDescribedByIds(checkboxInput("Webhook skill"), featureIds)).toEqual([
+      webhookCaption.id,
+    ]);
+    expect(featureDescribedByIds(checkboxInput("Link skill"), featureIds)).toEqual([
+      linkCaption.id,
+    ]);
+    expect(featureDescribedByIds(checkboxInput("Plain skill"), featureIds)).toEqual([]);
   });
 });
