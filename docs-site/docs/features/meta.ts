@@ -8,6 +8,7 @@ export default defineMeta({
     "index",
     "agent-contract",
     "trust-and-control",
+    "safe-operations",
     "reliability",
     "engines",
     "workspace",
