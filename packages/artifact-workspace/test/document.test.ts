@@ -93,6 +93,69 @@ describe("themed-document validation (fails closed)", () => {
     expect(normalizeDocumentTheme(gradient)).toEqual(gradient);
   });
 
+  test("rejects a protocol-relative document background", () => {
+    expect(normalizeDocumentTheme({
+      ...CUSTOM_THEME,
+      background: { type: "image", url: "//host/x.png" },
+    })).toBeNull();
+  });
+
+  test("rejects a backslash protocol-relative document background", () => {
+    expect(normalizeDocumentTheme({
+      ...CUSTOM_THEME,
+      background: { type: "image", url: "/\\host/x.png" },
+    })).toBeNull();
+  });
+
+  test("rejects a tab that becomes a protocol-relative document background", () => {
+    expect(normalizeDocumentTheme({
+      ...CUSTOM_THEME,
+      background: { type: "image", url: "/\t/host/x.png" },
+    })).toBeNull();
+  });
+
+  test("rejects CSS string breakout in a document background", () => {
+    expect(normalizeDocumentTheme({
+      ...CUSTOM_THEME,
+      background: { type: "image", url: "/x.png\"), url(\"//evil.example/y.png" },
+    })).toBeNull();
+  });
+
+  test("rejects a backslash later in a document background path", () => {
+    expect(normalizeDocumentTheme({
+      ...CUSTOM_THEME,
+      background: { type: "image", url: "/api/artifacts/x\\y.png" },
+    })).toBeNull();
+  });
+
+  test("rejects a raw space in a document background path", () => {
+    expect(normalizeDocumentTheme({
+      ...CUSTOM_THEME,
+      background: { type: "image", url: "/api/artifacts/a b.png" },
+    })).toBeNull();
+  });
+
+  test("keeps a same-origin document background", () => {
+    expect(normalizeDocumentTheme({
+      ...CUSTOM_THEME,
+      background: { type: "image", url: "/api/artifacts/x.png" },
+    })?.background).toEqual({ type: "image", url: "/api/artifacts/x.png" });
+  });
+
+  test("keeps a percent-encoded same-origin document background", () => {
+    expect(normalizeDocumentTheme({
+      ...CUSTOM_THEME,
+      background: { type: "image", url: "/api/artifacts/a%20b.png" },
+    })?.background).toEqual({ type: "image", url: "/api/artifacts/a%20b.png" });
+  });
+
+  test("keeps an HTTPS document background", () => {
+    expect(normalizeDocumentTheme({
+      ...CUSTOM_THEME,
+      background: { type: "image", url: "https://cdn.example/x.png" },
+    })?.background).toEqual({ type: "image", url: "https://cdn.example/x.png" });
+  });
+
   test("the presets are the shared deck presets and are valid document themes", () => {
     expect(DOCUMENT_THEME_PRESETS.length).toBeGreaterThan(0);
     for (const preset of DOCUMENT_THEME_PRESETS) {

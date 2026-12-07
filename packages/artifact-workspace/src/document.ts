@@ -10,6 +10,7 @@
 // documents keep the separate `{ text }` state (no theme) and are preserved by
 // `coerceDocumentState` untouched.
 
+import { isSafeArtifactAssetUrl } from "./asset-url";
 import {
   DOCUMENT_SCHEMA_VERSION,
   type DeckBackground,
@@ -45,15 +46,6 @@ function safeDocumentHtml(value: unknown): string | null {
   return normalizeArtifactRichHtml(value);
 }
 
-/** An image/background URL is safe when it is a same-origin relative path or an
- * https URL; everything else (javascript:, data:, http:) fails closed. Mirrors the
- * deck's `safeAssetUrl` (backgrounds share the same union). */
-function safeAssetUrl(value: unknown): value is string {
-  if (typeof value !== "string" || value.length === 0 || value.length > 4096) return false;
-  if (CONTROL_CHARS.test(value)) return false;
-  return value.startsWith("/") || value.startsWith("https://");
-}
-
 function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
   return typeof value === "number" && Number.isFinite(value)
     ? Math.min(max, Math.max(min, value))
@@ -87,7 +79,7 @@ function normalizeBackground(value: unknown): DeckBackground | null {
     return { type: "gradient", from: item.from, to: item.to, angle };
   }
   if (item.type === "image") {
-    return safeAssetUrl(item.url) ? { type: "image", url: item.url } : null;
+    return isSafeArtifactAssetUrl(item.url) ? { type: "image", url: item.url } : null;
   }
   return null;
 }
