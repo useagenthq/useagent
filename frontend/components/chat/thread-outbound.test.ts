@@ -1,4 +1,7 @@
 import { describe, expect, spyOn, test } from "bun:test";
+// The backend's own redactor (it imports nothing), so a test can feed the
+// extractor exactly what a stored command holds after redaction.
+import { createSecretRedactor } from "../../../backend/src/secrets/redact";
 import { threadOutbound } from "./thread-outbound";
 import type { ApiStep } from "./types";
 
@@ -891,18 +894,15 @@ describe("threadOutbound", () => {
     ).toEqual({ hosts: [], truncated: false });
   });
 
-  test("reads the host after the last @ and never the userinfo before it", () => {
+  test("reads the host after a clean userinfo and its single @", () => {
     const commands = [
       'curl "https://alice.secret,token@api.example.com/path"',
       'curl "https://alice.secret;token@api.example.com/path"',
       'curl "https://alice.secret&token@api.example.com/path"',
-      'curl "https://alice.secret|token@api.example.com/path"',
       'curl "https://alice.secret(token)@api.example.com/path"',
-      'curl "https://alice.secret token@api.example.com/path"',
       "curl 'https://alice.secret:12345,token@api.example.com:8443/path'",
-      "curl https://alice.secret\\;token@api.example.com/path",
-      "curl 'https://alice.secret'@api.example.com/path",
-      `curl 'https://alice.secret:'"$TOKEN"'@api.example.com/path'`,
+      "curl https://alice.secret:$TOKEN@api.example.com/path",
+      `node -e 'fetch("https://alice.secret@api.example.com/path")'`,
     ];
 
     expect(
@@ -912,16 +912,98 @@ describe("threadOutbound", () => {
         ),
       ),
     ).toEqual({
-      hosts: [{ host: "api.example.com", count: 10 }],
+      hosts: [{ host: "api.example.com", count: 7 }],
       truncated: false,
     });
   });
 
-  test("leaves out a host when what follows it may be more host or userinfo", () => {
+  test("drops an authority that a quote of any kind joins to more text", () => {
+    const commands = [
+      'curl "https://alice.secret"suffix@api.example.com/path',
+      'curl "https://private.account"<redacted>.example.com/path',
+      "curl 'https://alice.secret'suffix@api.example.com/path",
+      "curl `echo https://alice.secret`suffix@api.example.com/path",
+      "node -e 'fetch(`https://alice.secret`+`@api.example.com/path`)'",
+      'curl "https://alice.secret"@api.example.com/path',
+      "curl 'https://alice.secret'@api.example.com/path",
+      'curl https://alice.secret"suffix"@api.example.com/path',
+      `curl 'https://alice.secret:'"$TOKEN"'@api.example.com/path'`,
+    ];
+
+    expect(
+      collect(
+        commands.map((command, index) =>
+          step(`joined-${index}`, { tool: "bash", input: { command } }),
+        ),
+      ),
+    ).toEqual({ hosts: [], truncated: false });
+  });
+
+  test("drops an authority that a quoted space or later code may continue", () => {
+    const commands = [
+      'curl "https://alice.secret token@api.example.com/path"',
+      "curl -d 'u=https://alice.secret token@api.example.com'",
+      "cat <<EOF\nDon't forget\nEOF\ncurl -d 'u=https://alice.secret token@api.example.com'",
+      "echo it's; curl -d 'u=https://alice.secret token@api.example.com'",
+      `node -e 'fetch("https://alice.secret" + ":pw@api.example.com/x")'`,
+      `python3 -c 'requests.get("https://alice.secret:" + pw + "@api.example.com")'`,
+      `python3 -c 'print(requests.get("https://alice.secret").status_code)'`,
+    ];
+
+    expect(
+      collect(
+        commands.map((command, index) =>
+          step(`continued-${index}`, { tool: "bash", input: { command } }),
+        ),
+      ),
+    ).toEqual({ hosts: [], truncated: false });
+  });
+
+  test("drops an authority with an escaped or encoded @ or colon, or a second @", () => {
+    const commands = [
+      `node -e 'fetch("https://alice.secret\\x40api.example.com/path")'`,
+      `node -e 'fetch("https://alice.secret\\u0040api.example.com/path")'`,
+      `python3 -c 'urlopen("https://alice.secret\\x3apw\\x40api.example.com/")'`,
+      `node -e 'fetch("https://alice.secret\\u003apw@api.example.com/path")'`,
+      "curl https://alice.secret\\@api.example.com/path",
+      "curl https://alice.secret\\;token@api.example.com/path",
+      "curl https://alice.secret&#64;api.example.com/path",
+      "curl https://alice.secret&#x40;api.example.com/path",
+      "curl https://alice.secret&commat;api.example.com/path",
+      "curl https://alice.secret＠api.example.com/path",
+      "curl https://alice.secret:pw@corp@api.example.com/path",
+    ];
+
+    expect(
+      collect(
+        commands.map((command, index) =>
+          step(`escaped-${index}`, { tool: "bash", input: { command } }),
+        ),
+      ),
+    ).toEqual({ hosts: [], truncated: false });
+  });
+
+  test("drops percent-encoded userinfo", () => {
+    const commands = [
+      "curl https://alice.secret%40corp:pw@api.example.com/path",
+      "curl https://alice.secret%3Apw%40api.example.com/path",
+      'curl "https://alice.secret%2540api.example.com/"',
+      "curl https://alice.secret:p%40ss@api.example.com/path",
+    ];
+
+    expect(
+      collect(
+        commands.map((command, index) =>
+          step(`percent-${index}`, { tool: "bash", input: { command } }),
+        ),
+      ),
+    ).toEqual({ hosts: [], truncated: false });
+  });
+
+  test("drops an authority holding a redaction marker or a length cut", () => {
     // Stored shapes: the secret redactor writes <redacted> over a secret inside a
-    // host, or over a key:value or key=value that runs through the "@" and the
-    // host; a long tool input is cut with an ellipsis. An empty port before a
-    // closing quote can be userinfo the code joins on later.
+    // host or userinfo, or over a key:value or key=value that runs through the
+    // "@" and the host; a long tool input is cut with an ellipsis.
     const commands = [
       'curl "https://private.account<redacted>.example.com/path"',
       'curl "https://alice.secret:<redacted>"',
@@ -929,7 +1011,8 @@ describe("threadOutbound", () => {
       'curl "https://alice.secret,token=<redacted>"',
       "curl https://api.example.com<redacted>/path",
       `curl "https://alice.secret"':token=<redacted>'`,
-      `python3 -c 'requests.get("https://alice.secret:" + pw + "@api.example.com")'`,
+      "curl https://alice:<redacted>@api.github.com/x",
+      "curl https://<redacted>@api.github.com/x",
       "curl -sS https://api.github.co…",
       'curl "https://alice.secret;token=abcd…',
     ];
@@ -947,22 +1030,37 @@ describe("threadOutbound", () => {
     ).toEqual({ hosts: [], truncated: false });
   });
 
-  test("keeps a host whose userinfo alone was redacted", () => {
-    expect(
-      collect([
-        step("redacted-password", {
-          tool: "bash",
-          input: { command: "curl https://alice:<redacted>@api.github.com/x" },
-        }),
-        step("redacted-user", {
-          tool: "bash",
-          input: { command: "curl https://<redacted>@api.github.com/x" },
-        }),
-      ]),
-    ).toEqual({
-      hosts: [{ host: "api.github.com", count: 2 }],
-      truncated: false,
-    });
+  test("never shows userinfo from what the secret redactor stores", () => {
+    const redactor = createSecretRedactor(["hunter2pass", "account-7f3a9c"]);
+    const urls = [
+      "https://alice.ops:hunter2pass@api.example.com/path",
+      "https://alice.secret:hunter2pass@api.example.com/path",
+      "https://token:abcd1234@api.example.com/path",
+      "https://alice.ops;token=abcd1234@api.example.com/path",
+      "https://alice.ops,password=abcd1234@api.example.com/path",
+      "https://x-access-token:ghp_0123456789abcdefghijABCDEFG@api.example.com/org/repo.git",
+      "https://ghp_0123456789abcdefghijABCDEFG@api.example.com/org/repo",
+      "https://alice.ops:sk-abc123DEF456ghi789JKL@api.example.com/v1",
+      "https://AKIAIOSFODNN7EXAMPLE:hunter2pass@api.example.com/bucket",
+      "https://alice.ops:eyJhbGciOiJIUzI1NiJ9.eyJydW5JZCI6InIxIn0.signaturebytes@api.example.com/x",
+      "https://alice.ops:v1.header.payload@api.example.com/x",
+      "https://private.account-7f3a9c.example.com/path",
+      "https://alice.ops@private.account-7f3a9c.example.com/path",
+      // Nothing here for the redactor to find: the host must still show.
+      "https://alice.ops:plainpass@api.example.com/path",
+    ];
+    const steps = urls.flatMap((url, index) => [
+      ...[`curl ${url}`, `curl "${url}"`, `curl '${url}'`, `node -e 'fetch("${url}")'`].map(
+        (command, form) =>
+          step(`redactor-${index}-${form}`, {
+            tool: "bash",
+            input: { command: redactor.text(command) },
+          }),
+      ),
+      step(`redactor-${index}-fetch`, { tool: "webfetch", input: { url: redactor.text(url) } }),
+    ]);
+
+    expect(collect(steps).hosts.map((entry) => entry.host)).toEqual(["api.example.com"]);
   });
 
   test("reads IDN, uppercase, ported, IPv6, quoted and repeated hosts", () => {
@@ -991,15 +1089,11 @@ describe("threadOutbound", () => {
         }),
         step("quoted-origin", {
           tool: "bash",
-          input: {
-            command: `python3 -c 'print(requests.get("https://quoted.example.com").status_code)'`,
-          },
+          input: { command: `node -e 'fetch("https://quoted.example.com")'` },
         }),
-        step("escaped-quote-origin", {
+        step("shell-quoted-origin", {
           tool: "bash",
-          input: {
-            command: `python3 -c "print(requests.get(\\"https://quoted.example.com\\").ok)"`,
-          },
+          input: { command: 'curl -sI "https://quoted.example.com" -o /dev/null' },
         }),
         step("repeated", {
           tool: "bash",
@@ -1021,7 +1115,7 @@ describe("threadOutbound", () => {
     });
   });
 
-  test("ends a quoted URL at its closing quote when JSON or code goes on after it", () => {
+  test("drops a quoted URL when JSON or code goes on after its closing quote", () => {
     expect(
       collect([
         step("json-body", {
@@ -1036,11 +1130,17 @@ describe("threadOutbound", () => {
             command: `node -e 'fetch("https://hooks.example.com",{headers:{from:"jane@corp.example.org"}})'`,
           },
         }),
+        step("json-last-field", {
+          tool: "bash",
+          input: {
+            command: `curl -d '{"callback":"https://hooks.example.com"}' https://api.example.com/x`,
+          },
+        }),
       ]),
     ).toEqual({
       hosts: [
-        { host: "hooks.example.com", count: 2 },
-        { host: "api.example.com", count: 1 },
+        { host: "api.example.com", count: 2 },
+        { host: "hooks.example.com", count: 1 },
       ],
       truncated: false,
     });
