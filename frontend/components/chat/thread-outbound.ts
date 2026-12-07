@@ -1,8 +1,10 @@
 // Outside domains named by the tool calls already loaded for a thread. This
 // projection keeps only lowercased hostnames and call counts: URLs, command
-// text, request bodies, paths and queries never enter its result. Inputs are
-// limited to URLs given to web fetch or search tools and http(s) URLs in shell
-// command parts that name a network command. A URL only mentioned by such a
+// text, request bodies, paths, queries and userinfo never enter its result. A
+// command URL whose host a redaction or a length cut may have shortened is left
+// out. Inputs are limited to URLs given to web fetch or search tools and
+// http(s) URLs in shell command parts that name a network command; such a URL
+// is read whole, even past a separator it quotes. A URL only mentioned by such a
 // command part can appear. A heredoc body line that names a network command can
 // therefore appear too. A URL on a heredoc or inline-script line without a
 // network command, and traffic made without a visible URL, are not seen.
@@ -37,8 +39,27 @@ export const MAX_THREAD_OUTBOUND_HOSTS = 50;
 const URL_TOOLS = new Set(["webfetch", "web_fetch", "fetch", "websearch", "web_search"]);
 const NETWORK_COMMAND_RE =
   /\b(?:curl|wget|Invoke-WebRequest|Invoke-RestMethod)\b|\bfetch\s*\(|\burlopen\s*\(|\b(?:requests|httpx)\.(?:get|head|post|put|patch|delete|request)\s*\(|\baxios(?:\.(?:get|head|post|put|patch|delete|request))?\s*\(|\bhttps?\.(?:get|request)\s*\(/iu;
-const HTTP_URL_RE =
-  /https?:\/\/(?:\[[0-9a-f:.]+\]|[^\s"'`<>()\u005b\u005d{},;|&/]+)[^\s"'`<>()\u005b\u005d{},;|&]*/giu;
+const COMMAND_SEGMENT_RE = /[^\n;&|]+/gu;
+const URL_SCHEME_RE = /https?:\/\//giu;
+// An authority runs to the first "/", "?", "#" or whitespace of the whole
+// command, so a quoted "," ";" "&" or "|" in userinfo does not end it early.
+const URL_AUTHORITY_RE = /[^\s/?#]*/uy;
+// A URL that opens a quoted string runs through spaces to its closing quote or
+// a backslash, and past the quote only where another quote, a variable or an
+// "@" splices more onto the same shell word.
+const QUOTED_URL_AUTHORITY_RES = new Map([
+  ['"', /[^"\\/?#]*(?:"(?=["'`$@])[^\s/?#]*)?/uy],
+  ["'", /[^'\\/?#]*(?:'(?=["'`$@])[^\s/?#]*)?/uy],
+  ["`", /[^`\\/?#]*(?:`(?=["'`$@])[^\s/?#]*)?/uy],
+]);
+// What follows the last "@": a host and optional port, then a closing quote or
+// only closing punctuation. Anything else, an empty port included, may be the
+// rest of a cut host or of userinfo.
+const COMMAND_HOST_RE =
+  /^(\[[0-9a-f:.]+\]|[\p{L}\p{M}\p{N}_.-]+)(?::\d+)?(?:["'`]|[()[\]{},;|&>]*$)/iu;
+// The secret redactor's marker and the ellipsis a length cut ends with: what
+// they replaced may be part of the host or the "@" in front of it.
+const CUT_MARKER_RE = /<redacted>|\u2026/u;
 const IPV4_RE = /^(?:\d{1,3}\.){3}\d{1,3}$/u;
 const IPV6_RE = /^\[[0-9a-f:.]+\]$/u;
 const DNS_LABEL_RE = /^[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?$/u;
@@ -232,11 +253,23 @@ function fetchUrl(step: ApiStep, input: Record<string, unknown> | null): string 
 function commandUrls(step: ApiStep): string[] {
   const command = summarizeToolStep(step).command;
   if (!command) return [];
-  return command
-    .replace(/\\\r?\n/gu, " ")
-    .split(/\r?\n|;|&&|\|\||\||&/u)
-    .filter((segment) => NETWORK_COMMAND_RE.test(segment))
-    .flatMap((segment) => [...segment.matchAll(HTTP_URL_RE)].map((match) => match[0]));
+  const text = command.replace(/\\\r?\n/gu, " ");
+  const urls: string[] = [];
+  for (const segment of text.matchAll(COMMAND_SEGMENT_RE)) {
+    if (!NETWORK_COMMAND_RE.test(segment[0])) continue;
+    for (const scheme of segment[0].matchAll(URL_SCHEME_RE)) {
+      // Read the authority from the whole command: it can run past a separator.
+      const start = segment.index + scheme.index;
+      const authorityRe = QUOTED_URL_AUTHORITY_RES.get(text.charAt(start - 1)) ?? URL_AUTHORITY_RE;
+      authorityRe.lastIndex = start + scheme[0].length;
+      const authority = authorityRe.exec(text)?.[0] ?? "";
+      // Userinfo is everything before the last "@"; it is never read.
+      const rest = authority.slice(authority.lastIndexOf("@") + 1);
+      const host = CUT_MARKER_RE.test(rest) ? undefined : COMMAND_HOST_RE.exec(rest)?.[1];
+      if (host) urls.push(`https://${host}`);
+    }
+  }
+  return urls;
 }
 
 interface CachedStepHosts {

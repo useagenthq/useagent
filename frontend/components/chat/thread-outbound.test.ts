@@ -891,6 +891,183 @@ describe("threadOutbound", () => {
     ).toEqual({ hosts: [], truncated: false });
   });
 
+  test("reads the host after the last @ and never the userinfo before it", () => {
+    const commands = [
+      'curl "https://alice.secret,token@api.example.com/path"',
+      'curl "https://alice.secret;token@api.example.com/path"',
+      'curl "https://alice.secret&token@api.example.com/path"',
+      'curl "https://alice.secret|token@api.example.com/path"',
+      'curl "https://alice.secret(token)@api.example.com/path"',
+      'curl "https://alice.secret token@api.example.com/path"',
+      "curl 'https://alice.secret:12345,token@api.example.com:8443/path'",
+      "curl https://alice.secret\\;token@api.example.com/path",
+      "curl 'https://alice.secret'@api.example.com/path",
+      `curl 'https://alice.secret:'"$TOKEN"'@api.example.com/path'`,
+    ];
+
+    expect(
+      collect(
+        commands.map((command, index) =>
+          step(`userinfo-${index}`, { tool: "bash", input: { command } }),
+        ),
+      ),
+    ).toEqual({
+      hosts: [{ host: "api.example.com", count: 10 }],
+      truncated: false,
+    });
+  });
+
+  test("leaves out a host when what follows it may be more host or userinfo", () => {
+    // Stored shapes: the secret redactor writes <redacted> over a secret inside a
+    // host, or over a key:value or key=value that runs through the "@" and the
+    // host; a long tool input is cut with an ellipsis. An empty port before a
+    // closing quote can be userinfo the code joins on later.
+    const commands = [
+      'curl "https://private.account<redacted>.example.com/path"',
+      'curl "https://alice.secret:<redacted>"',
+      'curl "https://alice.secret;token=<redacted>"',
+      'curl "https://alice.secret,token=<redacted>"',
+      "curl https://api.example.com<redacted>/path",
+      `curl "https://alice.secret"':token=<redacted>'`,
+      `python3 -c 'requests.get("https://alice.secret:" + pw + "@api.example.com")'`,
+      "curl -sS https://api.github.co…",
+      'curl "https://alice.secret;token=abcd…',
+    ];
+
+    expect(
+      collect([
+        ...commands.map((command, index) =>
+          step(`cut-${index}`, { tool: "bash", input: { command } }),
+        ),
+        step("cut-fetch", {
+          tool: "webfetch",
+          input: { url: "https://private.account<redacted>.example.com/path" },
+        }),
+      ]),
+    ).toEqual({ hosts: [], truncated: false });
+  });
+
+  test("keeps a host whose userinfo alone was redacted", () => {
+    expect(
+      collect([
+        step("redacted-password", {
+          tool: "bash",
+          input: { command: "curl https://alice:<redacted>@api.github.com/x" },
+        }),
+        step("redacted-user", {
+          tool: "bash",
+          input: { command: "curl https://<redacted>@api.github.com/x" },
+        }),
+      ]),
+    ).toEqual({
+      hosts: [{ host: "api.github.com", count: 2 }],
+      truncated: false,
+    });
+  });
+
+  test("reads IDN, uppercase, ported, IPv6, quoted and repeated hosts", () => {
+    expect(
+      collect([
+        step("idn-command", {
+          tool: "bash",
+          input: { command: "curl https://Bücher.example.org/a" },
+        }),
+        step("idn-fetch", { tool: "webfetch", input: { url: "https://bücher.example.org/b" } }),
+        step("punycode", {
+          tool: "bash",
+          input: { command: "wget https://xn--bcher-kva.example.org" },
+        }),
+        step("ported", {
+          tool: "bash",
+          input: { command: 'curl "HTTPS://API.Example.com:8443/a" http://api.example.com:80/b' },
+        }),
+        step("ported-fetch", {
+          tool: "webfetch",
+          input: { url: "https://api.example.com:8443/c" },
+        }),
+        step("ipv6-port", {
+          tool: "bash",
+          input: { command: "curl https://[2606:4700::1111]:443/dns" },
+        }),
+        step("quoted-origin", {
+          tool: "bash",
+          input: {
+            command: `python3 -c 'print(requests.get("https://quoted.example.com").status_code)'`,
+          },
+        }),
+        step("escaped-quote-origin", {
+          tool: "bash",
+          input: {
+            command: `python3 -c "print(requests.get(\\"https://quoted.example.com\\").ok)"`,
+          },
+        }),
+        step("repeated", {
+          tool: "bash",
+          input: {
+            command:
+              "curl https://dup.example.com/a 'https://DUP.example.com' https://dup.example.com.)",
+          },
+        }),
+      ]),
+    ).toEqual({
+      hosts: [
+        { host: "xn--bcher-kva.example.org", count: 3 },
+        { host: "api.example.com", count: 2 },
+        { host: "quoted.example.com", count: 2 },
+        { host: "[2606:4700::1111]", count: 1 },
+        { host: "dup.example.com", count: 1 },
+      ],
+      truncated: false,
+    });
+  });
+
+  test("ends a quoted URL at its closing quote when JSON or code goes on after it", () => {
+    expect(
+      collect([
+        step("json-body", {
+          tool: "bash",
+          input: {
+            command: `curl -d '{"callback":"https://hooks.example.com","email":"jane@corp.example.org"}' https://api.example.com/x`,
+          },
+        }),
+        step("code-options", {
+          tool: "bash",
+          input: {
+            command: `node -e 'fetch("https://hooks.example.com",{headers:{from:"jane@corp.example.org"}})'`,
+          },
+        }),
+      ]),
+    ).toEqual({
+      hosts: [
+        { host: "hooks.example.com", count: 2 },
+        { host: "api.example.com", count: 1 },
+      ],
+      truncated: false,
+    });
+  });
+
+  test("leaves out local hosts named behind userinfo or in another IPv4 spelling", () => {
+    expect(
+      collect(
+        [
+          'curl "http://admin:p;w@127.0.0.1:8080/"',
+          "curl https://deploy@localhost:3000/health",
+          'curl "http://u,x@10.0.0.5/"',
+          "curl http://0x7f.1/",
+          "curl http://2130706433/",
+        ].map((command, index) => step(`local-${index}`, { tool: "bash", input: { command } })),
+      ),
+    ).toEqual({ hosts: [], truncated: false });
+  });
+
+  test("reads long hostile command text in linear time", () => {
+    const command = `curl ${"https://a".repeat(20_000)} https://${"a.".repeat(100_000)}<redacted> https://[${"0:".repeat(100_000)}`;
+    expect(collect([step("hostile", { tool: "bash", input: { command } })])).toEqual({
+      hosts: [],
+      truncated: false,
+    });
+  });
+
   test("counts a host once per call and across separate calls", () => {
     expect(
       collect([
