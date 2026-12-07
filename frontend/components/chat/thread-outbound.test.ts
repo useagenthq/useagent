@@ -1,7 +1,4 @@
 import { describe, expect, spyOn, test } from "bun:test";
-// The backend's own redactor (it imports nothing), so a test can feed the
-// extractor exactly what a stored command holds after redaction.
-import { createSecretRedactor } from "../../../backend/src/secrets/redact";
 import { threadOutbound } from "./thread-outbound";
 import type { ApiStep } from "./types";
 
@@ -1031,34 +1028,91 @@ describe("threadOutbound", () => {
   });
 
   test("never shows userinfo from what the secret redactor stores", () => {
-    const redactor = createSecretRedactor(["hunter2pass", "account-7f3a9c"]);
-    const urls = [
-      "https://alice.ops:hunter2pass@api.example.com/path",
-      "https://alice.secret:hunter2pass@api.example.com/path",
-      "https://token:abcd1234@api.example.com/path",
-      "https://alice.ops;token=abcd1234@api.example.com/path",
-      "https://alice.ops,password=abcd1234@api.example.com/path",
-      "https://x-access-token:ghp_0123456789abcdefghijABCDEFG@api.example.com/org/repo.git",
-      "https://ghp_0123456789abcdefghijABCDEFG@api.example.com/org/repo",
-      "https://alice.ops:sk-abc123DEF456ghi789JKL@api.example.com/v1",
-      "https://AKIAIOSFODNN7EXAMPLE:hunter2pass@api.example.com/bucket",
-      "https://alice.ops:eyJhbGciOiJIUzI1NiJ9.eyJydW5JZCI6InIxIn0.signaturebytes@api.example.com/x",
-      "https://alice.ops:v1.header.payload@api.example.com/x",
-      "https://private.account-7f3a9c.example.com/path",
-      "https://alice.ops@private.account-7f3a9c.example.com/path",
-      // Nothing here for the redactor to find: the host must still show.
+    // Recorded 2026-12-07 from createSecretRedactor in backend/src/secrets/redact.ts.
+    const storedCommands = [
+      "curl https://alice.ops:<redacted>@api.example.com/path",
+      'curl "https://alice.ops:<redacted>@api.example.com/path"',
+      "curl 'https://alice.ops:<redacted>@api.example.com/path'",
+      `node -e 'fetch("https://alice.ops:<redacted>@api.example.com/path")'`,
+      "curl https://alice.secret:<redacted>",
+      'curl "https://alice.secret:<redacted>"',
+      "curl 'https://alice.secret:<redacted>'",
+      `node -e 'fetch("https://alice.secret:<redacted>")'`,
+      "curl https://token:<redacted>",
+      'curl "https://token:<redacted>"',
+      "curl 'https://token:<redacted>'",
+      `node -e 'fetch("https://token:<redacted>")'`,
+      "curl https://alice.ops;token=<redacted>",
+      'curl "https://alice.ops;token=<redacted>"',
+      "curl 'https://alice.ops;token=<redacted>'",
+      `node -e 'fetch("https://alice.ops;token=<redacted>")'`,
+      "curl https://alice.ops,password=<redacted>",
+      'curl "https://alice.ops,password=<redacted>"',
+      "curl 'https://alice.ops,password=<redacted>'",
+      `node -e 'fetch("https://alice.ops,password=<redacted>")'`,
+      "curl https://x-access-token:<redacted>",
+      'curl "https://x-access-token:<redacted>"',
+      "curl 'https://x-access-token:<redacted>'",
+      `node -e 'fetch("https://x-access-token:<redacted>")'`,
+      "curl https://<redacted>@api.example.com/org/repo",
+      'curl "https://<redacted>@api.example.com/org/repo"',
+      "curl 'https://<redacted>@api.example.com/org/repo'",
+      `node -e 'fetch("https://<redacted>@api.example.com/org/repo")'`,
+      "curl https://alice.ops:<redacted>@api.example.com/v1",
+      'curl "https://alice.ops:<redacted>@api.example.com/v1"',
+      "curl 'https://alice.ops:<redacted>@api.example.com/v1'",
+      `node -e 'fetch("https://alice.ops:<redacted>@api.example.com/v1")'`,
+      "curl https://<redacted>:<redacted>@api.example.com/bucket",
+      'curl "https://<redacted>:<redacted>@api.example.com/bucket"',
+      "curl 'https://<redacted>:<redacted>@api.example.com/bucket'",
+      `node -e 'fetch("https://<redacted>:<redacted>@api.example.com/bucket")'`,
+      "curl https://alice.ops:<redacted>@api.example.com/x",
+      'curl "https://alice.ops:<redacted>@api.example.com/x"',
+      "curl 'https://alice.ops:<redacted>@api.example.com/x'",
+      `node -e 'fetch("https://alice.ops:<redacted>@api.example.com/x")'`,
+      "curl https://alice.ops:<redacted>@api.example.com/x",
+      'curl "https://alice.ops:<redacted>@api.example.com/x"',
+      "curl 'https://alice.ops:<redacted>@api.example.com/x'",
+      `node -e 'fetch("https://alice.ops:<redacted>@api.example.com/x")'`,
+      "curl https://private.<redacted>.example.com/path",
+      'curl "https://private.<redacted>.example.com/path"',
+      "curl 'https://private.<redacted>.example.com/path'",
+      `node -e 'fetch("https://private.<redacted>.example.com/path")'`,
+      "curl https://alice.ops@private.<redacted>.example.com/path",
+      'curl "https://alice.ops@private.<redacted>.example.com/path"',
+      "curl 'https://alice.ops@private.<redacted>.example.com/path'",
+      `node -e 'fetch("https://alice.ops@private.<redacted>.example.com/path")'`,
+      // Nothing to redact here, so this host must show.
+      "curl https://alice.ops:plainpass@api.example.com/path",
+      'curl "https://alice.ops:plainpass@api.example.com/path"',
+      "curl 'https://alice.ops:plainpass@api.example.com/path'",
+      `node -e 'fetch("https://alice.ops:plainpass@api.example.com/path")'`,
+    ];
+    const storedFetchUrls = [
+      "https://alice.ops:<redacted>@api.example.com/path",
+      "https://alice.secret:<redacted>",
+      "https://token:<redacted>",
+      "https://alice.ops;token=<redacted>",
+      "https://alice.ops,password=<redacted>",
+      "https://x-access-token:<redacted>",
+      "https://<redacted>@api.example.com/org/repo",
+      "https://alice.ops:<redacted>@api.example.com/v1",
+      "https://<redacted>:<redacted>@api.example.com/bucket",
+      "https://alice.ops:<redacted>@api.example.com/x",
+      "https://alice.ops:<redacted>@api.example.com/x",
+      "https://private.<redacted>.example.com/path",
+      "https://alice.ops@private.<redacted>.example.com/path",
+      // Nothing to redact here, so this host must show.
       "https://alice.ops:plainpass@api.example.com/path",
     ];
-    const steps = urls.flatMap((url, index) => [
-      ...[`curl ${url}`, `curl "${url}"`, `curl '${url}'`, `node -e 'fetch("${url}")'`].map(
-        (command, form) =>
-          step(`redactor-${index}-${form}`, {
-            tool: "bash",
-            input: { command: redactor.text(command) },
-          }),
+    const steps = [
+      ...storedCommands.map((command, index) =>
+        step(`redactor-command-${index}`, { tool: "bash", input: { command } }),
       ),
-      step(`redactor-${index}-fetch`, { tool: "webfetch", input: { url: redactor.text(url) } }),
-    ]);
+      ...storedFetchUrls.map((url, index) =>
+        step(`redactor-fetch-${index}`, { tool: "webfetch", input: { url } }),
+      ),
+    ];
 
     expect(collect(steps).hosts.map((entry) => entry.host)).toEqual(["api.example.com"]);
   });
