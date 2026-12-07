@@ -49,9 +49,9 @@ long run stays scannable.
 
 ## The side rail
 
-The right side of the session is one rail with seven surfaces. A surface
+The right side of the session is one rail with eight surfaces. A surface
 chooser offers five of them (Browser, Terminal, Files, Diff, Agents); the rail
-also carries Editor and Workspace tabs:
+also carries Editor, Workspace, and Details tabs:
 
 <CardGroup cols={2}>
   <Card title="Browser" icon="monitor">
@@ -85,7 +85,29 @@ also carries Editor and Workspace tabs:
     Bounded workpiece editors for a document, spreadsheet, presentation, or
     PDF, read-only for a produced artifact or live with save and export.
   </Card>
+  <Card title="Details" icon="info">
+    The project and requested model, the latest task plan, loaded usage totals,
+    and outside domains named by the thread's loaded tool calls.
+  </Card>
 </CardGroup>
+
+The Details network list is built from the URL given to a web fetch or web
+search tool, and http(s) URLs in the part of a shell command that names a
+network command such as curl, wget or an HTTP client call. It counts each tool
+call once per domain, even when that call names the same domain more than once,
+and keeps only lowercased hostnames and counts, never URL paths, queries, or
+request bodies. A URL in a part that also names a network command, for example
+`echo curl https://example.com`, can appear. A heredoc body line that itself
+names a network command, such as `curl https://example.com`, can appear too. A
+URL on a heredoc or inline-script line without a network command is not seen.
+Requests made without a URL in the tool call do not appear. The list covers
+only the turns currently loaded on long threads. Local, private, shared,
+reserved, and single-label hosts are left out. IP literals are classified by
+the IANA special-purpose registries' globally reachable column. Addresses
+marked as not globally reachable, IPv4 multicast, and IPv6 outside global
+unicast are left out. More-specific reachable allocations take precedence over
+broader exclusions. IPv4-mapped IPv6 and the well-known NAT64 prefix follow the
+IPv4 classification.
 
 ## Export a thread
 
