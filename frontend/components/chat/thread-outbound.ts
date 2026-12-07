@@ -2,14 +2,16 @@
 // projection keeps only lowercased hostnames and call counts: URLs, command
 // text, request bodies, paths, queries and userinfo never enter its result.
 // Inputs are limited to URLs given to web fetch or search tools and http(s)
-// URLs in shell command parts that name a network command. Such a URL's
-// authority is read whole, past separators and quotes, and the URL is left out
-// rather than guessed at unless the authority is clean: a quote inside it, a
-// backslash, an escape, a second "@", a redaction marker, a length cut or a
-// space a quote may still enclose drops it. A URL only mentioned by a
-// command part can appear. A heredoc body line that names a network command can
-// therefore appear too. A URL on a heredoc or inline-script line without a
-// network command, and traffic made without a visible URL, are not seen.
+// URLs in shell command parts that name a network command. A fetch tool's URL
+// with a username or password is left out. A command URL shows its host only
+// when it is plain and plainly ended, and is otherwise left out rather than
+// guessed at: no userinfo and only printable ASCII without a backslash, an
+// ASCII host or bracketed IPv6 literal with an optional port, then "/", "?" or
+// "#", or, for an unquoted shell argument, a space, tab, newline or the end.
+// A URL only mentioned by a command part can appear. A heredoc body line that
+// names a network command can therefore appear too. A URL on a heredoc or
+// inline-script line without a network command, and traffic made without a
+// visible URL, are not seen.
 // Single-label and reserved DNS names are left out. IP literals follow the
 // IANA special-purpose registries' globally reachable column: entries marked
 // false, IPv4 multicast, and IPv6 outside global unicast are left out.
@@ -44,23 +46,22 @@ const NETWORK_COMMAND_RE =
 const COMMAND_SEGMENT_RE = /[^\n;&|]+/gu;
 const URL_SCHEME_RE = /https?:\/\//giu;
 const QUOTES = new Set(['"', "'", "`"]);
-// The raw authority after "scheme://" runs to the first "/", "?", "#" or
-// whitespace of the whole command, so neither a separator nor a quote ends it.
-// Inside a quoted string a space does not end it either: it runs on to the
-// closing quote, and past that quote to whitespace.
-const PLAIN_AUTHORITY_RE = /[^\s/?#]*/uy;
-const QUOTED_AUTHORITY_RES = new Map([
-  ['"', /[^"/?#]*(?:"[^\s/?#]*)?/uy],
-  ["'", /[^'/?#]*(?:'[^\s/?#]*)?/uy],
-  ["`", /[^`/?#]*(?:`[^\s/?#]*)?/uy],
-]);
-// A clean authority: optional userinfo of RFC 3986 characters without quotes or
-// "%" escapes, one "@", then a host and an optional port. Quotes, backslashes,
-// "<", ">", "%", whitespace, a second "@", the secret redactor's <redacted> and
-// a length cut's ellipsis all fall outside it.
-const CLEAN_AUTHORITY_RE =
-  /^(?:[a-z0-9\-._~!$&()*+,;=:]*@)?(\[[0-9a-f:.]+\]|[\p{L}\p{M}\p{N}_.-]+)(?::\d+)?/iu;
-const CLOSING_PUNCTUATION_RE = /[()[\]{},;|&]/gu;
+// A backslash-newline continuation joins two lines into one shell word. It is
+// kept as a NUL, so a URL it touches holds a character no plain URL has.
+const CONTINUATION_RE = /\\\r?\n/gu;
+const CONTINUATION_MARK = String.fromCharCode(0);
+// A URL token runs to an ASCII space, tab or newline, where the shell splits
+// words, or to a quote that may end its literal. Any other space, Unicode ones
+// included, stays inside the token.
+const URL_TOKEN_RE = /[^ \t\n"'`]*/uy;
+const WORD_ENDS = new Set(["", " ", "\t", "\n"]);
+// Printable ASCII except a backslash.
+const PLAIN_TOKEN_RE = /^[!-[\]-~]*$/u;
+const AUTHORITY_RUN_RE = /^[A-Za-z0-9.:[\]-]*/u;
+// An ASCII host or a bracketed IPv6 literal, then an optional port.
+const PLAIN_AUTHORITY_RE = /^(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::\d{1,5})?$/u;
+// An argv element that is a URL and nothing else.
+const WHOLE_URL_RE = /^https?:\/\/\S*$/iu;
 const IPV4_RE = /^(?:\d{1,3}\.){3}\d{1,3}$/u;
 const IPV6_RE = /^\[[0-9a-f:.]+\]$/u;
 const DNS_LABEL_RE = /^[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?$/u;
@@ -215,6 +216,8 @@ function outsideHostname(value: string): string | null {
   try {
     const url = new URL(value);
     if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+    // No credentials, no host: a URL that carries them is left out whole.
+    if (url.username || url.password) return null;
     const host = url.hostname.toLowerCase().replace(/\.$/u, "");
     const ipv4 = ipv4Octets(host);
     const ipv6 = IPV6_RE.test(host);
@@ -293,43 +296,61 @@ function quoteStateReader(text: string): (offset: number) => QuoteState {
   };
 }
 
-/** The host of a raw authority, or null unless all of it is clean. After the
- *  host and port only a shell word's end may follow: closing punctuation and
- *  every quote open at the URL, closed. Userinfo is never read. */
-function cleanHost(raw: string, wordEnds: boolean, closingQuotes: string): string | null {
-  const clean = CLEAN_AUTHORITY_RE.exec(raw);
-  if (!clean) return null;
-  const rest = raw.slice(clean[0].length);
-  if (!wordEnds) return rest === "" ? clean[1] : null;
-  const quotes = rest.replace(CLOSING_PUNCTUATION_RE, "");
-  return quotes === "" || quotes === closingQuotes ? clean[1] : null;
+/** The authority of a URL token, after its scheme, when it is plain and plainly
+ *  ended: then "/", "?" or "#", or the token's end where that also ends an
+ *  unquoted shell word. A quoted literal that ends at the host may be the start
+ *  of a concatenation, so it needs a path, query or fragment. */
+function plainAuthority(afterScheme: string, endsUnquotedWord: boolean): string | null {
+  const authority = AUTHORITY_RUN_RE.exec(afterScheme)?.[0] ?? "";
+  if (!PLAIN_AUTHORITY_RE.test(authority)) return null;
+  const next = afterScheme.charAt(authority.length);
+  if (next === "/" || next === "?" || next === "#") return authority;
+  return next === "" && endsUnquotedWord ? authority : null;
 }
 
-function commandUrls(step: ApiStep): string[] {
+/** The command as shell text, untrimmed so no space around a URL is lost. An
+ *  argv element that is exactly a URL stays a bare argument; every other
+ *  element is single-quoted, so a URL inside one is read as quoted. */
+function commandText(command: string, raw: unknown): string {
+  if (typeof raw === "string") return raw;
+  if (!Array.isArray(raw)) return command;
+  return raw
+    .filter((part): part is string => typeof part === "string")
+    .map((part) => (WHOLE_URL_RE.test(part) ? part : `'${part.replaceAll("'", "'\\''")}'`))
+    .join(" ");
+}
+
+function commandUrls(
+  step: ApiStep,
+  code: Record<string, unknown> | null,
+  input: Record<string, unknown> | null,
+): string[] {
   const command = summarizeToolStep(step).command;
   if (!command) return [];
-  const text = command.replace(/\\\r?\n/gu, " ");
+  const text = commandText(command, input?.command ?? code?.command).replace(
+    CONTINUATION_RE,
+    CONTINUATION_MARK,
+  );
   const quoteStateAt = quoteStateReader(text);
   const urls: string[] = [];
+  // A URL inside an earlier URL's token is part of that word: skipping it also
+  // keeps the reading linear.
+  let tokenEnd = 0;
   for (const segment of text.matchAll(COMMAND_SEGMENT_RE)) {
     if (!NETWORK_COMMAND_RE.test(segment[0])) continue;
     for (const scheme of segment[0].matchAll(URL_SCHEME_RE)) {
       const start = segment.index + scheme.index;
-      const { open, linePaired } = quoteStateAt(start);
-      // A quote right before the URL opens the URL's own string, the shell
-      // string or a code string inside it; it is trusted only inside one.
+      if (start < tokenEnd) continue;
+      URL_TOKEN_RE.lastIndex = start;
+      const token = URL_TOKEN_RE.exec(text)?.[0] ?? "";
+      tokenEnd = start + token.length;
       const before = text.charAt(start - 1);
-      const urlQuote = open && QUOTES.has(before) ? before : "";
-      const authorityRe = QUOTED_AUTHORITY_RES.get(urlQuote || open) ?? PLAIN_AUTHORITY_RE;
-      authorityRe.lastIndex = start + scheme[0].length;
-      const raw = authorityRe.exec(text)?.[0] ?? "";
-      const atSpace = /\s/u.test(text.charAt(authorityRe.lastIndex));
-      // Unquoted, a space ends the URL only where this line's quotes agree.
-      if (atSpace && !open && !linePaired) continue;
-      const wordEnds = atSpace || authorityRe.lastIndex === text.length;
-      const closingQuotes = urlQuote === "" || urlQuote === open ? urlQuote : urlQuote + open;
-      const host = cleanHost(raw, wordEnds, closingQuotes);
-      if (host) urls.push(`https://${host}`);
+      if (before === CONTINUATION_MARK || !PLAIN_TOKEN_RE.test(token)) continue;
+      const { open, linePaired } = quoteStateAt(start);
+      const endsUnquotedWord =
+        WORD_ENDS.has(text.charAt(tokenEnd)) && !open && linePaired && !QUOTES.has(before);
+      const authority = plainAuthority(token.slice(scheme[0].length), endsUnquotedWord);
+      if (authority) urls.push(`https://${authority}`);
     }
   }
   return urls;
@@ -364,7 +385,7 @@ function stepHosts(step: ApiStep): ReadonlySet<string> {
     const host = outsideHostname(direct);
     if (host) hosts.add(host);
   }
-  for (const value of commandUrls(step)) {
+  for (const value of commandUrls(step, code, input)) {
     const host = outsideHostname(value);
     if (host) hosts.add(host);
   }

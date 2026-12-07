@@ -297,7 +297,7 @@ describe("threadOutbound", () => {
     ).toEqual({ hosts: [], truncated: false });
   });
 
-  test("stops shell URL tokens at shell and grouping punctuation", () => {
+  test("drops a bare origin that shell or grouping punctuation follows", () => {
     expect(
       collect([
         step("punctuation", {
@@ -308,24 +308,10 @@ describe("threadOutbound", () => {
           },
         }),
       ]),
-    ).toEqual({
-      hosts: [
-        { host: "amp.example.com", count: 1 },
-        { host: "brace-close.example.com", count: 1 },
-        { host: "brace-open.example.com", count: 1 },
-        { host: "comma.example.com", count: 1 },
-        { host: "paren-close.example.com", count: 1 },
-        { host: "paren-open.example.com", count: 1 },
-        { host: "pipe.example.com", count: 1 },
-        { host: "semicolon.example.com", count: 1 },
-        { host: "square-close.example.com", count: 1 },
-        { host: "square-open.example.com", count: 1 },
-      ],
-      truncated: false,
-    });
+    ).toEqual({ hosts: [], truncated: false });
   });
 
-  test("does not attach shell syntax after a bare origin", () => {
+  test("drops a bare origin that shell syntax follows without a space", () => {
     expect(
       collect([
         step("semicolon", {
@@ -341,8 +327,35 @@ describe("threadOutbound", () => {
           input: { command: "curl https://api.example.com," },
         }),
       ]),
+    ).toEqual({ hosts: [], truncated: false });
+  });
+
+  test("reads a bare origin that an ASCII space, tab, newline or the end follows", () => {
+    expect(
+      collect([
+        step("end", { tool: "bash", input: { command: "curl https://end.example.com" } }),
+        step("space", {
+          tool: "bash",
+          input: { command: "curl https://space.example.com -o out.html" },
+        }),
+        step("tab", { tool: "bash", input: { command: "curl\thttps://tab.example.com\t-o out" } }),
+        step("newline", {
+          tool: "bash",
+          input: { command: "curl https://newline.example.com\necho done" },
+        }),
+        step("pipe", {
+          tool: "bash",
+          input: { command: "curl -s https://pipe.example.com | jq ." },
+        }),
+      ]),
     ).toEqual({
-      hosts: [{ host: "api.example.com", count: 3 }],
+      hosts: [
+        { host: "end.example.com", count: 1 },
+        { host: "newline.example.com", count: 1 },
+        { host: "pipe.example.com", count: 1 },
+        { host: "space.example.com", count: 1 },
+        { host: "tab.example.com", count: 1 },
+      ],
       truncated: false,
     });
   });
@@ -375,7 +388,6 @@ describe("threadOutbound", () => {
       ]),
     ).toEqual({
       hosts: [
-        { host: "a.example.com", count: 1 },
         { host: "d.example.com", count: 1 },
         { host: "f.example.com", count: 1 },
         { host: "x.example.com", count: 1 },
@@ -891,7 +903,7 @@ describe("threadOutbound", () => {
     ).toEqual({ hosts: [], truncated: false });
   });
 
-  test("reads the host after a clean userinfo and its single @", () => {
+  test("drops a URL with any userinfo, however clean", () => {
     const commands = [
       'curl "https://alice.secret,token@api.example.com/path"',
       'curl "https://alice.secret;token@api.example.com/path"',
@@ -899,19 +911,26 @@ describe("threadOutbound", () => {
       'curl "https://alice.secret(token)@api.example.com/path"',
       "curl 'https://alice.secret:12345,token@api.example.com:8443/path'",
       "curl https://alice.secret:$TOKEN@api.example.com/path",
+      "curl https://alice.ops@api.example.com/path",
+      "curl https://@api.example.com/path",
       `node -e 'fetch("https://alice.secret@api.example.com/path")'`,
     ];
 
     expect(
-      collect(
-        commands.map((command, index) =>
+      collect([
+        ...commands.map((command, index) =>
           step(`userinfo-${index}`, { tool: "bash", input: { command } }),
         ),
-      ),
-    ).toEqual({
-      hosts: [{ host: "api.example.com", count: 7 }],
-      truncated: false,
-    });
+        step("fetch-password", {
+          tool: "webfetch",
+          input: { url: "https://alice.ops:plainpass@api.example.com/path" },
+        }),
+        step("fetch-username", {
+          tool: "webfetch",
+          input: { url: "https://alice.ops@api.example.com/path" },
+        }),
+      ]),
+    ).toEqual({ hosts: [], truncated: false });
   });
 
   test("drops an authority that a quote of any kind joins to more text", () => {
@@ -1027,6 +1046,99 @@ describe("threadOutbound", () => {
     ).toEqual({ hosts: [], truncated: false });
   });
 
+  test("drops a URL that a backslash-newline continuation touches", () => {
+    const commands = [
+      "curl https://alice.ops\\\n:plainpass@api.example.com/path",
+      "curl https://alice.ops\\\n<redacted>.example.com/path",
+      "curl https://alice.ops\\\r\n:plainpass@api.example.com/path",
+      "curl https://api.exam\\\nple.com/path",
+      "curl https://api.example.com\\\n/path",
+      "curl https://api.example.com\\\n -o out",
+      "curl \\\nhttps://api.example.com/path",
+    ];
+
+    expect(
+      collect(
+        commands.map((command, index) =>
+          step(`continuation-${index}`, { tool: "bash", input: { command } }),
+        ),
+      ),
+    ).toEqual({ hosts: [], truncated: false });
+  });
+
+  test("drops a URL that a Unicode or other non-word-splitting space touches", () => {
+    // NBSP, Ogham, en quad, em, thin, hair, zero-width, line and paragraph
+    // separators, narrow NBSP, math, ideographic, BOM, Mongolian vowel
+    // separator, then vertical tab, form feed and carriage return.
+    const spaces = [
+      0xa0, 0x1680, 0x2000, 0x2003, 0x2009, 0x200a, 0x200b, 0x2028, 0x2029, 0x202f, 0x205f, 0x3000,
+      0xfeff, 0x180e, 0x0b, 0x0c, 0x0d,
+    ].map((code) => String.fromCodePoint(code));
+    const commands = spaces.flatMap((space) => [
+      `curl https://alice.ops${space}:plainpass@api.example.com/path`,
+      `curl https://alice.ops${space}:<redacted>@api.example.com/path`,
+      `curl https://api.example.com${space}`,
+    ]);
+
+    expect(
+      collect(
+        commands.map((command, index) =>
+          step(`unicode-space-${index}`, { tool: "bash", input: { command } }),
+        ),
+      ),
+    ).toEqual({ hosts: [], truncated: false });
+  });
+
+  test("drops a quoted URL that ends at its host and may be joined to more", () => {
+    const commands = [
+      `node <<'JS'\nfetch("https://alice.ops" + ":plainpass@api.example.com/path")\nJS`,
+      `node -e 'fetch("https://alice.ops" + ":plainpass@api.example.com/path")'`,
+      "node -e 'fetch(`https://alice.ops` + `:plainpass@api.example.com/path`)'",
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: a template literal inside the command under test
+      "node -e 'fetch(`https://alice.ops${sep}plainpass@api.example.com/path`)'",
+      `python3 -c 'urlopen("https://alice.ops" ":plainpass@api.example.com/path")'`,
+      `python3 -c 'requests.get("https://alice.ops" + ":plainpass@api.example.com/path")'`,
+      `python3 -c 'requests.get(f"https://alice.ops{sep}plainpass@api.example.com/path")'`,
+      `python3 -c 'requests.get("https://alice.ops%s" % ":plainpass@api.example.com/path")'`,
+      `php -r 'fetch("https://alice.ops" . ":plainpass@api.example.com/path");'`,
+      `lua -e 'fetch("https://alice.ops" .. ":plainpass@api.example.com/path")'`,
+      `psql -c "select fetch('https://alice.ops' || ':plainpass@api.example.com/path')"`,
+      `cc -x c - <<'C'\nfetch("https://alice.ops" ":plainpass@api.example.com/path");\nC`,
+    ];
+
+    expect(
+      collect(
+        commands.map((command, index) =>
+          step(`concatenated-${index}`, { tool: "bash", input: { command } }),
+        ),
+      ),
+    ).toEqual({ hosts: [], truncated: false });
+  });
+
+  test("reads a command array element as a bare argument only when it is exactly a URL", () => {
+    const arrays = [
+      ["node", "-e", 'fetch("https://alice.ops" + ":plainpass@api.example.com/path")'],
+      ["curl", "https://alice.ops :plainpass@api.example.com/path"],
+      ["curl", `https://alice.ops${String.fromCodePoint(0xa0)}:plainpass@api.example.com/path`],
+      ["curl", "--url=https://bare.example.com"],
+      ["bash", "-lc", "curl https://bare.example.com"],
+      ["curl", "https://api.example.com"],
+      ["curl", "https://api.example.com/path"],
+      ["bash", "-lc", "curl https://api.example.com/path"],
+    ];
+
+    expect(
+      collect(
+        arrays.map((command, index) =>
+          step(`array-${index}`, { tool: "bash", input: { command } }),
+        ),
+      ),
+    ).toEqual({
+      hosts: [{ host: "api.example.com", count: 3 }],
+      truncated: false,
+    });
+  });
+
   test("never shows userinfo from what the secret redactor stores", () => {
     // Recorded 2026-12-07 from createSecretRedactor in backend/src/secrets/redact.ts.
     const storedCommands = [
@@ -1082,11 +1194,16 @@ describe("threadOutbound", () => {
       'curl "https://alice.ops@private.<redacted>.example.com/path"',
       "curl 'https://alice.ops@private.<redacted>.example.com/path'",
       `node -e 'fetch("https://alice.ops@private.<redacted>.example.com/path")'`,
-      // Nothing to redact here, so this host must show.
+      // Userinfo with nothing to redact still drops the URL.
       "curl https://alice.ops:plainpass@api.example.com/path",
       'curl "https://alice.ops:plainpass@api.example.com/path"',
       "curl 'https://alice.ops:plainpass@api.example.com/path'",
       `node -e 'fetch("https://alice.ops:plainpass@api.example.com/path")'`,
+      // No userinfo, so this host must show.
+      "curl https://api.example.com/path",
+      'curl "https://api.example.com/path"',
+      "curl 'https://api.example.com/path'",
+      `node -e 'fetch("https://api.example.com/path")'`,
     ];
     const storedFetchUrls = [
       "https://alice.ops:<redacted>@api.example.com/path",
@@ -1102,8 +1219,10 @@ describe("threadOutbound", () => {
       "https://alice.ops:<redacted>@api.example.com/x",
       "https://private.<redacted>.example.com/path",
       "https://alice.ops@private.<redacted>.example.com/path",
-      // Nothing to redact here, so this host must show.
+      // Userinfo with nothing to redact still drops the URL.
       "https://alice.ops:plainpass@api.example.com/path",
+      // No userinfo, so this host must show.
+      "https://api.example.com/path",
     ];
     const steps = [
       ...storedCommands.map((command, index) =>
@@ -1117,7 +1236,7 @@ describe("threadOutbound", () => {
     expect(collect(steps).hosts.map((entry) => entry.host)).toEqual(["api.example.com"]);
   });
 
-  test("reads IDN, uppercase, ported, IPv6, quoted and repeated hosts", () => {
+  test("reads punycode, uppercase, ported, IPv6 and repeated hosts; drops raw Unicode and quoted bare ones", () => {
     expect(
       collect([
         step("idn-command", {
@@ -1159,9 +1278,8 @@ describe("threadOutbound", () => {
       ]),
     ).toEqual({
       hosts: [
-        { host: "xn--bcher-kva.example.org", count: 3 },
         { host: "api.example.com", count: 2 },
-        { host: "quoted.example.com", count: 2 },
+        { host: "xn--bcher-kva.example.org", count: 2 },
         { host: "[2606:4700::1111]", count: 1 },
         { host: "dup.example.com", count: 1 },
       ],
@@ -1169,7 +1287,7 @@ describe("threadOutbound", () => {
     });
   });
 
-  test("drops a quoted URL when JSON or code goes on after its closing quote", () => {
+  test("drops a quoted URL that ends at its host, in JSON or code", () => {
     expect(
       collect([
         step("json-body", {
@@ -1192,10 +1310,7 @@ describe("threadOutbound", () => {
         }),
       ]),
     ).toEqual({
-      hosts: [
-        { host: "api.example.com", count: 2 },
-        { host: "hooks.example.com", count: 1 },
-      ],
+      hosts: [{ host: "api.example.com", count: 2 }],
       truncated: false,
     });
   });
@@ -1215,7 +1330,9 @@ describe("threadOutbound", () => {
   });
 
   test("reads long hostile command text in linear time", () => {
-    const command = `curl ${"https://a".repeat(20_000)} https://${"a.".repeat(100_000)}<redacted> https://[${"0:".repeat(100_000)}`;
+    // Quadratic reading of the first word takes about 20 s here, past the test
+    // timeout; linear reading takes milliseconds.
+    const command = `curl ${"https://a".repeat(60_000)} https://${"a.".repeat(100_000)}<redacted> https://[${"0:".repeat(100_000)}`;
     expect(collect([step("hostile", { tool: "bash", input: { command } })])).toEqual({
       hosts: [],
       truncated: false,
