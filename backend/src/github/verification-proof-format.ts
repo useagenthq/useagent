@@ -47,6 +47,13 @@ function fencedBlock(content: string): string {
   return `${fence}text\n${content}\n${fence}`;
 }
 
+function stripAnsiEscapeCodes(value: string): string {
+  return value.replace(
+    /\u001B\[[0-?]*[ -/]*[@-~]|\u009B[0-?]*[ -/]*[@-~]|\u001B\](?:[^\u0007\u001B]|\u001B(?!\\))*(?:\u0007|\u001B\\)|\u001B[@-_]/gu,
+    "",
+  );
+}
+
 function formatDuration(durationMs: number | null): string {
   if (durationMs === null || !Number.isFinite(durationMs) || durationMs < 0) return "-";
   if (durationMs < 1_000) return `${Math.round(durationMs)}ms`;
@@ -61,7 +68,7 @@ function resolveMediaUrl(previewUrl: string, publicBaseUrl?: string | null): str
 }
 
 function formatCommandDetails(command: VerificationCommandProof): string {
-  const outputText = command.output.trim();
+  const outputText = stripAnsiEscapeCodes(command.output).trim();
   const bounded =
     outputText.length > MAX_FORMATTED_OUTPUT_CHARS
       ? `${outputText.slice(0, MAX_FORMATTED_OUTPUT_CHARS)}\n... [output truncated]`
@@ -100,6 +107,30 @@ function formatRecordingEntry(
 ): string {
   const url = resolveMediaUrl(item.previewUrl, publicBaseUrl);
   return `- **Screen recording** (${item.name}, sha256 \`${item.sha256.slice(0, 12)}\`): [View recording](${url})`;
+}
+
+function truncateVerificationProof(proof: string, maxChars: number): string {
+  if (proof.length <= maxChars) return proof;
+
+  const notice = "_[Verification proof truncated to fit PR limit]_";
+  const minimal = `${VERIFICATION_PROOF_START_MARKER}\n\n${notice}\n${VERIFICATION_PROOF_END_MARKER}`;
+  if (maxChars < minimal.length) return "";
+
+  const contentStart = proof.startsWith(VERIFICATION_PROOF_START_MARKER)
+    ? VERIFICATION_PROOF_START_MARKER.length
+    : 0;
+  const contentEnd = proof.lastIndexOf(VERIFICATION_PROOF_END_MARKER);
+  const content =
+    contentEnd >= contentStart
+      ? proof.slice(contentStart, contentEnd).trim()
+      : proof.slice(contentStart).trim();
+  const contentBudget = maxChars - minimal.length - 1;
+  if (contentBudget <= 0 || !content) return minimal;
+
+  const boundedContent = content.slice(0, contentBudget).trimEnd();
+  return boundedContent
+    ? `${VERIFICATION_PROOF_START_MARKER}\n${boundedContent}\n\n${notice}\n${VERIFICATION_PROOF_END_MARKER}`
+    : minimal;
 }
 
 /** Render a VerificationProof into a delimited Markdown block suitable for
@@ -186,20 +217,23 @@ export function upsertVerificationProofInPullRequestBody(
   const startIdx = body.indexOf(VERIFICATION_PROOF_START_MARKER);
   const endIdx = body.lastIndexOf(VERIFICATION_PROOF_END_MARKER);
 
-  let merged: string;
+  let before: string;
+  let after: string;
   if (startIdx !== -1 && endIdx !== -1 && endIdx >= startIdx) {
-    const before = body.slice(0, startIdx).trimEnd();
-    const after = body.slice(endIdx + VERIFICATION_PROOF_END_MARKER.length).trimStart();
-    const parts = [before, normalizedProof, after].filter((part) => part.length > 0);
-    merged = parts.join("\n\n");
+    before = body.slice(0, startIdx).trimEnd();
+    after = body.slice(endIdx + VERIFICATION_PROOF_END_MARKER.length).trimStart();
   } else if (body.trim().length === 0) {
-    merged = normalizedProof;
+    before = "";
+    after = "";
   } else {
-    merged = `${body}\n\n${normalizedProof}`;
+    before = body;
+    after = "";
   }
 
-  if (merged.length <= MAX_PR_BODY_CHARS) return merged;
-  // Preserve user description and end marker when truncating to GitHub's body cap.
-  const keepBudget = Math.max(0, MAX_PR_BODY_CHARS - VERIFICATION_PROOF_END_MARKER.length - 48);
-  return `${merged.slice(0, keepBudget).trimEnd()}\n\n_[Verification proof truncated to fit PR limit]_\n${VERIFICATION_PROOF_END_MARKER}`;
+  const surroundingChars = before.length + after.length;
+  const separatorCount = Number(before.length > 0) + Number(after.length > 0);
+  const proofBudget =
+    MAX_PR_BODY_CHARS - surroundingChars - separatorCount * "\n\n".length;
+  const boundedProof = truncateVerificationProof(normalizedProof, proofBudget);
+  return [before, boundedProof, after].filter((part) => part.length > 0).join("\n\n");
 }

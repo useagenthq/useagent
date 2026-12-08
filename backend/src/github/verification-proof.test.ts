@@ -99,6 +99,32 @@ describe("verification proof capture and formatting", () => {
     expect(md).not.toContain("UI Verification");
   });
 
+  test("strips ANSI escape codes from command output in the PR proof", () => {
+    const proof = assembleVerificationProof({
+      orgId: ORG_ID,
+      runId: RUN_ID,
+      threadId: THREAD_ID,
+      steps: [
+        makeStep({
+          codeJson: JSON.stringify({
+            input: { command: "bun test" },
+            exit_code: 0,
+            output:
+              "\u001b[31mred warning\u001b[0m \u001b]8;;https://example.test\u001b\\linked text\u001b]8;;\u001b\\",
+          }),
+        }),
+      ],
+      artifacts: [],
+      changedFiles: ["README.md"],
+      now: FIXED_NOW,
+    });
+
+    const markdown = formatVerificationProofMarkdown(proof);
+    expect(markdown).toContain("red warning linked text");
+    expect(markdown).not.toContain("\u001b");
+    expect(markdown).not.toContain("https://example.test");
+  });
+
   test("2. never reports a failed test (non-zero exit code) as passed", () => {
     const proof = assembleVerificationProof({
       orgId: ORG_ID,
@@ -445,6 +471,40 @@ describe("verification proof capture and formatting", () => {
     // Exactly one start marker and one end marker (zero duplicates).
     expect(patchedBody.split(VERIFICATION_PROOF_START_MARKER)).toHaveLength(2);
     expect(patchedBody.split(VERIFICATION_PROOF_END_MARKER)).toHaveLength(2);
+  });
+
+  test("bounds an oversized proof without truncating a long PR description", () => {
+    const existingBody = `## Summary\n${"author-authored text!".repeat(3_090)}`;
+    const oversizedProof = [
+      VERIFICATION_PROOF_START_MARKER,
+      "## Verification Proof (Passed)",
+      "proof detail ".repeat(10_000),
+      VERIFICATION_PROOF_END_MARKER,
+    ].join("\n");
+
+    const body = upsertVerificationProofInPullRequestBody(existingBody, oversizedProof);
+
+    expect(body).toBe(existingBody);
+    expect(body.length).toBeLessThanOrEqual(65_000);
+    expect(body).not.toContain(VERIFICATION_PROOF_START_MARKER);
+  });
+
+  test("truncates an oversized proof to the space left by a long PR description", () => {
+    const existingBody = `## Summary\n${"author-authored text!".repeat(3_000)}`;
+    const oversizedProof = [
+      VERIFICATION_PROOF_START_MARKER,
+      "## Verification Proof (Passed)",
+      "proof detail ".repeat(10_000),
+      VERIFICATION_PROOF_END_MARKER,
+    ].join("\n");
+
+    const body = upsertVerificationProofInPullRequestBody(existingBody, oversizedProof);
+
+    expect(body.startsWith(existingBody)).toBe(true);
+    expect(body.length).toBeLessThanOrEqual(65_000);
+    expect(body).toContain(VERIFICATION_PROOF_START_MARKER);
+    expect(body).toContain("_[Verification proof truncated to fit PR limit]_");
+    expect(body).toContain(VERIFICATION_PROOF_END_MARKER);
   });
 
   test("8. redacts org secrets and inline credentials from commands and outputs", () => {
