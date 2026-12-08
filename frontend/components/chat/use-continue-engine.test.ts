@@ -1,6 +1,25 @@
-import { describe, expect, test } from "bun:test";
-import { fallbackEngineOptions } from "@/components/chat/use-continue-engine";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { taskSounds } from "@/lib/task-sounds-player";
+import { fallbackEngineOptions, requestContinueOnEngine, shouldOfferResend } from "@/components/chat/use-continue-engine";
 import { formatUsageLimitReset } from "@/components/session-ui/thread-error-banner";
+
+const originalFetch = globalThis.fetch;
+const originalTaskSoundMoment = taskSounds.moment;
+const windowDescriptor = Object.getOwnPropertyDescriptor(globalThis, "window");
+let respond: () => Promise<Response>;
+
+beforeEach(() => {
+  Object.defineProperty(globalThis, "window", { configurable: true, value: {} });
+  taskSounds.moment = async () => {};
+  globalThis.fetch = (async () => respond()) as typeof fetch;
+});
+
+afterEach(() => {
+  globalThis.fetch = originalFetch;
+  taskSounds.moment = originalTaskSoundMoment;
+  if (windowDescriptor) Object.defineProperty(globalThis, "window", windowDescriptor);
+  else Reflect.deleteProperty(globalThis, "window");
+});
 
 describe("fallbackEngineOptions", () => {
   const baseConfig = {
@@ -46,6 +65,40 @@ describe("fallbackEngineOptions", () => {
       readinessKnown: false,
     });
     expect(options).toEqual([]);
+  });
+});
+
+describe("requestContinueOnEngine", () => {
+  test("notifies the composer of the selected engine and model only after acceptance", async () => {
+    respond = async () => Response.json({ id: "run-2" }, { status: 201 });
+    const selected: Array<[string, string]> = [];
+
+    expect(
+      await requestContinueOnEngine("run-1", "claude", "claude-sonnet-4-5", (engine, model) => {
+        selected.push([engine, model]);
+      }),
+    ).toBeNull();
+    expect(selected).toEqual([["claude", "claude-sonnet-4-5"]]);
+
+    respond = async () =>
+      Response.json({ error: "continue_not_allowed", reason: "The run cannot be continued." }, { status: 409 });
+    expect(
+      await requestContinueOnEngine("run-1", "pi", "pi-default", (engine, model) => {
+        selected.push([engine, model]);
+      }),
+    ).toBe("The run cannot be continued.");
+    expect(selected).toEqual([["claude", "claude-sonnet-4-5"]]);
+  });
+});
+
+describe("shouldOfferResend", () => {
+  test("keeps Resend for ordinary failures and usage limits without alternatives", () => {
+    expect(shouldOfferResend(undefined)).toBe(true);
+    expect(shouldOfferResend({ options: [] })).toBe(true);
+  });
+
+  test("uses the engine switch instead of Resend when alternatives exist", () => {
+    expect(shouldOfferResend({ options: [{ engine: "claude", engineLabel: "Claude Code", model: "sonnet", modelLabel: "Sonnet" }] })).toBe(false);
   });
 });
 

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Turn } from "./conversation";
 import { ConversationComposer } from "./conversation-composer";
@@ -120,6 +121,16 @@ test("a thread whose run recorded no sandbox shows no location item", () => {
   const tab = tabOf(render([turn("run-1", { sandbox_id: null })]));
   expect(tab).not.toContain("Runs on");
   expect(tab).toContain(">OpenCode<");
+});
+
+test("an accepted engine fallback becomes the engine and model for subsequent replies", () => {
+  const conversation = readFileSync(new URL("./conversation-composer.tsx", import.meta.url), "utf8");
+  const composer = readFileSync(new URL("./composer.tsx", import.meta.url), "utf8");
+
+  expect(conversation).toContain("setComposerSelection({ engine, model })");
+  expect(conversation).toContain("engine={composerEngine}");
+  expect(conversation).toContain("model={composerModel}");
+  expect(composer).toContain("setModel(defaultModel)");
 });
 
 test("the tray hangs under the input card in every state and does not move when a run starts", () => {

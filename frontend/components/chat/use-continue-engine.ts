@@ -58,13 +58,22 @@ export async function requestContinueOnEngine(
   runId: string,
   engine: EngineId,
   model: string,
+  onAccepted?: (engine: EngineId, model: string) => void,
 ): Promise<string | null> {
   try {
     const response = await continueRunOnEngine(runId, { engine, model });
-    return response.ok ? null : await runCreateFailureMessage(response, CONTINUE_FAILED);
+    if (!response.ok) return await runCreateFailureMessage(response, CONTINUE_FAILED);
+    onAccepted?.(engine, model);
+    return null;
   } catch {
     return CONTINUE_FAILED;
   }
+}
+
+export function shouldOfferResend(
+  continueEngine: Pick<ThreadErrorContinueEngine, "options"> | undefined,
+): boolean {
+  return !continueEngine || continueEngine.options.length === 0;
 }
 
 /** Continue-on-another-engine controller for a failed latest run whose failure
@@ -76,6 +85,7 @@ export function useContinueOnEngine(
     readonly engine: EngineId;
     readonly failure?: RunFailureInfo | null;
   } | null,
+  onContinued?: (engine: EngineId, model: string) => void,
 ): ThreadErrorContinueEngine | undefined {
   const engineConfig = useEnabledEngineConfig();
   const [state, setState] = useState<{
@@ -100,12 +110,12 @@ export function useContinueOnEngine(
       if (!runId || pending) return;
       const label = `${engineDisplayLabel(engine)} (${modelLabel(model, engine)})`;
       setState({ runId, pending: true, pendingLabel: label, error: null });
-      const error = await requestContinueOnEngine(runId, engine, model);
+      const error = await requestContinueOnEngine(runId, engine, model, onContinued);
       if (error) {
         setState({ runId, pending: false, pendingLabel: null, error });
       }
     },
-    [runId, pending],
+    [runId, pending, onContinued],
   );
 
   if (!isUsageLimit || !failedRun) return undefined;

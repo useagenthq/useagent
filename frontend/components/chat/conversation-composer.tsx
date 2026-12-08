@@ -1,7 +1,7 @@
 "use client";
 
 import type { ThreadRelationship } from "@useagent/agent-client";
-import { useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PendingApproval } from "@/components/chat/approval-state";
 import type { CommandCatalogState } from "@/components/chat/canonical-timeline";
 import type { ComposerSubmit } from "@/components/chat/composer";
@@ -30,7 +30,7 @@ import {
 } from "@/components/pro/running-phase";
 import { engineDisplayLabel } from "@/components/session-ui/provider-status-banner";
 import { useSpend } from "@/hooks/use-spend";
-import { useContinueOnEngine } from "@/components/chat/use-continue-engine";
+import { shouldOfferResend, useContinueOnEngine } from "@/components/chat/use-continue-engine";
 import { useResendRun } from "@/components/chat/use-resend-run";
 
 /**
@@ -123,12 +123,24 @@ export function ConversationComposer({
 }) {
   const context = useMemo(() => latestThreadContext(turns), [turns]);
   const spend = useSpend();
+  const [composerSelection, setComposerSelection] = useState({
+    engine: defaultEngine,
+    model: defaultModel,
+  });
+  useEffect(() => {
+    setComposerSelection({ engine: defaultEngine, model: defaultModel });
+  }, [defaultEngine, defaultModel]);
+  const onContinueEngineSelected = useCallback((engine: EngineId, model: string) => {
+    setComposerSelection({ engine, model });
+  }, []);
+  const composerEngine = composerSelection.engine;
+  const composerModel = composerSelection.model;
   // The chip follows the thread's newest turn until the person picks a mode; a
   // legacy turn that reported none reads as full access, the posture it ran
   // with. An engine that cannot honour the mode sends Full access instead.
   const [chosenMode, setChosenMode] = useState<PermissionMode | null>(null);
   const permissionMode = permissionModeFor(
-    defaultEngine,
+    composerEngine,
     chosenMode ?? turns.at(-1)?.run.permission_mode ?? "full-access",
   );
   const reply: ComposerSubmit = (text, engine, model, key, scope, command, attachments, resources, bots, _mode, reasoningEffort) =>
@@ -188,7 +200,7 @@ export function ConversationComposer({
   const compact = () => {
     setCompactFailure(null);
     Promise.resolve(
-      onReply("/compact", defaultEngine, defaultModel, crypto.randomUUID(), defaultMemoryScope, {
+      onReply("/compact", composerEngine, composerModel, crypto.randomUUID(), defaultMemoryScope, {
         name: "compact",
         args: "",
       }, [], [], [], permissionMode),
@@ -204,9 +216,12 @@ export function ConversationComposer({
   const newestTurn = turns.at(-1);
   const continueEngine = useContinueOnEngine(
     threadError && newestTurn?.status === "failed" ? newestTurn.run : null,
+    onContinueEngineSelected,
   );
   const resend = useResendRun(
-    threadError && !continueEngine ? (newestTurn?.run.id ?? null) : null,
+    threadError && shouldOfferResend(continueEngine)
+      ? (newestTurn?.run.id ?? null)
+      : null,
   );
   const dismissShownError = () => {
     if (threadError) onDismissThreadError();
@@ -215,8 +230,8 @@ export function ConversationComposer({
   const first = Object.entries(repoRevisions ?? {})[0];
   return (
     <ReplyComposer
-      engine={defaultEngine}
-      model={defaultModel}
+      engine={composerEngine}
+      model={composerModel}
       reasoningEffort={defaultReasoningEffort}
       memoryScope={defaultMemoryScope}
       pending={pendingReply !== null}
@@ -259,7 +274,7 @@ export function ConversationComposer({
         <PermissionModeChip
           mode={permissionMode}
           onChange={setChosenMode}
-          engine={defaultEngine}
+          engine={composerEngine}
           // Answering a native question resumes the running turn; no new run, no new mode.
           disabled={Boolean(pendingQuestion && composerCanAnswerQuestion)}
         />
@@ -269,7 +284,7 @@ export function ConversationComposer({
           {runningTurn && runningStatus && (
             <RunningFooter
               status={runningStatus}
-              model={modelLabel(runningTurn.run.model, defaultEngine)}
+              model={modelLabel(runningTurn.run.model, composerEngine)}
               startedAt={runStartedAt}
               onStop={onStop}
               stopping={stopping}
@@ -288,7 +303,7 @@ export function ConversationComposer({
           run={turns.at(-1)?.run ?? null}
           branch={first?.[1] ?? null}
           project={first?.[0]?.split("/").at(-1) ?? null}
-          agent={engineDisplayLabel(defaultEngine)}
+          agent={engineDisplayLabel(composerEngine)}
           context={context}
           spend={spend}
           onCompact={canCompact ? compact : undefined}

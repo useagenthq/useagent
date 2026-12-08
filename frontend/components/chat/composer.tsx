@@ -251,12 +251,12 @@ export function Composer({
       textarea.setSelectionRange(next.length, next.length);
     }
   }, [prefill, value]);
-  // Single fixed engine here; there is no setter (this composer serves replies -
-  // a thread is pinned to one engine - and the no-sandbox Chat surface). Engine
-  // SELECTION for a new task lives in NewTaskComposer. Kept as state so `engineProp`
-  // can still override it without changing the call sites.
+  // Replies follow the thread engine; new tasks select independently.
   const [engineState] = useState<EngineId>(defaultEngine);
   const [model, setModel] = useState(defaultModel);
+  useEffect(() => {
+    setModel(defaultModel);
+  }, [defaultModel]);
   const [reasoningEffort, setReasoningEffort] = useState<string | null>(defaultReasoningEffort);
   const [modelAvailable, setModelAvailable] = useState(true);
   const [command, setCommand] = useState<Agent | null>(null);

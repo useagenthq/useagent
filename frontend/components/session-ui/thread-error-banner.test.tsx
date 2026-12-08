@@ -230,10 +230,12 @@ test("disables Continue button while pending, surfaces errors, and handles empty
         pendingLabel: null,
         error: null,
       }}
+      resend={{ onResend: () => {}, pending: false, error: null }}
     />,
   );
   expect(emptyHtml).toContain("No other engines are currently available for this account.");
   expect(emptyHtml).not.toContain("Continue on another engine");
+  expect(emptyHtml).toContain(">Resend<");
 });
 
 test("non-usage failure does not show Continue on another engine", () => {
