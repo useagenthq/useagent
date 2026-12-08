@@ -1,20 +1,24 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, mock, test } from "bun:test";
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import { useState } from "react";
+import type { ComposerSubmit } from "./composer";
 
 if (typeof window === "undefined") GlobalRegistrator.register({ url: "http://localhost:3000/" });
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
+mock.module("@/hooks/use-capability-catalog", () => ({
+  invalidateCapabilityCatalog: () => {},
+  useCapabilityCatalog: () => ({ catalog: null }),
+}));
+
 const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { ReplyComposer } = await import("./reply-composer");
+const { Composer } = await import("./composer");
 
-const originalFetch = globalThis.fetch;
-const eventSourceDescriptor = Object.getOwnPropertyDescriptor(globalThis, "EventSource");
 let root: ReturnType<typeof createRoot> | null = null;
 let container: HTMLElement | null = null;
 
-function Harness({ onReply }: { onReply: (...args: unknown[]) => Promise<void> }) {
+function Harness({ onSubmit }: { onSubmit: ComposerSubmit }) {
   const [engine, setEngine] = useState<"opencode" | "claude">("opencode");
 
   return (
@@ -22,32 +26,19 @@ function Harness({ onReply }: { onReply: (...args: unknown[]) => Promise<void> }
       <button type="button" onClick={() => setEngine("claude")}>
         Continue on another engine
       </button>
-      <ReplyComposer
+      <Composer
+        variant="compact"
         engine={engine}
-        model="claude-sonnet-4-5"
-        memoryScope="org"
-        pending={false}
-        onReply={onReply}
+        defaultEngine={engine}
+        defaultModel="claude-sonnet-4-5"
+        defaultMemoryScope="org"
+        onSubmit={onSubmit}
       />
     </>
   );
 }
 
-beforeEach(async () => {
-  Object.defineProperty(globalThis, "fetch", {
-    configurable: true,
-    value: async () => Response.json({}),
-  });
-  Object.defineProperty(globalThis, "EventSource", {
-    configurable: true,
-    value: class extends EventTarget {
-      constructor(_url: string | URL) {
-        super();
-      }
-
-      close() {}
-    },
-  });
+beforeEach(() => {
   container = document.createElement("div");
   document.body.appendChild(container);
   root = createRoot(container);
@@ -58,18 +49,15 @@ afterEach(async () => {
   root = null;
   container?.remove();
   container = null;
-  globalThis.fetch = originalFetch;
-  if (eventSourceDescriptor) Object.defineProperty(globalThis, "EventSource", eventSourceDescriptor);
-  else Reflect.deleteProperty(globalThis, "EventSource");
 });
 
 test("a normal reply uses the engine selected by an accepted fallback", async () => {
   let submittedEngine: unknown;
-  const onReply = async (...args: unknown[]) => {
-    submittedEngine = args[1];
+  const onSubmit: ComposerSubmit = async (_text, engine) => {
+    submittedEngine = engine;
   };
 
-  await act(async () => root?.render(<Harness onReply={onReply} />));
+  await act(async () => root?.render(<Harness onSubmit={onSubmit} />));
   const fallbackButton = [...document.querySelectorAll("button")].find((button) =>
     button.textContent?.includes("Continue on another engine"),
   );
