@@ -8,6 +8,7 @@ import { relativeTimeShort } from "@/utils/format";
 import { FirstRunNotice } from "./first-run-notice";
 import { NewTaskComposer } from "./new-task-composer";
 import { fetchSkills } from "./skills-data";
+import { shouldShowStarterTasks } from "./starter-tasks";
 import { TourLauncher } from "./tour-launcher";
 
 export const metadata: Metadata = {
@@ -90,6 +91,7 @@ export default async function NewTaskPage({
   // "Fork from here" on a thread message: the key of the history it stashed.
   const forkKey = typeof params.fork === "string" ? params.fork : null;
   const [skills, recentRuns] = await Promise.all([fetchSkills(), fetchRecentRuns()]);
+  const showStarters = shouldShowStarterTasks(recentRuns);
 
   return (
     <div className="flex min-h-full flex-col items-center px-4 sm:px-6">
@@ -106,11 +108,12 @@ export default async function NewTaskPage({
               initialRepository={initialRepository}
               initialPrompt={initialPrompt}
               forkKey={forkKey}
+              showStarters={showStarters}
             />
           </div>
 
           {recentRuns && recentRuns.length > 0 ? <RecentTasks runs={recentRuns} /> : null}
-          <TourLauncher newUser={recentRuns?.length === 0} />
+          <TourLauncher newUser={showStarters} />
         </div>
       </div>
   );
