@@ -7,6 +7,7 @@
 
 import {
   RiCheckLine,
+  RiErrorWarningLine,
   RiFileCopyLine,
   RiSparkling2Line,
   RiUser3Line,
@@ -17,13 +18,13 @@ import {
   createContext,
   Fragment,
   type ReactNode,
-  useCallback,
   useContext,
   useEffect,
   useMemo,
   useState,
 } from "react";
 
+import { useCopyToClipboard } from "@/components/session-ui/use-copy-to-clipboard";
 import { EASE_OUT } from "@/lib/motion";
 import { cx } from "@/utils/cx";
 
@@ -359,28 +360,13 @@ export function MessageBubble({ content, className }: MessageBubbleProps) {
 /** Copy-to-clipboard footer action with a check-mark confirmation swap. */
 export function MessageCopyButton({ value, className }: { value: string; className?: string }) {
   const reduce = useReducedMotion() ?? false;
-  const [copied, setCopied] = useState(false);
-
-  const copy = useCallback(async () => {
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopied(true);
-    } catch {
-      // Clipboard can be unavailable (insecure context); fail silently.
-    }
-  }, [value]);
-
-  useEffect(() => {
-    if (!copied) return;
-    const id = setTimeout(() => setCopied(false), 1600);
-    return () => clearTimeout(id);
-  }, [copied]);
+  const { state, copy } = useCopyToClipboard(1600);
 
   return (
     <button
       type="button"
-      onClick={copy}
-      aria-label={copied ? "Copied" : "Copy message"}
+      onClick={() => void copy(value)}
+      aria-label="Copy message"
       className={cx(
         "inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-text-tertiary outline-none transition-colors hover:bg-background-primary-hover hover:text-text-secondary focus-visible:ring-2 focus-visible:ring-border-focus-ring",
         className,
@@ -388,7 +374,7 @@ export function MessageCopyButton({ value, className }: { value: string; classNa
     >
       <span className="relative grid size-3.5 place-items-center">
         <AnimatePresence initial={false} mode="popLayout">
-          {copied ? (
+          {state === "copied" ? (
             <motion.span
               key="check"
               initial={reduce ? { opacity: 1 } : { opacity: 0, scale: 0.7 }}
@@ -398,6 +384,17 @@ export function MessageCopyButton({ value, className }: { value: string; classNa
               className="absolute text-lime-600"
             >
               <RiCheckLine className="size-3.5" />
+            </motion.span>
+          ) : state === "failed" ? (
+            <motion.span
+              key="failed"
+              initial={reduce ? { opacity: 1 } : { opacity: 0, scale: 0.7 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={reduce ? { opacity: 0 } : { opacity: 0, scale: 0.7 }}
+              transition={reduce ? { duration: 0 } : SPRING_SWAP}
+              className="absolute text-text-error-primary"
+            >
+              <RiErrorWarningLine className="size-3.5" />
             </motion.span>
           ) : (
             <motion.span
@@ -413,7 +410,7 @@ export function MessageCopyButton({ value, className }: { value: string; classNa
           )}
         </AnimatePresence>
       </span>
-      {copied ? "Copied" : "Copy"}
+      {state === "copied" ? "Copied" : state === "failed" ? "Couldn't copy" : "Copy"}
     </button>
   );
 }

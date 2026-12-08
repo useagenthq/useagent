@@ -3,12 +3,14 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   RiCheckLine,
+  RiErrorWarningLine,
   RiFileCopyLine,
   RiRefreshLine,
   RiThumbDownLine,
   RiThumbUpLine,
 } from "@remixicon/react";
 import Image from "next/image";
+import { useCopyToClipboard } from "@/components/session-ui/use-copy-to-clipboard";
 import { cx } from "@/utils/cx";
 
 export interface StreamingSource {
@@ -87,18 +89,21 @@ function ActionButton({
   label,
   onClick,
   active,
+  toggle = true,
   children,
 }: {
   label: string;
   onClick?: () => void;
   active?: boolean;
+  /** Copy is an action, not a toggle: it highlights without aria-pressed. */
+  toggle?: boolean;
   children: ReactNode;
 }) {
   return (
     <button
       type="button"
       aria-label={label}
-      aria-pressed={active}
+      aria-pressed={toggle ? active : undefined}
       onClick={onClick}
       className={cx(
         "flex size-6 items-center justify-center rounded-md transition-colors duration-100",
@@ -126,7 +131,7 @@ export function StreamingText({
 }: StreamingTextProps) {
   const [shown, setShown] = useState(() => (active ? 0 : text.length));
   const [sourcesOpen, setSourcesOpen] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const { state: copyState, copy } = useCopyToClipboard(1400);
   const [feedback, setFeedback] = useState<"up" | "down" | null>(null);
   const completedRef = useRef(false);
 
@@ -159,16 +164,6 @@ export function StreamingText({
     }
   }, [active, shown, text.length, onComplete]);
 
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1400);
-    } catch {
-      // Clipboard denied — leave the icon unchanged.
-    }
-  }
-
   const visible = text.slice(0, Math.min(shown, text.length));
   const settled = !active;
 
@@ -188,9 +183,16 @@ export function StreamingText({
         )}
         aria-hidden={!settled}
       >
-        <ActionButton label={copied ? "Copied" : "Copy"} onClick={copy} active={copied}>
-          {copied ? (
+        <ActionButton
+          label="Copy"
+          onClick={() => void copy(text)}
+          active={copyState === "copied"}
+          toggle={false}
+        >
+          {copyState === "copied" ? (
             <RiCheckLine className="size-4" aria-hidden />
+          ) : copyState === "failed" ? (
+            <RiErrorWarningLine className="size-4 text-text-error-primary" aria-hidden />
           ) : (
             <RiFileCopyLine className="size-4" aria-hidden />
           )}

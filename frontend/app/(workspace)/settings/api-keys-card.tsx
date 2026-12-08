@@ -1,9 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   RiCheckLine,
   RiDeleteBinLine,
+  RiErrorWarningLine,
   RiFileCopyLine,
   RiKey2Line,
   RiLoader4Line,
@@ -12,6 +13,7 @@ import { Button } from "@/components/base/buttons/button";
 import { IconButton } from "@/components/base/buttons/icon-button";
 import { InputBase, TextField } from "@/components/base/input/input";
 import { BackendUnreachable } from "@/components/shared/backend-unreachable";
+import { useCopyToClipboard } from "@/components/session-ui/use-copy-to-clipboard";
 import { cx } from "@/utils/cx";
 import { relativeTime } from "@/utils/format";
 import { createApiKey, fetchApiKeys, revokeApiKey } from "./api-keys-api";
@@ -20,6 +22,25 @@ import { SettingsRowsLoading } from "./settings-loading";
 
 const COPIED_RESET_MS = 1000;
 const MAX_NAME_LEN = 100;
+
+function ApiKeyCopyButton({ secret }: { secret: string }) {
+  const { state, copy } = useCopyToClipboard(COPIED_RESET_MS);
+  return (
+    <Button
+      type="button"
+      variant="secondary"
+      size="small"
+      aria-label="Copy API key"
+      leadingIcon={
+        state === "copied" ? RiCheckLine : state === "failed" ? RiErrorWarningLine : RiFileCopyLine
+      }
+      className={state === "failed" ? "[&_svg]:text-text-error-primary" : undefined}
+      onClick={() => void copy(secret)}
+    >
+      {state === "copied" ? "Copied" : state === "failed" ? "Couldn't copy" : "Copy"}
+    </Button>
+  );
+}
 
 /** Remix loader with the spin baked in, in Button `leadingIcon` shape. */
 function SpinnerIcon({
@@ -50,17 +71,9 @@ export function ApiKeysCard() {
   const [createError, setCreateError] = useState<string | null>(null);
   // The one-time plaintext secret, held only until the user dismisses it.
   const [created, setCreated] = useState<CreatedApiKey | null>(null);
-  const [copied, setCopied] = useState(false);
   const [confirming, setConfirming] = useState<string | null>(null);
-  const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => setMounted(true), []);
-  useEffect(
-    () => () => {
-      if (copyTimer.current) clearTimeout(copyTimer.current);
-    },
-    [],
-  );
 
   const refetch = useCallback(async () => {
     setLoading(true);
@@ -90,7 +103,6 @@ export function ApiKeysCard() {
       const fresh = await createApiKey(trimmedName);
       // Reveal the secret once and add the new key's metadata to the list.
       setCreated(fresh);
-      setCopied(false);
       const meta: ApiKeyMeta = {
         id: fresh.id,
         name: fresh.name,
@@ -108,18 +120,6 @@ export function ApiKeysCard() {
       setCreating(false);
     }
   }, [canCreate, trimmedName]);
-
-  const copySecret = useCallback(async () => {
-    if (!created) return;
-    try {
-      await navigator.clipboard.writeText(created.key);
-    } catch {
-      return; // clipboard blocked - leave the idle icon
-    }
-    setCopied(true);
-    if (copyTimer.current) clearTimeout(copyTimer.current);
-    copyTimer.current = setTimeout(() => setCopied(false), COPIED_RESET_MS);
-  }, [created]);
 
   const revoke = useCallback(
     async (id: string) => {
@@ -190,15 +190,7 @@ export function ApiKeysCard() {
             <code className="min-w-0 flex-1 truncate rounded-md bg-background-primary-default px-2 py-1.5 font-mono text-caption-1-regular text-text-primary ring-1 ring-inset ring-border-button-default">
               {created.key}
             </code>
-            <Button
-              type="button"
-              variant="secondary"
-              size="small"
-              leadingIcon={copied ? RiCheckLine : RiFileCopyLine}
-              onClick={() => void copySecret()}
-            >
-              {copied ? "Copied" : "Copy"}
-            </Button>
+            <ApiKeyCopyButton key={created.id} secret={created.key} />
           </div>
           <p className="text-caption-1-regular text-text-error-primary">
             Store it now, it is not shown again.

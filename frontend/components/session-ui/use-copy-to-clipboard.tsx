@@ -1,10 +1,10 @@
 "use client";
 
-// This hook was written for UseAgent, not copied from T3 Code's
-// useCopyToClipboard. It replaces the local copy logic in MessageCopyButton (a
-// T3 Code port) and the code block's CopyButton. One body-level live region
-// serves the whole page so announcements never sit inside an alert or
-// conversation scroller, and long threads mount only one.
+// This shared copy owner was written for UseAgent, not copied from T3 Code's
+// useCopyToClipboard. It keeps clipboard outcomes and announcements consistent
+// across copy controls. One body-level live region serves the whole page so
+// announcements never sit inside an alert or conversation scroller, and long
+// threads mount only one.
 import { useCallback, useEffect, useRef, useState } from "react";
 
 export type CopyState = "idle" | "copied" | "failed";
