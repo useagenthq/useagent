@@ -52,6 +52,18 @@ export function boundedText(value: string, name: string, maxLength: number): str
   return normalized;
 }
 
+export function boundedMultilineText(value: string, name: string, maxLength: number): string {
+  const normalized = value.trim();
+  if (
+    !normalized ||
+    normalized.length > maxLength ||
+    /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(normalized)
+  ) {
+    throw new Error(`${name} is invalid`);
+  }
+  return normalized;
+}
+
 export function sha(
   value: string,
   name: string,

@@ -60,6 +60,9 @@ import { TurnSender } from "@/components/chat/turn-sender";
 import { TurnWindow } from "@/components/chat/turn-window";
 import { CaptureDegradedNote, FailedNote } from "@/components/chat/turn-notices";
 import { useChildSteps } from "@/components/chat/use-child-steps";
+import { useThreadVerificationProofs } from "@/components/chat/use-verification-proofs";
+import { VerificationProofCard } from "@/components/chat/verification-proof-card";
+import type { ThreadVerificationProof } from "@/lib/verification-proofs";
 
 export { AgentAnswer } from "@/components/chat/agent-answer";
 export {
@@ -193,6 +196,7 @@ const TurnBlock = memo(function TurnBlock({
   onOpenProductChild,
   handoffs,
   approvals,
+  verificationProofs,
   onGatewayApprovalResolved,
   isLatestTurn = false,
   windowOwnsRunMarker = false,
@@ -203,6 +207,7 @@ const TurnBlock = memo(function TurnBlock({
   turn: Turn;
   /** Gateway approvals this run raised: pending is actionable, resolved is its record. */
   approvals?: readonly GatewayApproval[];
+  verificationProofs?: readonly ThreadVerificationProof[];
   onGatewayApprovalResolved?: () => void;
   /** Gateway child sessions THIS turn spawned (deferred serial thread turns) -
    *  they fold under this turn's subagent group instead of rendering as their
@@ -388,11 +393,10 @@ const TurnBlock = memo(function TurnBlock({
         )}
 
         {approvals?.map((approval) => (
-          <GatewayApprovalCard
-            key={approval.id}
-            approval={approval}
-            onResolved={onGatewayApprovalResolved}
-          />
+          <GatewayApprovalCard key={approval.id} approval={approval} onResolved={onGatewayApprovalResolved} />
+        ))}
+        {verificationProofs?.map((record) => (
+          <VerificationProofCard key={record.id} record={record} />
         ))}
 
         {/* This turn's subagents: native task fan-out (same projection as the
@@ -450,6 +454,7 @@ export const Conversation = memo(function Conversation({
   approvalError,
   onAnswerApproval,
   gatewayApprovals,
+  verificationProofs,
   onGatewayApprovalResolved,
   sendNowFor,
   onSendNow,
@@ -505,10 +510,8 @@ export const Conversation = memo(function Conversation({
   answeringApproval?: boolean;
   approvalError?: string | null;
   onAnswerApproval?: (decision: ApprovalDecision) => void | Promise<void>;
-  /** Gateway approvals (#77) for the thread's runs: pending cards act, resolved
-   *  cards stay as history; each renders under the turn whose run raised it. */
   gatewayApprovals?: readonly GatewayApproval[];
-  /** Nudges the approvals fetch lane after a card resolves locally. */
+  verificationProofs?: readonly ThreadVerificationProof[];
   onGatewayApprovalResolved?: () => void;
   /** Run id of the HEAD queued turn when a turn is running - that queued row gets
    *  the "Send now" steering affordance (opencode's control on our harness). */
@@ -642,13 +645,10 @@ export const Conversation = memo(function Conversation({
   const durableHandoffs = useMemo(() => deriveHandoffReceipts(productChildren), [productChildren]);
 
   const { byRun: approvalsByRun, orphans: orphanApprovals } = useMemo(
-    () =>
-      groupApprovalsByRun(
-        gatewayApprovals ?? [],
-        renderedTurns.map((t) => t.run.id),
-      ),
+    () => groupApprovalsByRun(gatewayApprovals ?? [], renderedTurns.map((t) => t.run.id)),
     [gatewayApprovals, renderedTurns],
   );
+  const proofsByRun = useThreadVerificationProofs(turns, verificationProofs);
 
   // Thread-error banner: the LATEST turn's real failure summary, dismissible for
   // the session (a NEW error re-appears because the key includes the message).
@@ -716,6 +716,7 @@ export const Conversation = memo(function Conversation({
                 onOpenProductChild={onOpenProductChild}
                 handoffs={mergeHandoffReceipts(handoffReceipts?.get(turn.run.id), durableHandoffs.get(turn.run.id))}
                 approvals={approvalsByRun.get(turn.run.id)}
+                verificationProofs={proofsByRun.get(turn.run.id)}
                 onGatewayApprovalResolved={onGatewayApprovalResolved}
                 isLatestTurn={index === renderedTurns.length - 1}
                 windowOwnsRunMarker={windowOwnsRunMarker}
