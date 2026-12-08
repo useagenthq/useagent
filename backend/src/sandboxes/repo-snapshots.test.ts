@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import type {
   SandboxCreateOptions,
   SandboxHandle,
@@ -395,9 +395,10 @@ describe("repository sandbox snapshot lifecycle", () => {
     const store = {
       ...baseStore,
       async findActive() {
-        throw new Error("snapshot database unavailable");
+        throw new Error("org-alpha acme/web secret-canary");
       },
     };
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
     const executed: string[] = [];
 
     const result = await runRepoSetupWithSnapshot({
@@ -424,6 +425,10 @@ describe("repository sandbox snapshot lifecycle", () => {
 
     expect(executed).toEqual(["bun install --frozen-lockfile"]);
     expect(result.setupMetadata.snapshot_used).toBe(false);
+    expect(warn).toHaveBeenCalledWith(
+      "[repo-snapshot] lookup failed; treating as cache miss",
+    );
+    warn.mockRestore();
   });
 
   test("6. expired snapshots are rejected on lookup and cleaned up by expiration helper", async () => {

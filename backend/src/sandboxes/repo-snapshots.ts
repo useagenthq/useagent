@@ -385,6 +385,7 @@ export async function lookupRepoSnapshot(input: {
       providerKind: input.providerKind,
     });
   } catch {
+    console.warn("[repo-snapshot] lookup failed; treating as cache miss");
     return { status: "miss" };
   }
   if (!record) return { status: "miss" };
