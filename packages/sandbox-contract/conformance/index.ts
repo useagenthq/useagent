@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
-import type { SandboxCreateOptions, SandboxProvider } from "../src/index";
+import {
+  providerSupportsSnapshots,
+  type SandboxCreateOptions,
+  type SandboxProvider,
+} from "../src/index";
 
 export interface SandboxProviderConformanceFixture {
   provider: SandboxProvider;
@@ -7,6 +11,7 @@ export interface SandboxProviderConformanceFixture {
   createdId: string;
   existingId: string;
   listedIds: readonly string[];
+  snapshotName?: string;
 }
 
 export function sandboxProviderConformance(
@@ -24,5 +29,21 @@ export function sandboxProviderConformance(
     expect(created.id).toBe(createdId);
     expect(existing.id).toBe(existingId);
     expect(listed).toEqual([...listedIds]);
+  });
+
+  test(`${providerName} declares snapshot capability consistently`, async () => {
+    const { provider, createdId, snapshotName } = fixture();
+    if (!providerSupportsSnapshots(provider)) {
+      expect(Boolean(provider.capabilities?.snapshots)).toBe(false);
+      return;
+    }
+    expect(typeof provider.createSnapshot).toBe("function");
+    expect(typeof provider.deleteSnapshot).toBe("function");
+    if (snapshotName) {
+      const info = await provider.createSnapshot!(createdId, snapshotName);
+      expect(info.id.length).toBeGreaterThan(0);
+      expect(info.name).toBe(snapshotName);
+      await provider.deleteSnapshot!(info.id);
+    }
   });
 }

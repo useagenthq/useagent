@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type {
+  SandboxCapabilities,
   SandboxCreateOptions,
   SandboxExecuteResult,
   SandboxDesktopAccess,
@@ -13,12 +14,14 @@ import type {
   SandboxLabelStore,
   SandboxProviderPorts,
   SandboxSession,
+  SandboxSnapshotInfo,
   SandboxTemplateStatus,
 } from "@useagent/sandbox-contract";
 import {
   SandboxNotFoundError,
   SandboxTerminalUnavailableError,
   memorySandboxLabelStore,
+  resolveCreateSnapshot,
 } from "@useagent/sandbox-contract";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -861,6 +864,7 @@ class BoxProvider implements SandboxProvider {
   }
 
   async create(options: SandboxCreateOptions = {}): Promise<SandboxHandle> {
+    const snapshot = resolveCreateSnapshot(options);
     const created = await this.api.request<{ box: BoxRecord }>(
       "POST",
       "/boxes",
@@ -869,7 +873,7 @@ class BoxProvider implements SandboxProvider {
         // Absolute, not idle: the delete interval bounds the box's life.
         ttlSeconds: boxTtlSeconds(options),
         ...(options.envVars && Object.keys(options.envVars).length > 0 ? { env: options.envVars } : {}),
-        ...(options.snapshot ? { from: options.snapshot } : {}),
+        ...(snapshot ? { from: snapshot } : {}),
         ...(this.config.environment ? { environment: this.config.environment } : {}),
       },
       { "Idempotency-Key": crypto.randomUUID() },
@@ -889,6 +893,22 @@ class BoxProvider implements SandboxProvider {
       throw error;
     }
     return new BoxSandboxHandle(this.api, this.labels, ready, labels);
+  }
+
+  readonly capabilities: SandboxCapabilities = { snapshots: true };
+
+  async createSnapshot(sourceSandboxId: string, name: string): Promise<SandboxSnapshotInfo> {
+    const status = await this.saveTemplate(sourceSandboxId, name);
+    return {
+      id: status.name,
+      name: status.name,
+      state: status.state,
+      ...(status.detail ? { detail: status.detail } : {}),
+    };
+  }
+
+  async deleteSnapshot(snapshotIdOrName: string): Promise<void> {
+    await this.deleteTemplate(snapshotIdOrName);
   }
 
   /** A named snapshot's state by lookup only: Box snapshots never park, so nothing is activated. */

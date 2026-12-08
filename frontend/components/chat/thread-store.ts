@@ -229,6 +229,10 @@ export function createThreadStore(options: ThreadStoreOptions = {}): ThreadStore
     (prev.engine_session_id ?? null) !== (next.engine_session_id ?? null) ||
     prev.memory_scope !== next.memory_scope ||
     prev.duration_ms !== next.duration_ms ||
+    (prev.setup_metadata?.setup_duration_ms ?? null) !==
+      (next.setup_metadata?.setup_duration_ms ?? null) ||
+    (prev.setup_metadata?.snapshot_used ?? null) !==
+      (next.setup_metadata?.snapshot_used ?? null) ||
     (prev.uploads?.length ?? 0) !== (next.uploads?.length ?? 0);
 
   /** Insert a NEW run id keeping `order` in canonical thread order (the run's

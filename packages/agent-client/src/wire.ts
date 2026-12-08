@@ -199,6 +199,16 @@ export interface RunConnector {
   readonly channel_name?: string | null;
 }
 
+/** Repository setup timing and sandbox snapshot reuse telemetry recorded on a run. */
+export interface RunSetupMetadata {
+  readonly setup_duration_ms: number | null;
+  readonly snapshot_used: boolean;
+  readonly snapshot_id?: string | null;
+  readonly snapshot_created_at?: string | null;
+  readonly invalidation_reason?: string | null;
+  readonly restoration_failure?: string | null;
+}
+
 // ── Runs + steps (GET /api/runs, GET /api/runs/:id?thread=1) ──────────────────
 
 export interface ApiStep {
@@ -278,6 +288,9 @@ export interface ApiRun {
   /** The connector this turn arrived through, when it was not typed in the
    *  product. Tolerant: an older backend omits it. */
   connector?: RunConnector | null;
+  /** Repository setup timing and sandbox snapshot reuse telemetry. Tolerant:
+   *  an older backend omits it. */
+  setup_metadata?: RunSetupMetadata | null;
   created_at: string;
   updated_at: string;
   steps: ApiStep[];

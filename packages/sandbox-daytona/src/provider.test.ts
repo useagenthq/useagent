@@ -833,4 +833,56 @@ describe("Daytona sandbox provider", () => {
     expect(resolved).toBe(true);
     expect(handle.state).toBe("destroyed");
   });
+
+  test("creates, restores via snapshotId, and deletes snapshots", async () => {
+    const createdSnapshots: string[] = [];
+    const deletedSnapshots: string[] = [];
+    const createCalls: Array<Record<string, unknown>> = [];
+    const raw = {
+      ...fakeSandbox({ id: "daytona-source" }),
+      createSnapshot: async (name: string) => {
+        createdSnapshots.push(name);
+      },
+    };
+    const client: DaytonaClientPort = {
+      create: async (options) => {
+        createCalls.push({ ...(options ?? {}) });
+        return fakeSandbox({ id: "daytona-from-snap" });
+      },
+      get: async (id) => {
+        if (id === raw.id) return raw;
+        throw new DaytonaNotFoundError("missing");
+      },
+      async *list() {
+        yield raw;
+      },
+      snapshot: {
+        get: async (name) => {
+          if (createdSnapshots.includes(name) && !deletedSnapshots.includes(name)) {
+            return { name, state: "active" };
+          }
+          throw new DaytonaNotFoundError("not found");
+        },
+        activate: async (snapshot) => ({ ...snapshot, state: "active" }),
+        delete: async (snapshot) => {
+          deletedSnapshots.push(snapshot.name);
+        },
+      },
+    };
+    const provider = daytonaSandboxProvider(config, client);
+    expect(provider.capabilities?.snapshots).toBe(true);
+
+    const info = await provider.createSnapshot!("daytona-source", "repo-snap-1");
+    expect(info).toEqual({ id: "repo-snap-1", name: "repo-snap-1", state: "active" });
+    expect(createdSnapshots).toEqual(["repo-snap-1"]);
+
+    const restored = await provider.create({ snapshotId: "repo-snap-1", snapshot: "base-template" });
+    expect(restored.id).toBe("daytona-from-snap");
+    expect(createCalls[0]).toEqual({ snapshot: "repo-snap-1" });
+
+    await provider.deleteSnapshot!("repo-snap-1");
+    expect(deletedSnapshots).toEqual(["repo-snap-1"]);
+    // Deleting an absent snapshot is idempotent.
+    await provider.deleteSnapshot!("repo-snap-1");
+  });
 });

@@ -1,6 +1,14 @@
+import { providerSupportsSnapshots } from "@useagent/sandbox-contract";
 import { sandboxRuntimeLayout, type SandboxHandle } from "../sandboxes/provider";
 import { SANDBOX_STATE_DIR } from "../sandboxes/sandbox-names";
 import type { SandboxBinding } from "../sandboxes/binding";
+import {
+  dbRepoSnapshotStore,
+  runRepoSetupWithSnapshot,
+  type RepoSnapshotStore,
+} from "../sandboxes/repo-snapshots";
+import { parseRepoRef } from "../github/repo-ref";
+import { setRunSetupMetadata } from "../runs/repo";
 import { acquireThreadSandbox } from "./thread-sandbox";
 import {
   checkoutPullRequestResources,
@@ -81,6 +89,8 @@ export async function prepareSandboxTurn<T>(
   options: SandboxTurnPreparationOptions<T>,
   dependencies: {
     readonly acquireThreadSandbox: typeof acquireThreadSandbox;
+    readonly repoSnapshotStore?: RepoSnapshotStore;
+    readonly persistSetupMetadata?: typeof setRunSetupMetadata;
   } = { acquireThreadSandbox },
 ): Promise<PreparedSandboxTurn<T>> {
   const secretInjection = await composeSecretEnv(ctx, { excludeNames: PROVIDER_SECRET_NAMES });
@@ -191,6 +201,37 @@ export async function prepareSandboxTurn<T>(
             ctx,
             runtimeLayout,
           );
+          if (
+            !lease.reused &&
+            ctx.orgId &&
+            ctx.repos?.length === 1 &&
+            (providerSupportsSnapshots(lease.binding.provider) ||
+              dependencies.repoSnapshotStore !== undefined)
+          ) {
+            const { repo, branch } = parseRepoRef(ctx.repos[0]!);
+            const repoDir = `${workdir}/${repo}`;
+            const store = dependencies.repoSnapshotStore ?? dbRepoSnapshotStore();
+            const persistMeta = dependencies.persistSetupMetadata ?? setRunSetupMetadata;
+            const setupResult = await runRepoSetupWithSnapshot({
+              orgId: ctx.orgId,
+              repo,
+              branch,
+              repoDir,
+              sandbox,
+              provider: lease.binding.provider,
+              runtimeConfig: {
+                providerKind: lease.binding.kind,
+                baseTemplate: options.snapshot || null,
+              },
+              store,
+              restoredSnapshot: lease.repoSnapshot?.record ?? null,
+              restorationFailure: lease.repoSnapshot?.restorationFailure ?? null,
+              onStep: async (label) => {
+                await ctx.emit({ kind: "command", label, chip: "setup" });
+              },
+            });
+            await persistMeta(ctx.runId, setupResult.setupMetadata).catch(() => {});
+          }
           return [...new Set([...changed, ...pullRequests])];
         }),
         stage("inputs", () => materializeRunInputs(sandbox, ctx, resourceUser)),

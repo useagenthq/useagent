@@ -5,7 +5,7 @@
 
 import type {
   ApiNativeChildSummary, ApiRun, ApiRunLifecycle, ApiRunSummary, ApiStep,
-  ApiThreadOutlineTurn, RepoRef, RunConnector, RunResource, RunUpload,
+  ApiThreadOutlineTurn, RepoRef, RunConnector, RunResource, RunSetupMetadata, RunUpload,
 } from "./wire";
 import {
   ENGINE_IDS, MEMORY_SCOPES, NATIVE_CHILD_SUMMARY_STATUSES, PERMISSION_MODES, RUN_LOCATIONS, RUN_STATUSES, STEP_KINDS,
@@ -363,6 +363,33 @@ export function decodeThreadOutlineTurn(value: unknown): ApiThreadOutlineTurn | 
   };
 }
 
+function decodeRunSetupMetadata(value: unknown): RunSetupMetadata | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  const record = asRecord(value);
+  if (
+    !record ||
+    !(record.setup_duration_ms === null || typeof record.setup_duration_ms === "number") ||
+    typeof record.snapshot_used !== "boolean"
+  ) {
+    return undefined;
+  }
+  return {
+    setup_duration_ms: record.setup_duration_ms,
+    snapshot_used: record.snapshot_used,
+    ...(isNullableString(record.snapshot_id) ? { snapshot_id: record.snapshot_id } : {}),
+    ...(isNullableString(record.snapshot_created_at)
+      ? { snapshot_created_at: record.snapshot_created_at }
+      : {}),
+    ...(isNullableString(record.invalidation_reason)
+      ? { invalidation_reason: record.invalidation_reason }
+      : {}),
+    ...(isNullableString(record.restoration_failure)
+      ? { restoration_failure: record.restoration_failure }
+      : {}),
+  };
+}
+
 /** Decode a full run row at an untrusted HTTP/SSE boundary. */
 export function decodeApiRun(value: unknown): ApiRun | null {
   const record = asRecord(value);
@@ -394,6 +421,7 @@ export function decodeApiRun(value: unknown): ApiRun | null {
   const uploads = record.uploads.map(decodeRunUpload);
   const steps = record.steps.map(decodeApiStep);
   if (uploads.some((item) => item === null) || steps.some((item) => item === null)) return null;
+  const setupMetadata = decodeRunSetupMetadata(record.setup_metadata);
   return {
     ...summary,
     org_id: record.org_id,
@@ -418,6 +446,7 @@ export function decodeApiRun(value: unknown): ApiRun | null {
       ? { run_location: record.run_location as RunLocation | null }
       : {}),
     ...(typeof record.thread_seq === "number" ? { thread_seq: record.thread_seq } : {}),
+    ...(setupMetadata !== undefined ? { setup_metadata: setupMetadata } : {}),
     skill_id: record.skill_id,
     skill_version: record.skill_version,
     skill_content_hash: record.skill_content_hash,
