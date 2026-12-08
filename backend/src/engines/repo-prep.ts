@@ -23,6 +23,7 @@ type RepoCheckoutContext = RepoCloneContext & Pick<EngineRunContext, "repos">;
 type RepoCloneOptions = {
   readonly useGithubCredential?: boolean;
   readonly runtimeLayout?: SandboxRuntimeLayout;
+  readonly refreshSnapshot?: boolean;
 };
 const ROOT_RUNTIME_LAYOUT: SandboxRuntimeLayout = {
   home: "/root",
@@ -161,7 +162,43 @@ export async function ensureRepoClone(
     emptyDirectoryState +
     `else echo state:occupied; fi`;
   const idState = (await sandbox.process.executeCommand(idScript, undefined, undefined, 15)).result ?? "";
-  if (idState.includes("state:reuse")) return false;
+  if (idState.includes("state:reuse")) {
+    if (!options.refreshSnapshot) return false;
+    const authEnv = await githubAuthEnv(repo, ctx.orgId, {
+      ...options,
+      useGithubCredential: runtimeLayout.runsAsRoot
+        ? options.useGithubCredential
+        : false,
+    });
+    const target = branch ? shq(`origin/${branch}`) : '"origin/$BRANCH"';
+    const refreshScript =
+      `set -e; DIR=${shq(dir)}; ` +
+      `BRANCH="$(git -c safe.directory="$DIR" -C "$DIR" rev-parse --abbrev-ref HEAD)"; ` +
+      `git -c safe.directory="$DIR" -C "$DIR" fetch --prune --quiet origin; ` +
+      `TARGET=${target}; ` +
+      `if ! git -c safe.directory="$DIR" -C "$DIR" reset --hard "$TARGET"; ` +
+      `then echo refresh:failed; exit 1; fi; ` +
+      (runtimeLayout.runsAsRoot ? `chown -R 1000:1000 -- "$DIR"; ` : "") +
+      `echo "refresh:ok sha=$(git -c safe.directory="$DIR" -C "$DIR" rev-parse HEAD)"`;
+    await ctx.emit({
+      kind: "command",
+      label: `Fetching latest ${repo}${branch ? ` (${branch})` : ""}`,
+      chip: "git",
+    });
+    const refreshed = await sandbox.process.executeCommand(
+      refreshScript,
+      undefined,
+      authEnv,
+      120,
+    );
+    if ((refreshed.exitCode ?? 1) !== 0 || !/refresh:ok\b/u.test(refreshed.result ?? "")) {
+      const detail = (refreshed.result ?? "").replace(/refresh:\w+/gu, "").trim();
+      throw new Error(
+        `failed to fetch latest ${branch ? `${repo} (${branch})` : repo}${detail ? `: ${truncate(detail, 200)}` : ""}`,
+      );
+    }
+    return true;
+  }
   if (idState.includes("state:ownership")) return true;
 
   if (idState.includes("state:agent-branch")) {
@@ -408,6 +445,7 @@ export async function prepareRepos(
   workdir: string,
   ctx: EngineRunContext,
   runtimeLayout: SandboxRuntimeLayout = ROOT_RUNTIME_LAYOUT,
+  options: { readonly refreshSnapshot?: boolean } = {},
 ): Promise<readonly string[]> {
   const repos = ctx.repos ?? [];
   const end = ctx.timing?.begin(RUN_TIMING_STAGES.repoPrep);
@@ -422,6 +460,7 @@ export async function prepareRepos(
       const changed = await ensureRepoClone(sandbox, workdir, r, ctx, {
         useGithubCredential: shouldUseGithubCredential(r, ctx.resolvedResources ?? []),
         runtimeLayout,
+        refreshSnapshot: options.refreshSnapshot,
       });
       if (changed) changedPaths.push(`${workdir}/${parseRepoRef(r).repo}`);
     }

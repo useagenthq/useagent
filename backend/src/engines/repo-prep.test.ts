@@ -65,6 +65,7 @@ function fakeSandbox(opts: FakeSandboxOptions = {}): {
       calls.push({ cmd, env });
       if (/echo state:absent/.test(cmd) && !/git clone/.test(cmd)) return { result: `state:${opts.state ?? "absent"}`, exitCode: 0 };
       if (/refs\/pull\//.test(cmd)) return { result: opts.pullOut ?? "pr:ok", exitCode: opts.pullExit ?? 0 };
+      if (/fetch --prune/.test(cmd)) return { result: opts.switchOut ?? "refresh:ok", exitCode: opts.switchExit ?? 0 };
       if (/git .* -C .* (fetch|checkout)/.test(cmd)) return { result: opts.switchOut ?? "switch:ok", exitCode: opts.switchExit ?? 0 };
       if (/git clone/.test(cmd)) return { result: opts.cloneOut ?? "clone:ok", exitCode: opts.cloneExit ?? 0 };
       return { result: "", exitCode: 0 };
@@ -693,6 +694,24 @@ describe("repo-prep: shared engine-neutral repository preparation", () => {
     expect(changed).toBe(false);
     expect(cloneCmd(calls)).toBeUndefined();
     expect(emits.some((e) => e.label?.startsWith("Cloning"))).toBe(false);
+  });
+
+  test("a restored snapshot fetches and resets to the current repository branch before reuse", async () => {
+    const { sandbox, calls } = fakeSandbox({ state: "reuse" });
+    const { ctx } = fakeCtx();
+
+    const changed = await ensureRepoClone(sandbox, "/w", "acme/widget:dev", ctx, {
+      useGithubCredential: false,
+      refreshSnapshot: true,
+    });
+
+    expect(changed).toBe(true);
+    const refresh = calls.find((call) => /fetch --prune/.test(call.cmd));
+    expect(refresh?.cmd).toContain("fetch --prune --quiet origin");
+    expect(refresh?.cmd).toContain("TARGET='origin/dev'");
+    expect(refresh?.cmd).toContain('reset --hard "$TARGET"');
+    expect(refresh?.cmd).toContain('chown -R 1000:1000 -- "$DIR"');
+    expect(refresh?.env).toEqual({});
   });
 
   test("a missing trusted ownership receipt repairs transfer without repeating Git", async () => {

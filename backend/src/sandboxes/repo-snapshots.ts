@@ -376,12 +376,17 @@ export async function lookupRepoSnapshot(input: {
   if (!orgId) return { status: "miss" };
 
   const now = (input.now ?? (() => new Date()))();
-  const record = await input.store.findActive({
-    orgId,
-    repo: normalizeRepoKey(input.repo),
-    branch: normalizeBranchKey(input.branch),
-    providerKind: input.providerKind,
-  });
+  let record: RepoSnapshotRecord | null;
+  try {
+    record = await input.store.findActive({
+      orgId,
+      repo: normalizeRepoKey(input.repo),
+      branch: normalizeBranchKey(input.branch),
+      providerKind: input.providerKind,
+    });
+  } catch {
+    return { status: "miss" };
+  }
   if (!record) return { status: "miss" };
 
   if (record.expiresAt.getTime() <= now.getTime()) {
@@ -550,6 +555,13 @@ export interface RunRepoSetupWithSnapshotInput {
   readonly restorationFailure?: string | null;
   /** Optional explicit setup command overriding auto-detected install command. */
   readonly setupCommand?: string | null;
+  readonly setupUser?: {
+    readonly uid: number;
+    readonly gid: number;
+    readonly home: string;
+    readonly ownershipMarker: string;
+    readonly rootAccessCommand: string;
+  };
   /** Override lockfile/script inspection (useful in tests). */
   readonly inspected?: InspectedRepoSetup;
   readonly ttlMs?: number;
@@ -587,6 +599,24 @@ export async function runRepoSetupWithSnapshot(
     setupCommand,
     runtimeConfig: input.runtimeConfig,
   });
+
+  if (input.setupUser && !input.restoredSnapshot) {
+    const { uid, gid, ownershipMarker } = input.setupUser;
+    const parent = ownershipMarker.slice(0, ownershipMarker.lastIndexOf("/"));
+    const prepared = await input.sandbox.process.executeCommand(
+      `set -eu\n` +
+        `chown -R ${uid}:${gid} -- ${shq(input.repoDir)}\n` +
+        `install -d -m 700 ${shq(parent)}\n` +
+        `printf 'uid=%s gid=%s\\n' ${uid} ${gid} > ${shq(ownershipMarker)}\n` +
+        `chmod 600 ${shq(ownershipMarker)}`,
+      undefined,
+      undefined,
+      60,
+    );
+    if ((prepared.exitCode ?? 1) !== 0) {
+      throw new Error("failed to prepare repository for the agent user");
+    }
+  }
 
   // Fast path: sandbox was restored from a matching snapshot -> skip setup!
   if (input.restoredSnapshot && input.restoredSnapshot.fingerprint === fingerprint) {
@@ -631,8 +661,24 @@ export async function runRepoSetupWithSnapshot(
   // Run fresh setup if there is a setup command.
   if (setupCommand) {
     await input.onStep?.(`Running repository setup (${setupCommand})`);
+    let command = setupCommand;
+    if (input.setupUser) {
+      const { uid, gid, home, rootAccessCommand } = input.setupUser;
+      const access = await input.sandbox.process.executeCommand(
+        `set -eu\n${rootAccessCommand}`,
+        undefined,
+        undefined,
+        15,
+      );
+      if ((access.exitCode ?? 1) !== 0) {
+        throw new Error("failed to prepare repository setup access for the agent user");
+      }
+      command =
+        `setpriv --reuid=${uid} --regid=${gid} --clear-groups --no-new-privs -- ` +
+        `env HOME=${shq(home)} USER=user LOGNAME=user sh -c ${shq(setupCommand)}`;
+    }
     const result = await input.sandbox.process.executeCommand(
-      setupCommand,
+      command,
       input.repoDir,
       undefined,
       600,

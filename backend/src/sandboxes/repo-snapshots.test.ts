@@ -136,6 +136,47 @@ describe("repository sandbox snapshot lifecycle", () => {
     expect(store.records.size).toBe(1);
   });
 
+  test("repository setup runs as the non-root agent user", async () => {
+    const commands: string[] = [];
+    const provider = fakeSnapshotProvider();
+    const result = await runRepoSetupWithSnapshot({
+      orgId: "org-alpha",
+      repo: "acme/web",
+      branch: "main",
+      repoDir: "/root/work/acme/web",
+      sandbox: fakeSandbox({
+        onExec: (command) => {
+          commands.push(command);
+          return { exitCode: 0, result: "" };
+        },
+      }),
+      provider,
+      runtimeConfig: { providerKind: "daytona" },
+      store: memoryRepoSnapshotStore(),
+      inspected: {
+        lockfileHashes: { "bun.lock": "aaa111" },
+        setupScriptPath: null,
+        setupScriptHash: null,
+        detectedInstallCommand: "bun install --frozen-lockfile",
+      },
+      setupUser: {
+        uid: 1000,
+        gid: 1000,
+        home: "/home/user",
+        ownershipMarker: "/root/.useagent/repo-runtime-ownership/repo",
+        rootAccessCommand: "setfacl -m 'u:1000:x' /root",
+      },
+    });
+
+    expect(commands[0]).toContain("chown -R 1000:1000 -- '/root/work/acme/web'");
+    expect(commands[1]).toContain("setfacl -m 'u:1000:x' /root");
+    const setup = commands.find((command) => command.includes("setpriv"));
+    expect(setup).toContain("setpriv --reuid=1000 --regid=1000 --clear-groups --no-new-privs");
+    expect(setup).toContain("env HOME='/home/user' USER=user LOGNAME=user sh -c");
+    expect(setup).toContain("'bun install --frozen-lockfile'");
+    expect(result.snapshotCreated).not.toBeNull();
+  });
+
   test("2. second run reuses compatible snapshot and skips redundant dependency install", async () => {
     const store = memoryRepoSnapshotStore();
     const provider = fakeSnapshotProvider();
@@ -347,6 +388,42 @@ describe("repository sandbox snapshot lifecycle", () => {
 
     expect(provider.savedSnapshots).toEqual([]);
     expect(store.records.size).toBe(0);
+  });
+
+  test("snapshot-store read errors are cache misses and do not block repository setup", async () => {
+    const baseStore = memoryRepoSnapshotStore();
+    const store = {
+      ...baseStore,
+      async findActive() {
+        throw new Error("snapshot database unavailable");
+      },
+    };
+    const executed: string[] = [];
+
+    const result = await runRepoSetupWithSnapshot({
+      orgId: "org-alpha",
+      repo: "acme/web",
+      branch: "main",
+      repoDir: "/root/work/acme/web",
+      sandbox: fakeSandbox({
+        onExec: (command) => {
+          executed.push(command);
+          return { exitCode: 0, result: "installed" };
+        },
+      }),
+      provider: fakeSnapshotProvider(),
+      runtimeConfig: { providerKind: "daytona" },
+      store,
+      inspected: {
+        lockfileHashes: { "bun.lock": "aaa111" },
+        setupScriptPath: null,
+        setupScriptHash: null,
+        detectedInstallCommand: "bun install --frozen-lockfile",
+      },
+    });
+
+    expect(executed).toEqual(["bun install --frozen-lockfile"]);
+    expect(result.setupMetadata.snapshot_used).toBe(false);
   });
 
   test("6. expired snapshots are rejected on lookup and cleaned up by expiration helper", async () => {
