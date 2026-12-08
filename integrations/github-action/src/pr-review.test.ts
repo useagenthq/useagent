@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   buildBoundedDiffContext,
+  buildPrReviewPrompt,
   findingFingerprint,
   findingMarker,
   isCommitAlreadyReviewed,
@@ -166,4 +167,28 @@ describe("buildBoundedDiffContext", () => {
     expect(context).not.toContain("ghp_1234567890abcdef1234567890");
     expect(context).toContain("diff truncated");
   });
+});
+
+test("redacts the full PR description before applying its prompt limit", () => {
+  const privateKeyMaterial = "private-key-material\n".repeat(400);
+  const privateKey = `-----BEGIN RSA PRIVATE KEY-----\n${privateKeyMaterial}-----END RSA PRIVATE KEY-----`;
+  const prompt = buildPrReviewPrompt(
+    "useagenthq/useagent",
+    {
+      number: 42,
+      title: "Review this change",
+      body: `Description\n${privateKey}\nEnd`,
+      headSha: "a".repeat(40),
+      headRef: "feature",
+      baseRef: "main",
+      headRepoFullName: "useagenthq/useagent",
+      baseRepoFullName: "useagenthq/useagent",
+      state: "open",
+    },
+    [],
+    10,
+  );
+
+  expect(prompt).not.toContain(privateKeyMaterial);
+  expect(prompt).toContain("[REDACTED_PRIVATE_KEY]");
 });

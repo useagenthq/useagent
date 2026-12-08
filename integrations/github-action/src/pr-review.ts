@@ -306,7 +306,7 @@ export function buildPrReviewPrompt(
 ): string {
   const diffContext = buildBoundedDiffContext(files, knownSecrets);
   const prDescription = pr.body.trim()
-    ? redactSensitiveText(pr.body.trim().slice(0, 4_000), knownSecrets)
+    ? redactSensitiveText(pr.body.trim(), knownSecrets).slice(0, 4_000)
     : "(no description)";
 
   return [

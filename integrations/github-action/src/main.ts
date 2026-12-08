@@ -425,11 +425,10 @@ async function runFixCiMode(env: Env, eventName: string): Promise<void> {
   }
 
   const attempts = countCiFixAttempts(existingComments, pr.headSha);
-  const maxPrAttempts = Math.min(10, maxAttempts * 3);
-  if (attempts.forSha >= maxAttempts || attempts.forPr >= maxPrAttempts) {
+  if (attempts >= maxAttempts) {
     writeOutputs(env, { status: "skipped" });
     console.log(
-      `Skipping CI repair: attempt limit reached (${attempts.forSha}/${maxAttempts} for commit, ${attempts.forPr}/${maxPrAttempts} for PR #${pr.number}).`,
+      `Skipping CI repair: attempt limit reached (${attempts}/${maxAttempts} for commit ${pr.headSha.slice(0, 7)}).`,
     );
     return;
   }

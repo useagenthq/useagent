@@ -71,7 +71,7 @@ describe("extractCiFailure", () => {
 });
 
 describe("CI fix markers and attempt counting", () => {
-  test("detects duplicates and counts per-SHA and per-PR attempts", () => {
+  test("detects duplicates and counts attempts only for the current commit", () => {
     const comments = [
       { id: 1, body: `Attempt 1\n${ciFixMarker("aaaaaaa", "workflow_run:1")}`, user: { type: "Bot" } },
       { id: 2, body: `Attempt 2\n${ciFixMarker("aaaaaaa", "workflow_run:2")}`, user: { type: "Bot" } },
@@ -80,7 +80,8 @@ describe("CI fix markers and attempt counting", () => {
     ];
     expect(hasDuplicateCiFix(comments, "aaaaaaa", "workflow_run:1")).toBe(true);
     expect(hasDuplicateCiFix(comments, "aaaaaaa", "workflow_run:99")).toBe(false);
-    expect(countCiFixAttempts(comments, "aaaaaaa")).toEqual({ forSha: 2, forPr: 3 });
+    expect(countCiFixAttempts(comments, "aaaaaaa")).toBe(2);
+    expect(countCiFixAttempts(comments, "ccccccc")).toBe(0);
   });
 });
 

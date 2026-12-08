@@ -43,18 +43,14 @@ export function hasDuplicateCiFix(
 export function countCiFixAttempts(
   comments: readonly GitHubIssueComment[],
   headSha: string,
-): { readonly forSha: number; readonly forPr: number } {
+): number {
   const shaPrefix = ciFixShaPrefix(headSha);
-  let forSha = 0;
-  let forPr = 0;
+  let attempts = 0;
   for (const comment of comments) {
     if (!isBotAuthor(comment.user)) continue;
-    if (comment.body.includes(CI_FIX_MARKER_PREFIX)) {
-      forPr += 1;
-      if (comment.body.includes(shaPrefix)) forSha += 1;
-    }
+    if (comment.body.includes(shaPrefix)) attempts += 1;
   }
-  return { forSha, forPr };
+  return attempts;
 }
 
 export interface CiFailureContext {
