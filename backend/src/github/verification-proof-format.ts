@@ -48,10 +48,12 @@ function fencedBlock(content: string): string {
 }
 
 function stripAnsiEscapeCodes(value: string): string {
-  return value.replace(
-    /\u001B\[[0-?]*[ -/]*[@-~]|\u009B[0-?]*[ -/]*[@-~]|\u001B\](?:[^\u0007\u001B]|\u001B(?!\\))*(?:\u0007|\u001B\\)|\u001B[@-_]/gu,
-    "",
-  );
+  return value
+    .replace(
+      /\u001B\[[0-?]*[ -/]*[@-~]|\u009B[0-?]*[ -/]*[@-~]|\u001B\](?:[^\u0007\u001B]|\u001B(?!\\))*(?:\u0007|\u001B\\)|\u001B[@-_]/gu,
+      "",
+    )
+    .replace(/\u001B$/u, "");
 }
 
 function formatDuration(durationMs: number | null): string {

@@ -125,6 +125,30 @@ describe("verification proof capture and formatting", () => {
     expect(markdown).not.toContain("https://example.test");
   });
 
+  test("strips an escape character left at the end of truncated output", () => {
+    const proof = assembleVerificationProof({
+      orgId: ORG_ID,
+      runId: RUN_ID,
+      threadId: THREAD_ID,
+      steps: [makeStep()],
+      artifacts: [],
+      changedFiles: ["README.md"],
+      now: FIXED_NOW,
+    });
+    const markdown = formatVerificationProofMarkdown({
+      ...proof,
+      commands: [
+        {
+          ...proof.commands[0]!,
+          output: `${"x".repeat(3_499)}\u001b`,
+          outputTruncated: true,
+        },
+      ],
+    });
+
+    expect(markdown).not.toContain("\u001b");
+  });
+
   test("2. never reports a failed test (non-zero exit code) as passed", () => {
     const proof = assembleVerificationProof({
       orgId: ORG_ID,
@@ -542,6 +566,28 @@ describe("verification proof capture and formatting", () => {
     const md = formatVerificationProofMarkdown(proof);
     expect(md).not.toContain(orgSecret);
     expect(md).not.toContain(ghToken);
+  });
+
+  test("redacts secrets in artifact names before they enter the public proof", () => {
+    const orgSecret = "org-secret-name-987";
+    const artifact = makeArtifact({
+      name: `desktop-${orgSecret}.png`,
+      sourcePath: `/workspace/${orgSecret}.png`,
+    });
+    const proof = assembleVerificationProof({
+      orgId: ORG_ID,
+      runId: RUN_ID,
+      threadId: THREAD_ID,
+      secretValues: [orgSecret],
+      steps: [makeStep()],
+      artifacts: [artifact],
+      changedFiles: ["frontend/app/page.tsx"],
+      now: FIXED_NOW,
+    });
+    const markdown = formatVerificationProofMarkdown(proof);
+
+    expect(proof.ui.desktopScreenshots[0]?.name).not.toContain(orgSecret);
+    expect(markdown).not.toContain(orgSecret);
   });
 
   test("recognizes common verification commands", () => {

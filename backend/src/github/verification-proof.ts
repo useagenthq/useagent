@@ -295,13 +295,14 @@ function toMediaProof(
   artifact: VerificationArtifactInput,
   kind: VerificationMediaKind,
   viewport: VerificationScreenshotViewport | null,
+  redactor: SecretRedactor,
 ): VerificationMediaProof {
   const descriptor = toArtifactDescriptor(artifact);
   return {
     artifactId: descriptor.id,
     runId: descriptor.run_id,
     threadId: descriptor.thread_id,
-    name: descriptor.name,
+    name: redactor.text(descriptor.name),
     contentType: descriptor.content_type,
     sizeBytes: descriptor.size_bytes,
     sha256: descriptor.sha256,
@@ -319,6 +320,7 @@ function assembleUiProof(input: {
   readonly threadId: string;
   readonly changedFiles: readonly string[];
   readonly artifacts: readonly VerificationArtifactInput[];
+  readonly redactor: SecretRedactor;
 }): VerificationUiProof {
   const changedUiFiles = detectChangedUiFiles(input.changedFiles);
   const required = changedUiFiles.length > 0;
@@ -338,7 +340,7 @@ function assembleUiProof(input: {
   for (const artifact of scopedArtifacts) {
     const classified = classifyMediaArtifact(artifact);
     if (!classified) continue;
-    const entry = toMediaProof(artifact, classified.kind, classified.viewport);
+    const entry = toMediaProof(artifact, classified.kind, classified.viewport, input.redactor);
     if (classified.kind === "recording") {
       recordings.push(entry);
     } else if (classified.viewport === "desktop") {
@@ -409,6 +411,7 @@ export function assembleVerificationProof(input: {
     threadId: input.threadId,
     changedFiles: input.changedFiles,
     artifacts: input.artifacts,
+    redactor,
   });
 
   return {
