@@ -6,27 +6,19 @@
 
 import {
   RiArrowDownSLine,
-  RiCheckLine,
   RiExternalLinkLine,
-  RiFileCopyLine,
   RiGlobalLine,
   RiRefreshLine,
   RiThumbDownLine,
   RiThumbUpLine,
 } from "@remixicon/react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import {
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useId,
-  useRef,
-  useState,
-} from "react";
+import { type ReactNode, useCallback, useEffect, useId, useState } from "react";
 
-import { cx } from "@/utils/cx";
+import { getCopyFeedback, useCopyToClipboard } from "@/components/session-ui/use-copy-to-clipboard";
 import { getFaviconUrl } from "@/lib/favicon";
 import { EASE_OUT } from "@/lib/motion";
+import { cx } from "@/utils/cx";
 
 import { AgentDisclosure } from "./agent-disclosure";
 
@@ -228,11 +220,13 @@ interface ResponseProps {
 
 function ResponseAction({
   label,
+  title = label,
   active = false,
   onClick,
   children,
 }: {
   label: string;
+  title?: string;
   active?: boolean;
   onClick: () => void;
   children: ReactNode;
@@ -243,7 +237,7 @@ function ResponseAction({
     <motion.button
       type="button"
       aria-label={label}
-      title={label}
+      title={title}
       aria-pressed={label === "Helpful" || label === "Not helpful" ? active : undefined}
       onClick={onClick}
       whileTap={reduce ? undefined : { scale: 0.9 }}
@@ -255,6 +249,21 @@ function ResponseAction({
     >
       {children}
     </motion.button>
+  );
+}
+
+function ResponseCopyAction({ copyText, onCopy }: { copyText?: string; onCopy?: () => void | Promise<void> }) {
+  const { state, copy, copyOperation } = useCopyToClipboard(1600);
+  const { title, Icon, iconClassName } = getCopyFeedback(state, "Copy response");
+  const handleCopy = useCallback(() => {
+    if (onCopy) void copyOperation(onCopy);
+    else if (copyText) void copy(copyText);
+  }, [copy, copyOperation, copyText, onCopy]);
+
+  return (
+    <ResponseAction label="Copy response" title={title} onClick={handleCopy}>
+      <Icon className={cx("size-3.5", iconClassName)} />
+    </ResponseAction>
   );
 }
 
@@ -283,10 +292,8 @@ export function StreamingResponsePanel({
 }: ResponseProps) {
   const reduce = useReducedMotion() ?? false;
   const baseId = useId();
-  const [copied, setCopied] = useState(false);
   const [internalFeedback, setInternalFeedback] = useState<StreamingResponseFeedback>(defaultFeedback);
   const [internalSourcesOpen, setInternalSourcesOpen] = useState(defaultSourcesOpen);
-  const copyTimer = useRef<number | undefined>(undefined);
   const currentFeedback = feedback ?? internalFeedback;
   const currentSourcesOpen = sourcesOpen ?? internalSourcesOpen;
   const streaming = status === "streaming";
@@ -296,22 +303,6 @@ export function StreamingResponsePanel({
   const shouldShowActions = showActions && !streaming && (canCopy || onRetry || complete || hasSources);
   const sourcesContentId = `${baseId}-sources`;
   const resolvedSourcePrefix = sourceIdPrefix ?? `response-source-${baseId.replace(/:/g, "")}`;
-
-  useEffect(
-    () => () => {
-      if (copyTimer.current) window.clearTimeout(copyTimer.current);
-    },
-    [],
-  );
-
-  const handleCopy = useCallback(async () => {
-    if (onCopy) await onCopy();
-    else if (copyText) await navigator.clipboard?.writeText(copyText);
-
-    setCopied(true);
-    if (copyTimer.current) window.clearTimeout(copyTimer.current);
-    copyTimer.current = window.setTimeout(() => setCopied(false), 1600);
-  }, [copyText, onCopy]);
 
   const setFeedback = (next: Exclude<StreamingResponseFeedback, null>) => {
     const value = currentFeedback === next ? null : next;
@@ -351,9 +342,7 @@ export function StreamingResponsePanel({
           >
             <div className={cx("flex items-center gap-0.5", actionsClassName)}>
               {canCopy ? (
-                <ResponseAction label={copied ? "Copied" : "Copy response"} onClick={handleCopy}>
-                  {copied ? <RiCheckLine className="size-3.5" /> : <RiFileCopyLine className="size-3.5" />}
-                </ResponseAction>
+                <ResponseCopyAction copyText={copyText} onCopy={onCopy} />
               ) : null}
               {onRetry ? (
                 <ResponseAction label="Retry response" onClick={onRetry}>

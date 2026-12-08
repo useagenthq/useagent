@@ -5,9 +5,26 @@
 // across copy controls. One body-level live region serves the whole page so
 // announcements never sit inside an alert or conversation scroller, and long
 // threads mount only one.
+import { RiCheckLine, RiErrorWarningLine, RiFileCopyLine } from "@remixicon/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 export type CopyState = "idle" | "copied" | "failed";
+// An override must return or await its clipboard promise; a void return counts as success.
+export type CopyOperation = () => void | Promise<void>;
+
+export function getCopyFeedback(state: CopyState, idleTitle: string) {
+  if (state === "copied") {
+    return { title: "Copied", Icon: RiCheckLine, iconClassName: "text-lime-600" };
+  }
+  if (state === "failed") {
+    return {
+      title: "Couldn't copy",
+      Icon: RiErrorWarningLine,
+      iconClassName: "text-text-error-primary",
+    };
+  }
+  return { title: idleTitle, Icon: RiFileCopyLine, iconClassName: undefined };
+}
 
 // Give assistive technology time to observe the clear before repeated text returns.
 const ANNOUNCE_DELAY_MS = 100;
@@ -93,8 +110,8 @@ export function useCopyToClipboard(resetAfterMs: number) {
     };
   }, []);
 
-  const copy = useCallback(
-    async (text: string) => {
+  const runCopy = useCallback(
+    async (operation: CopyOperation) => {
       const currentAttempt = ++attempt.current;
       if (resetTimer.current) {
         clearTimeout(resetTimer.current);
@@ -103,8 +120,7 @@ export function useCopyToClipboard(resetAfterMs: number) {
 
       let nextState: CopyState = "failed";
       try {
-        if (!navigator.clipboard) throw new Error("Clipboard API unavailable");
-        await navigator.clipboard.writeText(text);
+        await operation();
         nextState = "copied";
       } catch {
         nextState = "failed";
@@ -123,5 +139,14 @@ export function useCopyToClipboard(resetAfterMs: number) {
     [resetAfterMs],
   );
 
-  return { state, copy };
+  const copy = useCallback(
+    (text: string) =>
+      runCopy(() => {
+        if (!navigator.clipboard) throw new Error("Clipboard API unavailable");
+        return navigator.clipboard.writeText(text);
+      }),
+    [runCopy],
+  );
+
+  return { state, copy, copyOperation: runCopy };
 }
