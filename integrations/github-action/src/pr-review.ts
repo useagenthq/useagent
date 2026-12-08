@@ -6,6 +6,7 @@ import type {
   GitHubPullRequestReviewComment,
   GitHubReviewCommentDraft,
 } from "./github-api";
+import { isBotAuthor } from "./github-api";
 import { COMMENT_LIMIT } from "./helpers";
 import {
   asNonEmptyString,
@@ -42,12 +43,13 @@ export function isCommitAlreadyReviewed(
 ): boolean {
   const exactMarker = reviewShaMarker(headSha);
   for (const review of reviews) {
+    if (!isBotAuthor(review.user)) continue;
     const body = review.body ?? "";
     if (body.includes(exactMarker)) return true;
     if (review.commit_id === headSha && body.includes(PR_REVIEW_MARKER_PREFIX)) return true;
   }
   for (const comment of comments) {
-    if (comment.body.includes(exactMarker)) return true;
+    if (isBotAuthor(comment.user) && comment.body.includes(exactMarker)) return true;
   }
   return false;
 }
@@ -126,6 +128,7 @@ function existingFingerprints(comments: readonly GitHubPullRequestReviewComment[
   const pathLines = new Set<string>();
   const markerRe = /<!--\s*useagent-finding:([0-9a-f]{8,64})\s*-->/gi;
   for (const comment of comments) {
+    if (!isBotAuthor(comment.user)) continue;
     for (let match = markerRe.exec(comment.body); match; match = markerRe.exec(comment.body)) {
       fingerprints.add(match[1]!.toLowerCase());
     }

@@ -73,9 +73,10 @@ describe("extractCiFailure", () => {
 describe("CI fix markers and attempt counting", () => {
   test("detects duplicates and counts per-SHA and per-PR attempts", () => {
     const comments = [
-      { id: 1, body: `Attempt 1\n${ciFixMarker("aaaaaaa", "workflow_run:1")}` },
-      { id: 2, body: `Attempt 2\n${ciFixMarker("aaaaaaa", "workflow_run:2")}` },
-      { id: 3, body: `Other SHA\n${ciFixMarker("bbbbbbb", "workflow_run:3")}` },
+      { id: 1, body: `Attempt 1\n${ciFixMarker("aaaaaaa", "workflow_run:1")}`, user: { type: "Bot" } },
+      { id: 2, body: `Attempt 2\n${ciFixMarker("aaaaaaa", "workflow_run:2")}`, user: { type: "Bot" } },
+      { id: 3, body: `Other SHA\n${ciFixMarker("bbbbbbb", "workflow_run:3")}`, user: { type: "Bot" } },
+      { id: 4, body: `Forged\n${ciFixMarker("aaaaaaa", "workflow_run:99")}`, user: { type: "User" } },
     ];
     expect(hasDuplicateCiFix(comments, "aaaaaaa", "workflow_run:1")).toBe(true);
     expect(hasDuplicateCiFix(comments, "aaaaaaa", "workflow_run:99")).toBe(false);
@@ -118,5 +119,31 @@ describe("collectBoundedFailureLogs", () => {
     expect(logs.length).toBeLessThanOrEqual(MAX_CI_LOG_CHARS);
     expect(logs).toContain("FAIL src/foo.test.ts");
     expect(logs).not.toContain("ghp_1234567890abcdef1234567890");
+  });
+
+  test("redacts a private key before truncating a long job log", async () => {
+    const privateKeyMaterial = "private-key-material\n".repeat(1_000);
+    const privateKey = `-----BEGIN RSA PRIVATE KEY-----\n${privateKeyMaterial}-----END RSA PRIVATE KEY-----`;
+    const github = {
+      async listWorkflowRunJobs() {
+        return [{ id: 501, name: "test", conclusion: "failure" }];
+      },
+      async getJobLogs() {
+        return `FAIL\n${privateKey}`;
+      },
+    } as unknown as GitHubClient;
+
+    const logs = await collectBoundedFailureLogs(github, {
+      eventKind: "workflow_run",
+      sourceId: "workflow_run:10",
+      name: "CI",
+      headSha: "abcdef1234567",
+      hasHeadRepoMetadata: true,
+      pullRequestNumbers: [12],
+      workflowRunId: 10,
+    });
+
+    expect(logs).toContain("[REDACTED_PRIVATE_KEY]");
+    expect(logs).not.toContain("private-key-material");
   });
 });

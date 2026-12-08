@@ -10,12 +10,19 @@ export interface GitHubClientConfig {
 export interface GitHubIssueComment {
   readonly id: number;
   readonly body: string;
+  readonly user?: GitHubUser | null;
+}
+
+export interface GitHubUser {
+  readonly login?: string;
+  readonly type?: string | null;
 }
 
 export interface GitHubPullRequestReview {
   readonly id: number;
   readonly commit_id?: string | null;
   readonly body?: string | null;
+  readonly user?: GitHubUser | null;
 }
 
 export interface GitHubPullRequestReviewComment {
@@ -24,6 +31,11 @@ export interface GitHubPullRequestReviewComment {
   readonly line?: number | null;
   readonly original_line?: number | null;
   readonly body: string;
+  readonly user?: GitHubUser | null;
+}
+
+export function isBotAuthor(user: GitHubUser | null | undefined): boolean {
+  return user?.type?.toLowerCase() === "bot";
 }
 
 export interface GitHubPullRequestFile {

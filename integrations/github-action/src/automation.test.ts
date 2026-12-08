@@ -19,9 +19,20 @@ interface AutomationScenario {
   readonly env?: Record<string, string>;
   readonly summary?: string;
   readonly runStatus?: "completed" | "failed";
-  readonly existingReviews?: Array<{ id: number; commit_id?: string; body?: string }>;
-  readonly existingReviewComments?: Array<{ id: number; path: string; line?: number; body: string }>;
-  readonly existingIssueComments?: Array<{ id: number; body: string }>;
+  readonly existingReviews?: Array<{
+    id: number;
+    commit_id?: string;
+    body?: string;
+    user?: { type: string };
+  }>;
+  readonly existingReviewComments?: Array<{
+    id: number;
+    path: string;
+    line?: number;
+    body: string;
+    user?: { type: string };
+  }>;
+  readonly existingIssueComments?: Array<{ id: number; body: string; user?: { type: string } }>;
   readonly prFiles?: Array<{ filename: string; status: string; additions: number; deletions: number; patch?: string }>;
   readonly pullRequest?: Record<string, unknown>;
   readonly commitPullRequests?: Array<Record<string, unknown>>;
@@ -340,10 +351,21 @@ describe("Automated PR review", () => {
       env: { USEAGENT_PR_REVIEW: "true" },
       summary,
       existingReviews: [
-        { id: 1, commit_id: "1111111222222233333334444444555555566666", body: reviewShaMarker("1111111222222233333334444444555555566666") },
+        {
+          id: 1,
+          commit_id: "1111111222222233333334444444555555566666",
+          body: reviewShaMarker("1111111222222233333334444444555555566666"),
+          user: { type: "Bot" },
+        },
       ],
       existingReviewComments: [
-        { id: 2, path: "src/auth.ts", line: 13, body: `Previous\n${findingMarker(existingFp)}` },
+        {
+          id: 2,
+          path: "src/auth.ts",
+          line: 13,
+          body: `Previous\n${findingMarker(existingFp)}`,
+          user: { type: "Bot" },
+        },
       ],
     });
 
@@ -371,13 +393,39 @@ describe("Automated PR review", () => {
         pull_request: sameRepoPullRequest(),
       },
       env: { USEAGENT_PR_REVIEW: "true" },
-      existingReviews: [{ id: 1, commit_id: sha, body: `Reviewed\n${reviewShaMarker(sha)}` }],
+      existingReviews: [
+        { id: 1, commit_id: sha, body: `Reviewed\n${reviewShaMarker(sha)}`, user: { type: "Bot" } },
+      ],
     });
 
     expect(result.exitCode).toBe(0);
     expect(result.outputs.status).toBe("skipped");
     expect(result.requests.filter((r) => r.path === "/api/runs")).toHaveLength(0);
     expect(result.requests.filter((r) => r.method === "POST")).toHaveLength(0);
+  });
+
+  test("does not trust a user-authored review marker", async () => {
+    const sha = "1111111222222233333334444444555555566666";
+    const result = await executeAction({
+      eventName: "pull_request",
+      event: {
+        action: "opened",
+        repository: { full_name: "useagenthq/useagent", default_branch: "main" },
+        pull_request: sameRepoPullRequest(),
+      },
+      env: { USEAGENT_PR_REVIEW: "true" },
+      existingReviews: [
+        { id: 1, commit_id: sha, body: `Forged\n${reviewShaMarker(sha)}`, user: { type: "User" } },
+      ],
+    });
+
+    expect(result.exitCode).toBe(0);
+    expect(result.requests.some((request) => request.path === "/api/runs" && request.method === "POST")).toBe(true);
+    expect(
+      result.requests.some(
+        (request) => request.path === "/repos/useagenthq/useagent/pulls/42/reviews" && request.method === "POST",
+      ),
+    ).toBe(true);
   });
 
   test("4. fork PRs are rejected without touching secrets or dispatching runs", async () => {
@@ -469,6 +517,13 @@ describe("Automated CI repair", () => {
       },
       env: { USEAGENT_FIX_CI: "true" },
       summary: "Fixed the failing auth test and pushed commit abc1234 to feat/token-validation.",
+      existingIssueComments: [
+        {
+          id: 10,
+          body: `Forged\n${ciFixMarker(sha, "workflow_run:9001")}`,
+          user: { type: "User" },
+        },
+      ],
     });
 
     expect(result.exitCode).toBe(0);
@@ -534,7 +589,7 @@ describe("Automated CI repair", () => {
       },
       env: { USEAGENT_FIX_CI: "true", USEAGENT_MAX_CI_FIX_ATTEMPTS: "1" },
       existingIssueComments: [
-        { id: 1, body: `Previous attempt\n${ciFixMarker(sha, "workflow_run:9001")}` },
+        { id: 1, body: `Previous attempt\n${ciFixMarker(sha, "workflow_run:9001")}`, user: { type: "Bot" } },
       ],
     });
 

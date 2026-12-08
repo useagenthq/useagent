@@ -4,6 +4,7 @@ import type {
   GitHubIssueComment,
   GitHubWorkflowJob,
 } from "./github-api";
+import { isBotAuthor } from "./github-api";
 import { commentBody } from "./helpers";
 import {
   asNonEmptyString,
@@ -36,7 +37,7 @@ export function hasDuplicateCiFix(
   sourceId: string,
 ): boolean {
   const marker = ciFixMarker(headSha, sourceId);
-  return comments.some((comment) => comment.body.includes(marker));
+  return comments.some((comment) => isBotAuthor(comment.user) && comment.body.includes(marker));
 }
 
 export function countCiFixAttempts(
@@ -47,6 +48,7 @@ export function countCiFixAttempts(
   let forSha = 0;
   let forPr = 0;
   for (const comment of comments) {
+    if (!isBotAuthor(comment.user)) continue;
     if (comment.body.includes(CI_FIX_MARKER_PREFIX)) {
       forPr += 1;
       if (comment.body.includes(shaPrefix)) forSha += 1;
@@ -254,7 +256,10 @@ export async function collectBoundedFailureLogs(
         for (const job of failingJobs.slice(0, MAX_FAILING_JOBS_TO_FETCH)) {
           try {
             const logText = await github.getJobLogs(job.id);
-            sections.push(`### Logs for job: ${job.name}\n\`\`\`text\n${truncateTail(logText, Math.max(1_000, perJobBudget))}\n\`\`\``);
+            const redactedLogText = redactSensitiveText(logText, knownSecrets);
+            sections.push(
+              `### Logs for job: ${job.name}\n\`\`\`text\n${truncateTail(redactedLogText, Math.max(1_000, perJobBudget))}\n\`\`\``,
+            );
           } catch (error) {
             const message = error instanceof Error ? error.message : String(error);
             sections.push(`### Logs for job: ${job.name}\n(Could not fetch logs: ${message})`);
