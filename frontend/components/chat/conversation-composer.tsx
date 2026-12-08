@@ -30,6 +30,7 @@ import {
 } from "@/components/pro/running-phase";
 import { engineDisplayLabel } from "@/components/session-ui/provider-status-banner";
 import { useSpend } from "@/hooks/use-spend";
+import { useContinueOnEngine } from "@/components/chat/use-continue-engine";
 import { useResendRun } from "@/components/chat/use-resend-run";
 
 /**
@@ -198,8 +199,15 @@ export function ConversationComposer({
     });
   };
   const shownError = threadError ?? compactFailure;
-  // A thread error is always the newest turn's failure; Resend sends that turn again.
-  const resend = useResendRun(threadError ? (turns.at(-1)?.run.id ?? null) : null);
+  // A thread error is always the newest turn's failure; usage-limit failures
+  // offer one-click engine fallback, while other failures offer Resend.
+  const newestTurn = turns.at(-1);
+  const continueEngine = useContinueOnEngine(
+    threadError && newestTurn?.status === "failed" ? newestTurn.run : null,
+  );
+  const resend = useResendRun(
+    threadError && !continueEngine ? (newestTurn?.run.id ?? null) : null,
+  );
   const dismissShownError = () => {
     if (threadError) onDismissThreadError();
     else setCompactFailure(null);
@@ -237,6 +245,7 @@ export function ConversationComposer({
       threadError={shownError}
       onDismissThreadError={dismissShownError}
       threadErrorResend={resend}
+      threadErrorContinueEngine={continueEngine}
       notice={handoffNotice}
       onDismissNotice={onDismissHandoffNotice}
       engineUnavailable={engineUnavailable}

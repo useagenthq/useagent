@@ -79,6 +79,7 @@ import { runFeedbackRoutes } from "./runs/feedback-routes";
 import { createOperatorRoutes } from "./runs/operator-routes";
 import { portProxyRoutes } from "./runs/port-proxy";
 import { parsePreviewViewPath } from "./runs/preview-capability";
+import { registerRunContinueRoute } from "./runs/continue-route";
 import { registerRunResendRoute } from "./runs/resend-route";
 import { handleRunCreate, runsRoutes } from "./runs/routes";
 import { terminalRoutes } from "./runs/terminal";
@@ -293,6 +294,7 @@ export function createApp(options: CreateAppOptions = {}) {
 
   if (!resendRouteRegistered) {
     registerRunResendRoute(runsRoutes); // Lives outside runs/routes.ts, which is at its size cap.
+    registerRunContinueRoute(runsRoutes);
     resendRouteRegistered = true;
   }
   app.route("/api/runs", runsRoutes);

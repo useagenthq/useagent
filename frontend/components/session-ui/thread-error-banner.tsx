@@ -19,7 +19,9 @@
 // - Their Retry -> Resend (`resend`): it sends the failed prompt again as a new
 //   turn (POST /api/runs/:id/resend) and renders only when the caller passes it.
 
-import { RiCloseLine, RiErrorWarningLine, RiRestartLine } from "@remixicon/react";
+import type { EngineId } from "@useagent/agent-client/wire";
+import { RiArrowDownSLine, RiCloseLine, RiErrorWarningLine, RiRestartLine, RiSwapLine } from "@remixicon/react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/base/buttons/button";
 import { MessageCopyButton } from "@/components/session-ui/message-copy-button";
 
@@ -29,6 +31,63 @@ export interface ThreadErrorResend {
   readonly onResend: () => void;
   readonly pending: boolean;
   readonly error: string | null;
+}
+
+/** One ready engine + model option offered when a run hits a usage limit. */
+export interface FallbackEngineOption {
+  readonly engine: EngineId;
+  readonly engineLabel: string;
+  readonly model: string;
+  readonly modelLabel: string;
+}
+
+/** Continue-on-another-engine state for a failed run that hit a usage limit. */
+export interface ThreadErrorContinueEngine {
+  /** ISO-8601 reset timestamp reported by the provider, or null if unknown. */
+  readonly resetAt: string | null;
+  readonly options: readonly FallbackEngineOption[];
+  readonly onContinue: (engine: EngineId, model: string) => void;
+  readonly pending: boolean;
+  readonly pendingLabel: string | null;
+  readonly error: string | null;
+}
+
+/** Format a provider's ISO reset timestamp into a concise local-time notice
+ *  (with a relative hint when within 24h). Returns null when absent or invalid. */
+export function formatUsageLimitReset(
+  resetAt: string | null | undefined,
+  nowMs: number = Date.now(),
+): string | null {
+  if (!resetAt) return null;
+  const parsed = Date.parse(resetAt);
+  if (!Number.isFinite(parsed)) return null;
+  const resetDate = new Date(parsed);
+  const nowDate = new Date(nowMs);
+  const sameDay =
+    resetDate.getFullYear() === nowDate.getFullYear() &&
+    resetDate.getMonth() === nowDate.getMonth() &&
+    resetDate.getDate() === nowDate.getDate();
+  const timeText = resetDate.toLocaleTimeString(undefined, {
+    hour: "numeric",
+    minute: "2-digit",
+  });
+  const absolute = sameDay
+    ? timeText
+    : `${resetDate.toLocaleDateString(undefined, { month: "short", day: "numeric" })}, ${timeText}`;
+  const diffMs = parsed - nowMs;
+  if (diffMs > 60_000 && diffMs < 24 * 3_600_000) {
+    const totalMinutes = Math.ceil(diffMs / 60_000);
+    const hours = Math.floor(totalMinutes / 60);
+    const minutes = totalMinutes % 60;
+    const relative =
+      hours > 0 && minutes > 0
+        ? `in ${hours}h ${minutes}m`
+        : hours > 0
+          ? `in ${hours}h`
+          : `in ${minutes}m`;
+    return `Resets at ${absolute} (${relative})`;
+  }
+  return `Resets at ${absolute}`;
 }
 
 export function getThreadErrorBannerKey(threadKey: string, error: string | null): string | null {
@@ -84,14 +143,41 @@ export function ThreadErrorBanner({
   error,
   onDismiss,
   resend,
+  continueEngine,
 }: {
   /** The failed run's real error summary (run.summary); null renders nothing. */
   error: string | null;
   onDismiss?: () => void;
   /** Renders a Resend action; absent means no button. */
   resend?: ThreadErrorResend;
+  /** Renders a usage-limit reset notice and "Continue on another engine" picker. */
+  continueEngine?: ThreadErrorContinueEngine;
 }) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMenuOpen(false);
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [menuOpen]);
+
   if (!error) return null;
+  const resetNotice = continueEngine ? formatUsageLimitReset(continueEngine.resetAt) : null;
+  const actionError = continueEngine?.error ?? resend?.error ?? null;
+
   return (
     <div
       data-session-ui="thread-error-banner"
@@ -101,15 +187,71 @@ export function ThreadErrorBanner({
       <RiErrorWarningLine className="text-text-error-primary mt-0.5 size-4 shrink-0" aria-hidden />
       <div className="min-w-0 flex-1">
         <p className="text-body-2-regular text-text-secondary whitespace-pre-wrap break-words">
-          <span className="text-body-2-medium text-text-error-primary">Run failed</span>
+          <span className="text-body-2-medium text-text-error-primary">
+            {continueEngine ? "Usage limit reached" : "Run failed"}
+          </span>
           <span className="text-text-tertiary"> - </span>
           {error}
         </p>
-        {resend?.error && (
-          <p className="text-caption-1-regular text-text-error-primary mt-1">{resend.error}</p>
+        {continueEngine && (
+          <p className="text-caption-1-regular text-text-tertiary mt-1 tabular-nums">
+            {resetNotice ?? "Reset time was not reported by the provider."}
+          </p>
+        )}
+        {continueEngine && continueEngine.options.length === 0 && (
+          <p className="text-caption-1-regular text-text-tertiary mt-1">
+            No other engines are currently available for this account.
+          </p>
+        )}
+        {actionError && (
+          <p className="text-caption-1-regular text-text-error-primary mt-1">{actionError}</p>
         )}
       </div>
       <MessageCopyButton text={error} label="Copy error" />
+      {continueEngine && continueEngine.options.length > 0 && (
+        <div ref={menuRef} className="relative shrink-0">
+          <Button
+            variant="secondary"
+            size="xs"
+            leadingIcon={RiSwapLine}
+            trailingIcon={RiArrowDownSLine}
+            className="shrink-0 rounded-full"
+            disabled={continueEngine.pending}
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            onClick={() => setMenuOpen((open) => !open)}
+          >
+            {continueEngine.pending ? "Continuing..." : "Continue on another engine"}
+          </Button>
+          {menuOpen && !continueEngine.pending && (
+            <div
+              role="menu"
+              aria-label="Continue on another engine"
+              className="border-border-primary-default bg-background-primary-default absolute right-0 bottom-full z-50 mb-1.5 max-h-64 w-64 overflow-y-auto rounded-lg border p-1 shadow-md"
+            >
+              {continueEngine.options.map((option) => (
+                <button
+                  key={`${option.engine}:${option.model}`}
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    continueEngine.onContinue(option.engine, option.model);
+                  }}
+                  className="hover:bg-background-secondary-hover focus-visible:bg-background-secondary-hover flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left transition-colors focus-visible:outline-none"
+                >
+                  <span className="text-body-2-medium text-text-primary truncate">
+                    {option.modelLabel}
+                  </span>
+                  <span className="text-caption-1-regular text-text-tertiary shrink-0">
+                    {option.engineLabel}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
       {resend && (
         <Button
           variant="secondary"

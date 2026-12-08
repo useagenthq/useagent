@@ -5,11 +5,11 @@
 
 import type {
   ApiNativeChildSummary, ApiRun, ApiRunLifecycle, ApiRunSummary, ApiStep,
-  ApiThreadOutlineTurn, RepoRef, RunConnector, RunResource, RunUpload,
+  ApiThreadOutlineTurn, RepoRef, RunConnector, RunFailureInfo, RunResource, RunUpload,
 } from "./wire";
 import {
-  ENGINE_IDS, MEMORY_SCOPES, NATIVE_CHILD_SUMMARY_STATUSES, PERMISSION_MODES, RUN_LOCATIONS, RUN_STATUSES, STEP_KINDS,
-  type EngineId, type MemoryScope, type NativeChildSummaryStatus, type PermissionMode, type RunLocation, type RunStatus, type StepKind,
+  ENGINE_IDS, MEMORY_SCOPES, NATIVE_CHILD_SUMMARY_STATUSES, PERMISSION_MODES, RUN_FAILURE_KINDS, RUN_LOCATIONS, RUN_STATUSES, STEP_KINDS,
+  type EngineId, type MemoryScope, type NativeChildSummaryStatus, type PermissionMode, type RunFailureKind, type RunLocation, type RunStatus, type StepKind,
 } from "./wire-sets";
 import { asRecord } from "./record";
 
@@ -34,6 +34,7 @@ export type ApiRunSummaryBase = Pick<
 // ── Run/step boundary decoders ──────────────────────────────────────────────
 
 const RUN_STATUS_SET: ReadonlySet<string> = new Set(RUN_STATUSES);
+const RUN_FAILURE_KIND_SET: ReadonlySet<string> = new Set(RUN_FAILURE_KINDS);
 const STEP_KIND_SET: ReadonlySet<string> = new Set(STEP_KINDS);
 const ENGINE_ID_SET: ReadonlySet<string> = new Set(ENGINE_IDS);
 const MEMORY_SCOPE_SET: ReadonlySet<string> = new Set(MEMORY_SCOPES);
@@ -83,6 +84,24 @@ function decodeRunUpload(value: unknown): RunUpload | null {
     content_type: record.content_type,
     size_bytes: record.size_bytes,
     created_at: record.created_at,
+  };
+}
+
+/** Decode the OPTIONAL failure metadata on a run row: absent, null, or
+ *  malformed reads as null rather than failing the whole row. */
+function decodeRunFailure(value: unknown): RunFailureInfo | null {
+  const record = asRecord(value);
+  if (
+    !record ||
+    typeof record.kind !== "string" ||
+    !RUN_FAILURE_KIND_SET.has(record.kind) ||
+    !isNullableString(record.reset_at)
+  ) {
+    return null;
+  }
+  return {
+    kind: record.kind as RunFailureKind,
+    reset_at: record.reset_at,
   };
 }
 
@@ -418,6 +437,7 @@ export function decodeApiRun(value: unknown): ApiRun | null {
       ? { run_location: record.run_location as RunLocation | null }
       : {}),
     ...(typeof record.thread_seq === "number" ? { thread_seq: record.thread_seq } : {}),
+    ...(record.failure !== undefined ? { failure: decodeRunFailure(record.failure) } : {}),
     skill_id: record.skill_id,
     skill_version: record.skill_version,
     skill_content_hash: record.skill_content_hash,
