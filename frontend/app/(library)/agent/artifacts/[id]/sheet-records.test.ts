@@ -7,6 +7,7 @@ import {
   filledRecordCount,
   filterRecords,
   inferColumnType,
+  parseDate,
   sheetRecords,
   sortedRecords,
   statusTones,
@@ -86,6 +87,26 @@ describe("the records grid's view of a sheet", () => {
 });
 
 describe("column types read off the cells", () => {
+  test("impossible calendar dates stay text", () => {
+    expect(parseDate("2024-02-30")).toBeNull();
+    expect(parseDate("2023-02-29")).toBeNull();
+    expect(parseDate("2024-02-29")).not.toBeNull();
+    expect(parseDate("1900-02-29")).toBeNull();
+    expect(parseDate("2000-02-29")).not.toBeNull();
+    expect(parseDate("2024-04-31")).toBeNull();
+    expect(parseDate("2024-02-31T10:00")).toBeNull();
+    expect(parseDate("2024-00-10")).toBeNull();
+    expect(parseDate("2024-13-01")).toBeNull();
+    expect(parseDate("2024-02-00")).toBeNull();
+    expect(parseDate("2024-12-31 23:59")).not.toBeNull();
+    expect(parseDate(" 2024-02-29 ")).toBe(1709164800000);
+    expect(parseDate("2024-12-31T24:00")).toBeNull();
+    expect(parseDate("2024-12-31 24:00")).toBeNull();
+    expect(parseDate("2024-12-31T23:59:59Z")).toBe(1735689599000);
+    expect(parseDate("2024-12-31T23:59:59+02:00")).toBe(1735682399000);
+    expect(inferColumnType(cells(["2024-02-29", "2024-02-30"]))).toBe("text");
+  });
+
   test("numbers, dates, links, tags, status, and text", () => {
     expect(inferColumnType(cells([1, 2.5, 3]))).toBe("number");
     expect(inferColumnType(cells(["2026-08-18", "2026-01-02T10:00", ""]))).toBe("date");
@@ -147,6 +168,7 @@ describe("filters and footer calculations", () => {
     expect(filterRecords(records, [{ col: 3, op: "equals", value: "weak" }]).map((r) => r.row)).toEqual([2]);
     expect(filterRecords(records, [{ col: 2, op: "before", value: "2026-01-01" }]).map((r) => r.row)).toEqual([3]);
     expect(filterRecords(records, [{ col: 2, op: "after", value: "2026-08-15" }]).map((r) => r.row)).toEqual([1]);
+    expect(filterRecords(records, [{ col: 2, op: "after", value: "2024-02-30" }])).toEqual([]);
     expect(filterRecords(records, [{ col: 1, op: "contains", value: "  " }])).toBe(records);
   });
 
@@ -160,6 +182,7 @@ describe("filters and footer calculations", () => {
     expect(calculate("unique", records.map((r) => r.cells[1]!), "tags")).toBe("4");
     expect(calculate("links", records.map((r) => r.cells[4]!), "url")).toBe("2");
     expect(calculate("max", records.map((r) => r.cells[2]!), "date")).toBe("2026-09-08");
+    expect(calculate("min", cells(["2024-02-30"]), "date")).toBe("-");
     expect(calculate("filled", records.map((r) => r.cells[4]!), "url")).toBe("2");
     expect(calculate("count", records.map((r) => r.cells[0]!), "text")).toBe("3");
   });
