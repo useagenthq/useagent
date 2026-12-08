@@ -116,6 +116,7 @@ export function ReplyComposer({
             variant="compact"
             placeholder={placeholder}
             placeholderLead="Reply to Agent"
+            engine={engine}
             defaultEngine={engine}
             defaultModel={model}
             defaultReasoningEffort={reasoningEffort}

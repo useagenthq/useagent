@@ -125,11 +125,13 @@ test("a thread whose run recorded no sandbox shows no location item", () => {
 
 test("an accepted engine fallback becomes the engine and model for subsequent replies", () => {
   const conversation = readFileSync(new URL("./conversation-composer.tsx", import.meta.url), "utf8");
+  const replyComposer = readFileSync(new URL("./reply-composer.tsx", import.meta.url), "utf8");
   const composer = readFileSync(new URL("./composer.tsx", import.meta.url), "utf8");
 
   expect(conversation).toContain("setComposerSelection({ engine, model })");
   expect(conversation).toContain("engine={composerEngine}");
   expect(conversation).toContain("model={composerModel}");
+  expect(replyComposer).toContain("engine={engine}");
   expect(composer).toContain("setModel(defaultModel)");
 });
 
