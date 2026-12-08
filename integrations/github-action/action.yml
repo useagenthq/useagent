@@ -1,13 +1,30 @@
 name: UseAgent
-description: Start a UseAgent run and post the result on an issue or pull request.
+description: Start a UseAgent run, review pull requests, or repair failing CI on same-repository pull requests.
 
 inputs:
   api-key:
     description: UseAgent workspace API key.
     required: true
   prompt:
-    description: Prompt for the run.
-    required: true
+    description: Prompt for the run. Required unless pr-review or fix-ci mode is enabled.
+    required: false
+    default: ""
+  pr-review:
+    description: Opt in to automated high-severity pull request review on pull_request events. Disabled by default.
+    required: false
+    default: "false"
+  fix-ci:
+    description: Opt in to automated CI repair on failed workflow_run, check_suite, or check_run events for same-repository pull requests. Disabled by default.
+    required: false
+    default: "false"
+  max-review-findings:
+    description: Maximum number of high-severity review findings to post per pull request review (1 to 50). Defaults to 10.
+    required: false
+    default: ""
+  max-ci-fix-attempts:
+    description: Maximum number of automated CI repair attempts per pull request commit SHA (1 to 5). Defaults to 2.
+    required: false
+    default: ""
   engine:
     description: Agent engine. Uses the workspace default when empty.
     required: false
@@ -25,7 +42,7 @@ inputs:
     required: false
     default: ""
   github-token:
-    description: GitHub token used to post the result comment.
+    description: GitHub token used to read PR metadata/logs and post reviews or comments.
     required: false
     default: ${{ github.token }}
 
@@ -34,7 +51,7 @@ outputs:
     description: UseAgent run ID.
     value: ${{ steps.run.outputs.run-id }}
   status:
-    description: completed, failed, timeout, unknown, or not-started.
+    description: completed, failed, timeout, unknown, or not-started. Uses skipped when an opt-in trigger is disabled, duplicated, or rejected.
     value: ${{ steps.run.outputs.status }}
   url:
     description: Link to the UseAgent thread.
@@ -62,6 +79,10 @@ runs:
       env:
         USEAGENT_API_KEY: ${{ inputs.api-key }}
         USEAGENT_PROMPT: ${{ inputs.prompt }}
+        USEAGENT_PR_REVIEW: ${{ inputs.pr-review }}
+        USEAGENT_FIX_CI: ${{ inputs.fix-ci }}
+        USEAGENT_MAX_REVIEW_FINDINGS: ${{ inputs.max-review-findings }}
+        USEAGENT_MAX_CI_FIX_ATTEMPTS: ${{ inputs.max-ci-fix-attempts }}
         USEAGENT_ENGINE: ${{ inputs.engine }}
         USEAGENT_MODEL: ${{ inputs.model }}
         USEAGENT_BASE_URL: ${{ inputs.base-url }}
