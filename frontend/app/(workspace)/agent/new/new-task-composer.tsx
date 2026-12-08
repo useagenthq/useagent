@@ -5,14 +5,7 @@ import { useLocalLoginsKnown, useMachineRunsWork } from "@/components/runners/lo
 import { type RunLocation, RunLocationMenu, submittedRunLocation } from "@/components/runners/run-location-menu";
 import { RiArrowUpLine, RiBookMarkedLine, RiFlashlightLine, RiGitBranchLine } from "@remixicon/react";
 import { useRouter } from "next/navigation";
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   AddFilesRow,
   AddMenuDivider,
@@ -54,28 +47,15 @@ import { ModelPicker } from "@/components/pro/model-picker";
 import { PromptInput, PromptInputTextarea } from "@/components/prompt-kit/prompt-input";
 import { backendFetch } from "@/lib/backend-fetch";
 import { loadRepoListing } from "@/lib/repo-list";
-import {
-  createRun,
-  runCreateFailureMessage,
-  type RunCreateAttempt,
-  selectRunCreateAttempt,
-} from "@/lib/create-run";
+import { createRun, runCreateFailureMessage, type RunCreateAttempt, selectRunCreateAttempt } from "@/lib/create-run";
 import { cx } from "@/utils/cx";
 import { useDismissOnOutsidePress } from "@/utils/use-dismiss-on-outside-press";
 import { RepoBranchBar } from "./repo-branch-bar";
 import { type RepoItem, RepoMultiPicker } from "./repo-multi-picker";
 import { type PickerGroup, SearchablePicker } from "./searchable-picker";
 import type { Skill } from "./skills-data";
-import {
-  AddProviderKey,
-  FREE_LANE_ENGINE,
-  keyRequiredError,
-  START_FREE_ERROR,
-  StartFreePrompt,
-  startFreeModel,
-  startFreeVisible,
-  useStartFree,
-} from "./start-free-prompt";
+import { AddProviderKey, FREE_LANE_ENGINE, keyRequiredError, START_FREE_ERROR, StartFreePrompt, startFreeModel, startFreeVisible, useStartFree } from "./start-free-prompt";
+import { StarterTasks } from "./starter-tasks";
 import { mentionedBotIds } from "@/components/chat/composer-mentions";
 import { composeForkPrompt } from "@/components/chat/fork-prompt";
 import { discardForkDraft, type ForkDraft, readForkDraft } from "@/components/chat/thread-fork";
@@ -103,11 +83,13 @@ export function NewTaskComposer({
   initialRepository = null,
   initialPrompt = "",
   forkKey = null,
+  showStarters = false,
 }: {
   skills: Skill[];
   initialRepository?: string | null;
   initialPrompt?: string;
   forkKey?: string | null;
+  showStarters?: boolean;
 }) {
   const router = useRouter();
   const [prompt, setPrompt] = useState(initialPrompt);
@@ -367,6 +349,18 @@ export function NewTaskComposer({
   const slashTyped = !cmdDismissed && cmdToken !== undefined;
   const cmdActive = slashTyped &&
     (cmdMatches.length > 0 || commandStatus !== "ready" || commands.length > 0);
+
+  function selectStarter(starterPrompt: string) {
+    setPrompt(starterPrompt);
+    setCmdDismissed(false);
+    setCmdHighlight(0);
+    const textarea = composerRef.current?.querySelector("textarea");
+    if (textarea) {
+      textarea.focus();
+      const end = starterPrompt.length;
+      requestAnimationFrame(() => textarea.setSelectionRange(end, end));
+    }
+  }
 
   function pickCommand(cmd: SlashCommand) {
     setPrompt(slashInsertText(cmd.name)); // verbatim `/name ` - executes engine-side as-is
@@ -795,6 +789,8 @@ export function NewTaskComposer({
           ) : null}
         </p>
       ) : null}
+
+      {showStarters ? <StarterTasks onSelect={selectStarter} disabled={submitting} /> : null}
     </div>
   );
 }
