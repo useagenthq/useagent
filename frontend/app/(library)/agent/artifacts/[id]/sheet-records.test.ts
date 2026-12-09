@@ -122,6 +122,23 @@ describe("column types read off the cells", () => {
     expect(parseDate("2024-01-01T24:00Z")).toBe(1704153600000);
   });
 
+  test("local hour 24 reaches the next midnight across a DST change", () => {
+    const previousTimeZone = process.env.TZ;
+    try {
+      process.env.TZ = "America/Santiago";
+      expect(parseDate("2024-04-06T24:00:00")).toBe(1712462400000);
+      expect(parseDate("2024-04-06 24:00:00")).toBe(1712462400000);
+
+      const records = ["2024-04-06T24:00:00", "2024-04-06T23:30:00-04:00"].map(
+        (value, index) => ({ row: index + 1, cells: cells([value]) }),
+      );
+      expect(sortedRecords(records, { col: 0, dir: 1 }).map((record) => record.row)).toEqual([2, 1]);
+    } finally {
+      if (previousTimeZone === undefined) delete process.env.TZ;
+      else process.env.TZ = previousTimeZone;
+    }
+  });
+
   test("hour 24 rejects nonzero minutes, seconds, and fractions", () => {
     expect(parseDate("2024-01-01T24:30Z")).toBeNull();
     expect(parseDate("2024-01-01T24:00:01Z")).toBeNull();
