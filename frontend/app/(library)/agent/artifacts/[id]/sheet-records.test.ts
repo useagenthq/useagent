@@ -132,6 +132,16 @@ describe("column types read off the cells", () => {
     expect(parseDate("2024-01-01T24:00:00.0Z")).toBe(1704153600000);
   });
 
+  test("space-separated hour 24 keeps the legacy year mapping", () => {
+    expect(parseDate("0049-12-31 24:00:00Z")).toBe(2524608000000);
+    const records = [{ row: 1, cells: cells(["0049-12-31 24:00:00Z"]) }];
+    expect(filterRecords(records, [{ col: 0, op: "after", value: "2024-01-01" }]).map((record) => record.row)).toEqual([1]);
+  });
+
+  test("ISO hour 24 keeps a year below 100 as written", () => {
+    expect(parseDate("0049-12-31T24:00:00Z")).toBe(-60589296000000);
+  });
+
   test("numbers, dates, links, tags, status, and text", () => {
     expect(inferColumnType(cells([1, 2.5, 3]))).toBe("number");
     expect(inferColumnType(cells(["2026-08-18", "2026-01-02T10:00", ""]))).toBe("date");

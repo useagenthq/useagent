@@ -119,8 +119,7 @@ export function parseDate(display: string): number | null {
     if (Number(hour) > 24) return null;
     if (hour === "24") {
       if (minute !== "00" || second !== "00" || /[1-9]/.test(fraction)) return null;
-      const nextDay = new Date(Date.parse(text.slice(0, 10)) + 86_400_000).toISOString().split("T")[0] ?? "";
-      const ms = Date.parse(`${nextDay}${text[10]}00${text.slice(13)}`);
+      const ms = Date.parse(`${text.slice(0, 11)}23${text.slice(13)}`) + 3_600_000;
       return Number.isFinite(ms) ? ms : null;
     }
   }
