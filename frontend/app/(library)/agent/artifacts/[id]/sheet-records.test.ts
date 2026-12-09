@@ -159,6 +159,17 @@ describe("column types read off the cells", () => {
     expect(parseDate("2024-01-01T24:00:00.0Z")).toBe(1704153600000);
   });
 
+  test("space-separated local hour 24 follows Date.parse for sub-millisecond fractions", () => {
+    const previousTimeZone = process.env.TZ;
+    try {
+      process.env.TZ = "America/Santiago";
+      expect(parseDate("2024-01-01 24:00:00.0009")).toBe(1704164400000);
+    } finally {
+      if (previousTimeZone === undefined) delete process.env.TZ;
+      else process.env.TZ = previousTimeZone;
+    }
+  });
+
   test("space-separated hour 24 keeps the legacy year mapping", () => {
     expect(parseDate("0049-12-31 24:00:00Z")).toBe(2524608000000);
     const records = [{ row: 1, cells: cells(["0049-12-31 24:00:00Z"]) }];

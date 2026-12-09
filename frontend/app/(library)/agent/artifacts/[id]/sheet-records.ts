@@ -114,13 +114,6 @@ export function parseDate(display: string): number | null {
   const leapYear = year % 400 === 0 || (year % 4 === 0 && year % 100 !== 0);
   const daysInMonth = [31, leapYear ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
   if (month < 1 || month > 12 || day < 1 || day > daysInMonth[month - 1]!) return null;
-  if (text.length > 10) {
-    const [, hour, minute, second = "00", fraction = ""] = text.slice(11).match(/^(\d{2}):(\d{2})(?::(\d{2}))?(?:\.(\d+))?/) ?? [];
-    if (Number(hour) > 24) return null;
-    if (hour === "24") {
-      if (minute !== "00" || second !== "00" || /[1-9]/.test(fraction)) return null;
-    }
-  }
   const ms = Date.parse(text);
   return Number.isFinite(ms) ? ms : null;
 }
