@@ -1,5 +1,6 @@
 import { lstat, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { errorMessage } from "../util/error-message";
 import {
   cloneSkillFilesAtHead,
   EmptyRepositoryError,
@@ -8,7 +9,6 @@ import {
 } from "../wiki-gen/clone";
 import type { GithubRepositoryAccess } from "./auth";
 import { isSkillPath } from "./skill-path";
-import { errorMessage } from "../util/error-message";
 
 // ---------------------------------------------------------------------------
 // GitHub skill discovery ("import Skills from a repo"). Given an
@@ -47,11 +47,17 @@ export interface DiscoveredSkillFile {
 }
 
 /** The result of scanning a repo: every SKILL.md found on the default branch,
- *  pinned to the commit `commitSha`. `truncated` means the tree or the candidate
- *  set was cut off, so the list may be incomplete. */
+ * pinned to the commit `commitSha`. */
 export interface DiscoverResult {
   commitSha: string;
   files: DiscoveredSkillFile[];
+  /** Regular file paths from the bounded repository tree listing. */
+  treePaths: string[];
+  /** Non-regular SKILL.md paths that still bound ownership of nested files. */
+  skillBoundaryPaths: string[];
+  /** The file-path index was capped; skill discovery still completed. */
+  treeTruncated: boolean;
+  /** The candidate set was cut off, so the skill list may be incomplete. */
   truncated: boolean;
 }
 
@@ -300,7 +306,14 @@ export async function discoverSkillFiles(
   }
   try {
     const files = await readSkillFiles(cloned.dir, cloned.paths);
-    return { commitSha: cloned.commitSha, files, truncated: cloned.truncated };
+    return {
+      commitSha: cloned.commitSha,
+      files,
+      treePaths: cloned.treePaths,
+      skillBoundaryPaths: cloned.skillBoundaryPaths,
+      treeTruncated: cloned.treeTruncated,
+      truncated: cloned.truncated,
+    };
   } finally {
     await cloned.cleanup();
   }

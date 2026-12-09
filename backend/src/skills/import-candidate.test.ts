@@ -1,5 +1,11 @@
 import { describe, expect, spyOn, test } from "bun:test";
-import { buildSkillCandidate } from "./import";
+import { buildSkillCandidate, indexSkillFolderFiles } from "./import";
+
+const folderFiles = (
+  skillPath: string,
+  treePaths: readonly string[],
+  treeTruncated = false,
+) => indexSkillFolderFiles([skillPath], treePaths, treeTruncated).get(skillPath);
 
 describe("buildSkillCandidate", () => {
   test("carries parsed metadata, import state, and outbound lines", () => {
@@ -21,11 +27,177 @@ describe("buildSkillCandidate", () => {
       alreadyImported: true,
       allowedTools: null,
       allowedToolsTruncated: false,
+      files: ["SKILL.md"],
+      filesTruncated: false,
       outbound: {
         hosts: ["api.example.com"],
         lines: [{ line: 6, kind: "command", host: "api.example.com" }],
         truncated: false,
       },
+    });
+  });
+
+  test("lists files for a root skill relative to the repository root", () => {
+    expect(
+      folderFiles(
+        "SKILL.md",
+        ["scripts/run.sh", "SKILL.md", "README.md", "skills/review/SKILL.md"],
+        false,
+      ),
+    ).toEqual({
+      files: ["README.md", "scripts/run.sh", "SKILL.md"],
+      filesTruncated: false,
+    });
+  });
+
+  test("lists nested skill files relative to the skill folder", () => {
+    expect(
+      folderFiles(
+        "skills/review/SKILL.md",
+        [
+          "skills/review/scripts/run.sh",
+          "skills/review/SKILL.md",
+          "skills/review/references/checks.md",
+        ],
+        false,
+      ),
+    ).toEqual({
+      files: ["references/checks.md", "scripts/run.sh", "SKILL.md"],
+      filesTruncated: false,
+    });
+  });
+
+  test("excludes files from sibling skill folders", () => {
+    expect(
+      folderFiles(
+        "skills/review/SKILL.md",
+        [
+          "skills/release/SKILL.md",
+          "skills/review/SKILL.md",
+          "skills/release/scripts/run.sh",
+          "skills/review/scripts/check.sh",
+        ],
+        false,
+      ),
+    ).toEqual({
+      files: ["scripts/check.sh", "SKILL.md"],
+      filesTruncated: false,
+    });
+  });
+
+  test("excludes files owned by a nested skill", () => {
+    expect(
+      folderFiles(
+        "skills/review/SKILL.md",
+        [
+          "skills/review/SKILL.md",
+          "skills/review/notes.md",
+          "skills/review/strict/SKILL.md",
+          "skills/review/strict/references/checks.md",
+        ],
+        false,
+      ),
+    ).toEqual({
+      files: ["notes.md", "SKILL.md"],
+      filesTruncated: false,
+    });
+  });
+
+  test("caps file lists at 20 and reports truncation", () => {
+    expect(
+      folderFiles(
+        "skills/review/SKILL.md",
+        [
+          "skills/review/01.md",
+          "skills/review/02.md",
+          "skills/review/03.md",
+          "skills/review/04.md",
+          "skills/review/05.md",
+          "skills/review/06.md",
+          "skills/review/07.md",
+          "skills/review/08.md",
+          "skills/review/09.md",
+          "skills/review/10.md",
+          "skills/review/11.md",
+          "skills/review/12.md",
+          "skills/review/13.md",
+          "skills/review/14.md",
+          "skills/review/15.md",
+          "skills/review/16.md",
+          "skills/review/17.md",
+          "skills/review/18.md",
+          "skills/review/19.md",
+          "skills/review/20.md",
+          "skills/review/SKILL.md",
+        ],
+        false,
+      ),
+    ).toEqual({
+      files: [
+        "01.md",
+        "02.md",
+        "03.md",
+        "04.md",
+        "05.md",
+        "06.md",
+        "07.md",
+        "08.md",
+        "09.md",
+        "10.md",
+        "11.md",
+        "12.md",
+        "13.md",
+        "14.md",
+        "15.md",
+        "16.md",
+        "17.md",
+        "18.md",
+        "19.md",
+        "SKILL.md",
+      ],
+      filesTruncated: true,
+    });
+  });
+
+  test("reports a file list as truncated when the repository tree was truncated", () => {
+    expect(
+      folderFiles(
+        "skills/review/SKILL.md",
+        ["skills/review/SKILL.md", "skills/review/scripts/run.sh"],
+        true,
+      ),
+    ).toEqual({
+      files: ["scripts/run.sh", "SKILL.md"],
+      filesTruncated: true,
+    });
+  });
+
+  test("keeps the discovered skill file when it fell beyond the tree index", () => {
+    expect(
+      folderFiles("skills/review/SKILL.md", ["earlier/file.md"], true),
+    ).toEqual({
+      files: ["SKILL.md"],
+      filesTruncated: true,
+    });
+  });
+
+  test("uses dropped and symlinked skill paths to keep files out of an ancestor", () => {
+    const indexed = indexSkillFolderFiles(
+      ["SKILL.md"],
+      [
+        "SKILL.md",
+        "dropped/SKILL.md",
+        "dropped/notes.md",
+        "linked/run.sh",
+        "root.md",
+      ],
+      false,
+      ["linked/SKILL.md"],
+    );
+
+    expect(indexed.get("SKILL.md")).toEqual({
+      files: ["root.md", "SKILL.md"],
+      filesTruncated: false,
     });
   });
 

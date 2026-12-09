@@ -31,6 +31,8 @@ const candidate = (
   },
   allowedTools?: string[] | null,
   allowedToolsTruncated?: boolean,
+  files?: string[],
+  filesTruncated?: boolean,
 ) => ({
   path,
   name,
@@ -40,6 +42,8 @@ const candidate = (
   ...(outbound ? { outbound } : {}),
   ...(allowedTools !== undefined ? { allowedTools } : {}),
   ...(allowedToolsTruncated !== undefined ? { allowedToolsTruncated } : {}),
+  ...(files !== undefined ? { files } : {}),
+  ...(filesTruncated !== undefined ? { filesTruncated } : {}),
 });
 
 const scan = (...candidates: ReturnType<typeof candidate>[]) =>
@@ -438,6 +442,80 @@ describe("UseSkillClient", () => {
     await render({ repo: "acme/skills", linkedPath: null });
 
     expect(Array.from(container.querySelectorAll("dt")).some((item) => item.textContent === "Tools")).toBe(false);
+  });
+
+  test("the preview lists skill files and their count", async () => {
+    scanResponse = () =>
+      scan(
+        candidate("SKILL.md", "Review changes", undefined, undefined, undefined, [
+          "SKILL.md",
+          "scripts/run.sh",
+        ]),
+      );
+    await render({ repo: "acme/skills", linkedPath: null });
+
+    const filesLabel = Array.from(container.querySelectorAll("dt")).find(
+      (item) => item.textContent === "Files (2)",
+    );
+    const files = filesLabel?.nextElementSibling;
+    expect(files?.textContent).toBe("SKILL.md, scripts/run.sh");
+    expect(files?.classList.contains("min-w-0")).toBe(true);
+    expect(files?.classList.contains("break-all")).toBe(true);
+  });
+
+  test("the preview shows every returned skill file", async () => {
+    scanResponse = () =>
+      scan(
+        candidate("SKILL.md", "Review changes", undefined, undefined, undefined, [
+          "SKILL.md",
+          "scripts/run.sh",
+          "references/one.md",
+          "references/two.md",
+          "README.md",
+        ]),
+      );
+    await render({ repo: "acme/skills", linkedPath: null });
+
+    const files = Array.from(container.querySelectorAll("dt")).find(
+      (item) => item.textContent === "Files (5)",
+    )?.nextElementSibling;
+    expect(files?.textContent).toBe(
+      "SKILL.md, scripts/run.sh, references/one.md, references/two.md, README.md",
+    );
+  });
+
+  test("the preview says when the skill file list is truncated", async () => {
+    scanResponse = () =>
+      scan(
+        candidate(
+          "SKILL.md",
+          "Review changes",
+          undefined,
+          undefined,
+          undefined,
+          ["SKILL.md", "scripts/run.sh", "references/one.md", "README.md"],
+          true,
+        ),
+      );
+    await render({ repo: "acme/skills", linkedPath: null });
+
+    const files = Array.from(container.querySelectorAll("dt")).find(
+      (item) => item.textContent === "Files (4+)",
+    )?.nextElementSibling;
+    expect(files?.textContent).toBe(
+      "SKILL.md, scripts/run.sh, references/one.md, README.md and more",
+    );
+  });
+
+  test("an older scan response does not show a Files row", async () => {
+    scanResponse = () => scan(candidate("SKILL.md"));
+    await render({ repo: "acme/skills", linkedPath: null });
+
+    expect(
+      Array.from(container.querySelectorAll("dt")).some((item) =>
+        item.textContent?.startsWith("Files"),
+      ),
+    ).toBe(false);
   });
 
   test("a webhook and link show the outbound caption and warning before Use", async () => {

@@ -22,6 +22,10 @@ function formatBytes(bytes: number): string {
   return `${(bytes / 1024).toFixed(1)} KB`;
 }
 
+function formatSkillFiles(files: string[], truncated: boolean | undefined): string {
+  return `${files.join(", ")}${truncated ? " and more" : ""}`;
+}
+
 function candidateAtFolder(candidate: SkillImportCandidate, folder: string): boolean {
   const parts = candidate.path.split("/");
   const fileName = parts.pop() ?? "";
@@ -104,6 +108,17 @@ export function SkillPreviewCard({
                 : candidate.allowedTools === null
                   ? "Not listed in SKILL.md"
                   : "None requested"}
+            </dd>
+          </div>
+        ) : null}
+        {candidate.files !== undefined ? (
+          <div className="flex gap-2">
+            <dt className="shrink-0 text-text-tertiary">
+              Files ({candidate.files.length}
+              {candidate.filesTruncated ? "+" : ""})
+            </dt>
+            <dd className="min-w-0 break-all text-text-primary">
+              {formatSkillFiles(candidate.files, candidate.filesTruncated)}
             </dd>
           </div>
         ) : null}

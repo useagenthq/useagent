@@ -175,6 +175,9 @@ export interface ClonedRepoAtHead extends ClonedRepo {
 
 export interface ClonedSkillFilesAtHead extends ClonedRepoAtHead {
   paths: string[];
+  treePaths: string[];
+  skillBoundaryPaths: string[];
+  treeTruncated: boolean;
   truncated: boolean;
 }
 
@@ -182,6 +185,21 @@ export interface ClonedSkillFilesAtHead extends ClonedRepoAtHead {
  *  file limit, so one oversized file is still only reported as skipped, and
  *  1,000 files at the 64 KiB skill cap (62.5 MiB) fit. */
 const MAX_SKILL_CHECKOUT_BYTES = 128 * 1024 * 1024;
+/** GitHub's recursive tree endpoint stops at 100,000 entries. Keep the clone
+ * scan at the same bounded shape even though it reads the tree locally. */
+const MAX_TREE_PATHS = 100_000;
+/** Bound the retained path text as well as the entry count. */
+const MAX_TREE_PATH_CHARACTERS = 8 * 1024 * 1024;
+
+export function canKeepTreePath(
+  pathCount: number,
+  pathCharacters: number,
+  path: string,
+  maxPaths: number = MAX_TREE_PATHS,
+  maxCharacters: number = MAX_TREE_PATH_CHARACTERS,
+): boolean {
+  return pathCount < maxPaths && pathCharacters + path.length <= maxCharacters;
+}
 
 /** The SKILL.md files a scan would check out are larger in total than the cap. */
 export class SkillCheckoutTooLargeError extends Error {
@@ -194,24 +212,34 @@ export class SkillCheckoutTooLargeError extends Error {
   }
 }
 
-/** SKILL.md paths in HEAD's tree with their blob ids, sorted. Listing stops at
- *  `limit` paths, so a small tree that repeats one subtree many times cannot
- *  fill memory; past the limit the listing keeps tree order. */
+/** SKILL.md paths in HEAD's tree with their blob ids, plus a bounded file-path
+ * index. The skill limit stops the process; a full path index keeps scanning
+ * for skills but stops retaining ordinary paths. */
 async function listSkillPathsInTree(
   dir: string,
   timeoutMs: number,
   limit: number,
-): Promise<Array<{ path: string; blobId: string }>> {
+): Promise<{
+  skills: Array<{ path: string; blobId: string }>;
+  treePaths: string[];
+  skillBoundaryPaths: string[];
+  skillTruncated: boolean;
+  treeTruncated: boolean;
+}> {
   return await new Promise((resolve, reject) => {
     const child = spawn("git", ["-C", dir, "ls-tree", "-r", "-z", "HEAD"], {
       stdio: ["ignore", "pipe", "pipe"],
     });
     const decoder = new TextDecoder("utf-8", { fatal: true });
     const skills: Array<{ path: string; blobId: string }> = [];
+    const treePaths: string[] = [];
+    const skillBoundaryPaths: string[] = [];
     let pending: Buffer<ArrayBufferLike> = Buffer.alloc(0);
     let stderr = "";
     let timedOut = false;
-    let full = false;
+    let skillTruncated = false;
+    let treeTruncated = false;
+    let treePathCharacters = 0;
     const timer = setTimeout(() => {
       timedOut = true;
       child.kill("SIGKILL");
@@ -221,26 +249,43 @@ async function listSkillPathsInTree(
       const tab = record.indexOf(0x09);
       if (tab === -1) return;
       const [mode, type, blobId] = record.subarray(0, tab).toString("ascii").split(" ");
-      if ((mode !== "100644" && mode !== "100755") || type !== "blob" || !blobId) return;
+      if (type !== "blob" || !blobId) return;
       let path: string;
       try {
         path = decoder.decode(record.subarray(tab + 1));
       } catch {
         return;
       }
-      if (!isSkillPath(path)) return;
-      skills.push({ path, blobId });
+      const regularFile = mode === "100644" || mode === "100755";
+      const skillBoundary = isSkillPath(path);
+      if (
+        (regularFile || skillBoundary) &&
+        !treeTruncated &&
+        canKeepTreePath(
+          treePaths.length + skillBoundaryPaths.length,
+          treePathCharacters,
+          path,
+        )
+      ) {
+        if (regularFile) treePaths.push(path);
+        else skillBoundaryPaths.push(path);
+        treePathCharacters += path.length;
+      } else if (regularFile || skillBoundary) {
+        treeTruncated = true;
+      }
+      if (regularFile && skillBoundary) skills.push({ path, blobId });
       if (skills.length >= limit) {
-        full = true;
+        skillTruncated = true;
+        treeTruncated = true;
         child.kill("SIGKILL");
       }
     };
 
     child.stdout.on("data", (chunk: Buffer) => {
-      if (full) return;
+      if (skillTruncated) return;
       pending = pending.length === 0 ? chunk : Buffer.concat([pending, chunk]);
       let nul = pending.indexOf(0);
-      while (nul !== -1 && !full) {
+      while (nul !== -1 && !skillTruncated) {
         addRecord(pending.subarray(0, nul));
         pending = pending.subarray(nul + 1);
         nul = pending.indexOf(0);
@@ -257,10 +302,16 @@ async function listSkillPathsInTree(
       clearTimeout(timer);
       if (timedOut) {
         reject(new Error("git ls-tree timed out"));
-      } else if (code !== 0 && !full) {
+      } else if (code !== 0 && !skillTruncated) {
         reject(new Error(`git ls-tree failed: ${stderr.trim().slice(0, 200)}`));
       } else {
-        resolve(skills.sort((a, b) => a.path.localeCompare(b.path)));
+        resolve({
+          skills: skills.sort((a, b) => a.path.localeCompare(b.path)),
+          treePaths,
+          skillBoundaryPaths,
+          skillTruncated,
+          treeTruncated,
+        });
       }
     });
   });
@@ -317,7 +368,7 @@ export async function cloneSkillFilesAtHead(
         killSignal: "SIGKILL",
       },
     );
-    const skills = await listSkillPathsInTree(
+    const listed = await listSkillPathsInTree(
       dir,
       remainingCloneTime(deadline, timeoutMs),
       maxCandidates + 1,
@@ -326,8 +377,8 @@ export async function cloneSkillFilesAtHead(
     if (!/^[0-9a-f]{40}$/.test(commitSha)) {
       throw new Error(`clone of ${repo} has no HEAD commit`);
     }
-    const truncated = skills.length > maxCandidates;
-    const kept = skills.slice(0, maxCandidates);
+    const truncated = listed.skillTruncated || listed.skills.length > maxCandidates;
+    const kept = listed.skills.slice(0, maxCandidates);
     const paths = kept.map((skill) => skill.path);
     if (kept.length > 0) {
       // Size the files before any checkout: fetch each distinct blob once into
@@ -417,6 +468,9 @@ export async function cloneSkillFilesAtHead(
       defaultBranch: branchOutput.trim() || "main",
       commitSha,
       paths,
+      treePaths: listed.treePaths,
+      skillBoundaryPaths: listed.skillBoundaryPaths,
+      treeTruncated: listed.treeTruncated,
       truncated,
       cleanup,
     };
