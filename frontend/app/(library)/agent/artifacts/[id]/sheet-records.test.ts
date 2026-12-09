@@ -100,11 +100,36 @@ describe("column types read off the cells", () => {
     expect(parseDate("2024-02-00")).toBeNull();
     expect(parseDate("2024-12-31 23:59")).not.toBeNull();
     expect(parseDate(" 2024-02-29 ")).toBe(1709164800000);
-    expect(parseDate("2024-12-31T24:00")).toBeNull();
-    expect(parseDate("2024-12-31 24:00")).toBeNull();
+    expect(parseDate("2024-12-31T24:00")).not.toBeNull();
+    expect(parseDate("2024-12-31 24:00")).not.toBeNull();
     expect(parseDate("2024-12-31T23:59:59Z")).toBe(1735689599000);
     expect(parseDate("2024-12-31T23:59:59+02:00")).toBe(1735682399000);
     expect(inferColumnType(cells(["2024-02-29", "2024-02-30"]))).toBe("text");
+  });
+
+  test("24:00:00Z is the next day's midnight for parsing, sorting, and filtering", () => {
+    expect(parseDate("2024-01-01T24:00:00Z")).toBe(1704153600000);
+
+    const records = ["2024-01-02T00:00:01Z", "2024-01-01T24:00:00Z", "2024-01-01T23:59:59Z"].map(
+      (value, index) => ({ row: index + 1, cells: cells([value]) }),
+    );
+    expect(sortedRecords(records, { col: 0, dir: 1 }).map((record) => record.row)).toEqual([3, 2, 1]);
+    expect(filterRecords(records, [{ col: 0, op: "after", value: "2024-01-01T23:59:59Z" }]).map((record) => record.row)).toEqual([1, 2]);
+    expect(filterRecords(records, [{ col: 0, op: "before", value: "2024-01-02T00:00:01Z" }]).map((record) => record.row)).toEqual([2, 3]);
+  });
+
+  test("24:00 without seconds is accepted as the next day's midnight", () => {
+    expect(parseDate("2024-01-01T24:00Z")).toBe(1704153600000);
+  });
+
+  test("hour 24 rejects nonzero minutes, seconds, and fractions", () => {
+    expect(parseDate("2024-01-01T24:30Z")).toBeNull();
+    expect(parseDate("2024-01-01T24:00:01Z")).toBeNull();
+    expect(parseDate("2024-01-01T24:00:00.5Z")).toBeNull();
+  });
+
+  test("hour 24 accepts a zero fractional second", () => {
+    expect(parseDate("2024-01-01T24:00:00.0Z")).toBe(1704153600000);
   });
 
   test("numbers, dates, links, tags, status, and text", () => {
