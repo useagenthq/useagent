@@ -10,9 +10,7 @@ import {
   RiArrowDownSLine,
   RiBracesLine,
   RiCheckboxCircleFill,
-  RiCheckLine,
   RiCloseCircleFill,
-  RiFileCopyLine,
   RiLoader4Line,
   RiProhibitedLine,
   RiRestartLine,
@@ -35,6 +33,7 @@ import {
   useState,
 } from "react";
 
+import { getCopyFeedback, useCopyToClipboard } from "@/components/session-ui/use-copy-to-clipboard";
 import { EASE_OUT } from "@/lib/motion";
 import { cx } from "@/utils/cx";
 
@@ -147,10 +146,12 @@ export function ToolResultOutput({ children, className }: { children: string; cl
 
 function ToolResultAction({
   label,
+  title = label,
   onClick,
   children,
 }: {
   label: string;
+  title?: string;
   onClick: () => void;
   children: ReactNode;
 }) {
@@ -159,7 +160,7 @@ function ToolResultAction({
     <motion.button
       type="button"
       aria-label={label}
-      title={label}
+      title={title}
       onClick={onClick}
       whileTap={reduce ? undefined : { scale: 0.9 }}
       transition={SPRING_PRESS}
@@ -167,6 +168,21 @@ function ToolResultAction({
     >
       {children}
     </motion.button>
+  );
+}
+
+function ToolResultCopyAction({ copyText, onCopy }: { copyText?: string; onCopy?: () => void | Promise<void> }) {
+  const { state, copy, copyOperation } = useCopyToClipboard(1600);
+  const { title, Icon, iconClassName } = getCopyFeedback(state, "Copy result");
+  const handleCopy = useCallback(() => {
+    if (onCopy) void copyOperation(onCopy);
+    else if (copyText) void copy(copyText);
+  }, [copy, copyOperation, copyText, onCopy]);
+
+  return (
+    <ToolResultAction label="Copy result" title={title} onClick={handleCopy}>
+      <Icon className={cx("size-3.5", iconClassName)} />
+    </ToolResultAction>
   );
 }
 
@@ -218,8 +234,6 @@ export function ToolResultPanel({
   const contentId = `${baseId}-content`;
   const viewportRef = useRef<HTMLDivElement>(null);
   const previousStatus = useRef(status);
-  const copyTimer = useRef<number | undefined>(undefined);
-  const [copied, setCopied] = useState(false);
   const [internalOpen, setInternalOpen] = useState(defaultOpen);
   const currentOpen = open ?? internalOpen;
   const running = status === "running";
@@ -243,13 +257,6 @@ export function ToolResultPanel({
     previousStatus.current = status;
   }, [collapseOnComplete, setOpen, status]);
 
-  useEffect(
-    () => () => {
-      if (copyTimer.current) window.clearTimeout(copyTimer.current);
-    },
-    [],
-  );
-
   useLayoutEffect(() => {
     const viewport = viewportRef.current;
     if (!viewport || !currentOpen || !running) return;
@@ -263,15 +270,6 @@ export function ToolResultPanel({
     });
     return () => cancelAnimationFrame(frame);
   });
-
-  const handleCopy = useCallback(async () => {
-    if (onCopy) await onCopy();
-    else if (copyText) await navigator.clipboard?.writeText(copyText);
-
-    setCopied(true);
-    if (copyTimer.current) window.clearTimeout(copyTimer.current);
-    copyTimer.current = window.setTimeout(() => setCopied(false), 1600);
-  }, [copyText, onCopy]);
 
   return (
     <div data-state={status} aria-busy={running} className={cx("w-full text-body-2-regular", className)}>
@@ -329,9 +327,7 @@ export function ToolResultPanel({
             {canCopy || onRetry ? (
               <div className="flex items-center gap-0.5 px-2 pb-1.5">
                 {canCopy ? (
-                  <ToolResultAction label={copied ? "Copied" : "Copy result"} onClick={handleCopy}>
-                    {copied ? <RiCheckLine className="size-3.5" /> : <RiFileCopyLine className="size-3.5" />}
-                  </ToolResultAction>
+                  <ToolResultCopyAction copyText={copyText} onCopy={onCopy} />
                 ) : null}
                 {onRetry ? (
                   <ToolResultAction label="Run again" onClick={onRetry}>

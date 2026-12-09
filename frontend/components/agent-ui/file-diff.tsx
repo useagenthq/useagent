@@ -9,7 +9,6 @@ import {
   RiArrowDownSLine,
   RiCheckLine,
   RiFileCodeLine,
-  RiFileCopyLine,
   RiLoader4Line,
 } from "@remixicon/react";
 import { motion, useReducedMotion } from "motion/react";
@@ -23,6 +22,7 @@ import {
   useState,
 } from "react";
 
+import { getCopyFeedback, useCopyToClipboard } from "@/components/session-ui/use-copy-to-clipboard";
 import { cx } from "@/utils/cx";
 
 import { AgentDisclosure } from "./agent-disclosure";
@@ -58,6 +58,30 @@ function ChangeCount({ value, type }: { value: number; type: "added" | "removed"
   );
 }
 
+function FileDiffCopyButton({ copyText, onCopy }: { copyText?: string; onCopy?: () => void | Promise<void> }) {
+  const reduce = useReducedMotion() ?? false;
+  const { state, copy, copyOperation } = useCopyToClipboard(1600);
+  const { title, Icon, iconClassName } = getCopyFeedback(state, "Copy diff");
+  const handleCopy = useCallback(() => {
+    if (onCopy) void copyOperation(onCopy);
+    else if (copyText) void copy(copyText);
+  }, [copy, copyOperation, copyText, onCopy]);
+
+  return (
+    <motion.button
+      type="button"
+      aria-label="Copy diff"
+      title={title}
+      onClick={handleCopy}
+      whileTap={reduce ? undefined : { scale: 0.9 }}
+      transition={SPRING_PRESS}
+      className="grid size-7 place-items-center rounded-md text-text-secondary outline-none transition-colors hover:bg-background-primary-hover hover:text-text-primary focus-visible:ring-2 focus-visible:ring-border-focus-ring"
+    >
+      <Icon className={cx("size-3.5", iconClassName)} />
+    </motion.button>
+  );
+}
+
 /** Collapsible added/removed line diff viewer for one file. Feed it `lines`; it renders
  * change counts, a streaming state, auto-scrolls while streaming, and can copy the diff. */
 export function FileDiffPanel({
@@ -87,8 +111,6 @@ export function FileDiffPanel({
   const contentId = `${baseId}-content`;
   const viewportRef = useRef<HTMLDivElement>(null);
   const previousStatus = useRef(status);
-  const copyTimer = useRef<number | undefined>(undefined);
-  const [copied, setCopied] = useState(false);
   const [currentOpen, setCurrentOpen] = useState(defaultOpen);
   const streaming = status === "streaming";
   const additions = lines.filter((line) => line.type === "added").length;
@@ -105,13 +127,6 @@ export function FileDiffPanel({
     previousStatus.current = status;
   }, [collapseOnComplete, setOpen, status]);
 
-  useEffect(
-    () => () => {
-      if (copyTimer.current) window.clearTimeout(copyTimer.current);
-    },
-    [],
-  );
-
   useLayoutEffect(() => {
     const viewport = viewportRef.current;
     if (!viewport || !currentOpen || !streaming) return;
@@ -125,14 +140,6 @@ export function FileDiffPanel({
     });
     return () => cancelAnimationFrame(frame);
   });
-
-  const handleCopy = useCallback(async () => {
-    if (onCopy) await onCopy();
-    else if (copyText) await navigator.clipboard?.writeText(copyText);
-    setCopied(true);
-    if (copyTimer.current) window.clearTimeout(copyTimer.current);
-    copyTimer.current = window.setTimeout(() => setCopied(false), 1600);
-  }, [copyText, onCopy]);
 
   return (
     <div data-state={status} aria-busy={streaming} className={cx("w-full text-body-2-regular", className)}>
@@ -221,17 +228,7 @@ export function FileDiffPanel({
 
             {canCopy ? (
               <div className="flex justify-end px-2 pb-1.5 pt-1">
-                <motion.button
-                  type="button"
-                  aria-label={copied ? "Copied" : "Copy diff"}
-                  title={copied ? "Copied" : "Copy diff"}
-                  onClick={handleCopy}
-                  whileTap={reduce ? undefined : { scale: 0.9 }}
-                  transition={SPRING_PRESS}
-                  className="grid size-7 place-items-center rounded-md text-text-secondary outline-none transition-colors hover:bg-background-primary-hover hover:text-text-primary focus-visible:ring-2 focus-visible:ring-border-focus-ring"
-                >
-                  {copied ? <RiCheckLine className="size-3.5 text-lime-600" /> : <RiFileCopyLine className="size-3.5" />}
-                </motion.button>
+                <FileDiffCopyButton copyText={copyText} onCopy={onCopy} />
               </div>
             ) : null}
           </div>

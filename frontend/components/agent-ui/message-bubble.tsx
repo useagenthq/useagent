@@ -6,8 +6,6 @@
 
 import {
   RiArrowDownSLine,
-  RiCheckLine,
-  RiFileCopyLine,
   RiRefreshLine,
   RiSparkling2Line,
   RiThumbDownLine,
@@ -17,6 +15,7 @@ import {
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { type ReactNode, useCallback, useEffect, useId, useState } from "react";
 
+import { getCopyFeedback, useCopyToClipboard } from "@/components/session-ui/use-copy-to-clipboard";
 import { EASE_OUT } from "@/lib/motion";
 import { cx } from "@/utils/cx";
 
@@ -115,11 +114,13 @@ function MessageAvatar({ role }: { role: MessageRole }) {
 // -- row action ------------------------------------------------------------
 function MessageAction({
   label,
+  title = label,
   onClick,
   active,
   children,
 }: {
   label: string;
+  title?: string;
   onClick?: () => void;
   active?: boolean;
   children: ReactNode;
@@ -130,7 +131,7 @@ function MessageAction({
       type="button"
       onClick={onClick}
       aria-label={label}
-      title={label}
+      title={title}
       whileTap={reduce ? undefined : { scale: 0.9 }}
       transition={SPRING_PRESS}
       className={cx(
@@ -140,6 +141,34 @@ function MessageAction({
     >
       {children}
     </motion.button>
+  );
+}
+
+function MessageCopyAction({ onCopy }: { onCopy: () => void | Promise<void> }) {
+  const reduce = useReducedMotion() ?? false;
+  const { state, copyOperation } = useCopyToClipboard(1400);
+  const { title, Icon, iconClassName } = getCopyFeedback(state, "Copy");
+
+  return (
+    <MessageAction
+      label="Copy"
+      title={title}
+      onClick={() => void copyOperation(onCopy)}
+      active={state === "copied"}
+    >
+      <AnimatePresence initial={false} mode="popLayout">
+        <motion.span
+          key={state}
+          initial={reduce ? false : { opacity: 0, scale: 0.72 }}
+          animate={{ opacity: 1, scale: 1 }}
+          exit={reduce ? { opacity: 0 } : { opacity: 0, scale: 0.72 }}
+          transition={reduce ? { duration: 0 } : SPRING_SWAP}
+          className="grid place-items-center"
+        >
+          <Icon className={cx("size-4", iconClassName)} />
+        </motion.span>
+      </AnimatePresence>
+    </MessageAction>
   );
 }
 
@@ -165,25 +194,13 @@ export function MessageBubble({
   role: MessageRole;
   children: ReactNode;
   animateIn?: boolean;
-  onCopy?: () => void;
+  onCopy?: () => void | Promise<void>;
   onRegenerate?: () => void;
   showActions?: boolean;
   className?: string;
 }) {
   const reduce = useReducedMotion() ?? false;
   const isUser = role === "user";
-  const [copied, setCopied] = useState(false);
-
-  const handleCopy = useCallback(() => {
-    setCopied(true);
-    onCopy?.();
-  }, [onCopy]);
-
-  useEffect(() => {
-    if (!copied) return;
-    const id = setTimeout(() => setCopied(false), 1400);
-    return () => clearTimeout(id);
-  }, [copied]);
 
   return (
     <motion.div
@@ -238,24 +255,7 @@ export function MessageBubble({
               isUser && "flex-row-reverse",
             )}
           >
-            <MessageAction label={copied ? "Copied" : "Copy"} onClick={handleCopy} active={copied}>
-              <AnimatePresence initial={false} mode="popLayout">
-                <motion.span
-                  key={copied ? "check" : "copy"}
-                  initial={reduce ? false : { opacity: 0, scale: 0.72 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  exit={reduce ? { opacity: 0 } : { opacity: 0, scale: 0.72 }}
-                  transition={reduce ? { duration: 0 } : SPRING_SWAP}
-                  className="grid place-items-center"
-                >
-                  {copied ? (
-                    <RiCheckLine className="size-4 text-lime-600" />
-                  ) : (
-                    <RiFileCopyLine className="size-4" />
-                  )}
-                </motion.span>
-              </AnimatePresence>
-            </MessageAction>
+            {onCopy ? <MessageCopyAction onCopy={onCopy} /> : null}
             {!isUser ? (
               <>
                 <MessageAction label="Regenerate" onClick={onRegenerate}>

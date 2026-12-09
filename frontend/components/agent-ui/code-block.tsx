@@ -8,7 +8,6 @@
 import {
   RiCheckLine,
   RiFileCodeLine,
-  RiFileCopyLine,
   RiLoader4Line,
 } from "@remixicon/react";
 import { motion, useReducedMotion } from "motion/react";
@@ -22,6 +21,7 @@ import {
   useState,
 } from "react";
 
+import { getCopyFeedback, useCopyToClipboard } from "@/components/session-ui/use-copy-to-clipboard";
 import { cx } from "@/utils/cx";
 
 // -- motion tokens ---------------------------------------------------------
@@ -118,6 +118,31 @@ export interface CodeBlockProps {
   className?: string;
 }
 
+function CodeBlockCopyButton({ code, onCopy }: { code: string; onCopy?: () => void | Promise<void> }) {
+  const reduce = useReducedMotion() ?? false;
+  const { state, copy, copyOperation } = useCopyToClipboard(1600);
+  const { title, Icon, iconClassName } = getCopyFeedback(state, "Copy code");
+
+  const handleCopy = useCallback(() => {
+    if (onCopy) void copyOperation(onCopy);
+    else void copy(code);
+  }, [code, copy, copyOperation, onCopy]);
+
+  return (
+    <motion.button
+      type="button"
+      aria-label="Copy code"
+      title={title}
+      onClick={handleCopy}
+      whileTap={reduce ? undefined : { scale: 0.9 }}
+      transition={SPRING_PRESS}
+      className="grid size-7 shrink-0 place-items-center rounded-full text-text-secondary outline-none transition-colors hover:bg-background-primary-default hover:text-text-primary focus-visible:ring-2 focus-visible:ring-border-focus-ring"
+    >
+      <Icon className={cx("size-3.5", iconClassName)} />
+    </motion.button>
+  );
+}
+
 /** Streaming code panel: filename header, language tag, status pill, line numbers, copy. */
 export function CodeBlockPanel({
   code,
@@ -134,18 +159,9 @@ export function CodeBlockPanel({
 }: CodeBlockProps) {
   const reduce = useReducedMotion() ?? false;
   const viewportRef = useRef<HTMLDivElement>(null);
-  const copyTimer = useRef<number | undefined>(undefined);
-  const [copied, setCopied] = useState(false);
   const streaming = status === "streaming";
   const highlighted = useMemo(() => new Set(highlightLines), [highlightLines]);
   const lines = useMemo(() => code.split("\n"), [code]);
-
-  useEffect(
-    () => () => {
-      if (copyTimer.current) window.clearTimeout(copyTimer.current);
-    },
-    [],
-  );
 
   useLayoutEffect(() => {
     const viewport = viewportRef.current;
@@ -161,15 +177,6 @@ export function CodeBlockPanel({
     });
     return () => cancelAnimationFrame(frame);
   });
-
-  const handleCopy = useCallback(async () => {
-    if (onCopy) await onCopy();
-    else await navigator.clipboard?.writeText(code);
-
-    setCopied(true);
-    if (copyTimer.current) window.clearTimeout(copyTimer.current);
-    copyTimer.current = window.setTimeout(() => setCopied(false), 1600);
-  }, [code, onCopy]);
 
   return (
     <div
@@ -204,21 +211,7 @@ export function CodeBlockPanel({
           {streaming ? "Writing" : "Ready"}
         </span>
         {copyable || onCopy ? (
-          <motion.button
-            type="button"
-            aria-label={copied ? "Copied" : "Copy code"}
-            title={copied ? "Copied" : "Copy code"}
-            onClick={handleCopy}
-            whileTap={reduce ? undefined : { scale: 0.9 }}
-            transition={SPRING_PRESS}
-            className="grid size-7 shrink-0 place-items-center rounded-full text-text-secondary outline-none transition-colors hover:bg-background-primary-default hover:text-text-primary focus-visible:ring-2 focus-visible:ring-border-focus-ring"
-          >
-            {copied ? (
-              <RiCheckLine className="size-3.5" />
-            ) : (
-              <RiFileCopyLine className="size-3.5" />
-            )}
-          </motion.button>
+          <CodeBlockCopyButton code={code} onCopy={onCopy} />
         ) : null}
       </div>
 
