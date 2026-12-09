@@ -69,6 +69,35 @@ describe("coercePresentationState (upgrade on load)", () => {
     expect(coerceDeck(deck)).toEqual(deck);
   });
 
+  test("loads a saved deck state with a spaced image URL", () => {
+    const savedState = {
+      deck: {
+        schemaVersion: 2,
+        theme: {
+          background: { type: "color", color: "#101020" },
+          heading: "#f5f5ff",
+          body: "#c8c8e0",
+          accent: "#ff8844",
+        },
+        slides: [{
+          id: "slide-1",
+          blocks: [{
+            id: "image-1",
+            type: "image",
+            x: 10,
+            y: 10,
+            w: 80,
+            h: 80,
+            content: "https://cdn.example/team photo.png",
+          }],
+        }],
+      },
+    } as const;
+
+    expect(isArtifactWorkpieceState("presentation", savedState)).toBe(true);
+    expect(coercePresentationState(savedState)).toEqual(savedState);
+  });
+
   test("fails closed on unsafe or malformed input", () => {
     // Control characters in text fail closed.
     expect(coercePresentationState({ slides: [{ title: `Bad${BELL}ctrl`, body: "" }] })).toBeNull();
@@ -256,6 +285,35 @@ describe("normalizeDeck", () => {
         }],
       }],
     })?.slides[0]?.blocks[0]?.content).toBe("https://cdn.example/x.png");
+  });
+
+  test("keeps spaced same-origin and HTTPS deck image URLs", () => {
+    expect(normalizeDeck({
+      ...base,
+      theme: { ...base.theme, background: { type: "image", url: "/assets/team photo.png" } },
+    })?.theme.background).toEqual({ type: "image", url: "/assets/team photo.png" });
+    expect(normalizeDeck({
+      ...base,
+      slides: [{
+        ...base.slides[0]!,
+        blocks: [{
+          id: "image",
+          type: "image",
+          x: 0,
+          y: 0,
+          w: 10,
+          h: 10,
+          content: "https://cdn.example/team photo.png",
+        }],
+      }],
+    })?.slides[0]?.blocks[0]?.content).toBe("https://cdn.example/team photo.png");
+  });
+
+  test("rejects a leading-space protocol-relative deck image URL", () => {
+    expect(normalizeDeck({
+      ...base,
+      theme: { ...base.theme, background: { type: "image", url: " //evil.example/x.png" } },
+    })).toBeNull();
   });
 
   test("clamps out-of-range coordinates and drops unknown style keys", () => {

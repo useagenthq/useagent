@@ -128,13 +128,6 @@ describe("themed-document validation (fails closed)", () => {
     })).toBeNull();
   });
 
-  test("rejects a raw space in a document background path", () => {
-    expect(normalizeDocumentTheme({
-      ...CUSTOM_THEME,
-      background: { type: "image", url: "/api/artifacts/a b.png" },
-    })).toBeNull();
-  });
-
   test("keeps a same-origin document background", () => {
     expect(normalizeDocumentTheme({
       ...CUSTOM_THEME,
@@ -154,6 +147,24 @@ describe("themed-document validation (fails closed)", () => {
       ...CUSTOM_THEME,
       background: { type: "image", url: "https://cdn.example/x.png" },
     })?.background).toEqual({ type: "image", url: "https://cdn.example/x.png" });
+  });
+
+  test("keeps spaced same-origin and HTTPS document backgrounds", () => {
+    expect(normalizeDocumentTheme({
+      ...CUSTOM_THEME,
+      background: { type: "image", url: "/assets/team photo.png" },
+    })?.background).toEqual({ type: "image", url: "/assets/team photo.png" });
+    expect(normalizeDocumentTheme({
+      ...CUSTOM_THEME,
+      background: { type: "image", url: "https://cdn.example/team photo.png" },
+    })?.background).toEqual({ type: "image", url: "https://cdn.example/team photo.png" });
+  });
+
+  test("rejects a leading-space protocol-relative document background", () => {
+    expect(normalizeDocumentTheme({
+      ...CUSTOM_THEME,
+      background: { type: "image", url: " //evil.example/x.png" },
+    })).toBeNull();
   });
 
   test("the presets are the shared deck presets and are valid document themes", () => {
@@ -176,6 +187,24 @@ describe("coerceDocumentState (single upgrade-on-load funnel)", () => {
     const doc = migrateHtmlToDocument("<p>x</p>", CUSTOM_THEME)!;
     expect(coerceDocumentState({ document: doc })).toEqual({ document: doc });
     expect(coerceDocument(doc)).toEqual(doc);
+  });
+
+  test("loads a saved document state with a spaced image URL", () => {
+    const savedState = {
+      document: {
+        schemaVersion: 2,
+        theme: {
+          background: { type: "image", url: "/assets/team photo.png" },
+          heading: "#f5f5ff",
+          body: "#c8c8e0",
+          accent: "#ff8844",
+        },
+        html: "<p>Saved document</p>",
+      },
+    } as const;
+
+    expect(isArtifactWorkpieceState("document", savedState)).toBe(true);
+    expect(coerceDocumentState(savedState)).toEqual(savedState);
   });
 
   test("preserves a plain-text { text } source document untouched (no theme)", () => {
