@@ -100,11 +100,21 @@ describe("column types read off the cells", () => {
     expect(parseDate("2024-02-00")).toBeNull();
     expect(parseDate("2024-12-31 23:59")).not.toBeNull();
     expect(parseDate(" 2024-02-29 ")).toBe(1709164800000);
-    expect(parseDate("2024-12-31T24:00")).not.toBeNull();
-    expect(parseDate("2024-12-31 24:00")).not.toBeNull();
     expect(parseDate("2024-12-31T23:59:59Z")).toBe(1735689599000);
     expect(parseDate("2024-12-31T23:59:59+02:00")).toBe(1735682399000);
     expect(inferColumnType(cells(["2024-02-29", "2024-02-30"]))).toBe("text");
+  });
+
+  test("local T and space forms accept hour 24 without seconds", () => {
+    const previousTimeZone = process.env.TZ;
+    try {
+      process.env.TZ = "America/Santiago";
+      expect(parseDate("2024-12-31T24:00")).toBe(1735700400000);
+      expect(parseDate("2024-12-31 24:00")).toBe(1735700400000);
+    } finally {
+      if (previousTimeZone === undefined) delete process.env.TZ;
+      else process.env.TZ = previousTimeZone;
+    }
   });
 
   test("24:00:00Z is the next day's midnight for parsing, sorting, and filtering", () => {
@@ -157,6 +167,32 @@ describe("column types read off the cells", () => {
 
   test("ISO hour 24 keeps a year below 100 as written", () => {
     expect(parseDate("0049-12-31T24:00:00Z")).toBe(-60589296000000);
+  });
+
+  test("space-separated local hour 24 keeps the legacy year mapping", () => {
+    const previousTimeZone = process.env.TZ;
+    try {
+      process.env.TZ = "America/Santiago";
+      expect(parseDate("0049-12-31 24:00:00")).toBe(2524618800000);
+    } finally {
+      if (previousTimeZone === undefined) delete process.env.TZ;
+      else process.env.TZ = previousTimeZone;
+    }
+  });
+
+  test("local hour 24 uses the next midnight after a DST gap", () => {
+    const previousTimeZone = process.env.TZ;
+    try {
+      process.env.TZ = "America/Santiago";
+      expect(parseDate("2024-09-08T24:00:00")).toBe(1725850800000);
+    } finally {
+      if (previousTimeZone === undefined) delete process.env.TZ;
+      else process.env.TZ = previousTimeZone;
+    }
+  });
+
+  test("hour 24 without seconds rejects a fractional part", () => {
+    expect(parseDate("2024-01-01T24:00.0")).toBeNull();
   });
 
   test("numbers, dates, links, tags, status, and text", () => {

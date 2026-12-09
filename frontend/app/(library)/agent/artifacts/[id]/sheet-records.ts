@@ -119,14 +119,6 @@ export function parseDate(display: string): number | null {
     if (Number(hour) > 24) return null;
     if (hour === "24") {
       if (minute !== "00" || second !== "00" || /[1-9]/.test(fraction)) return null;
-      if (/(?:Z|[+-]\d{2}:?\d{2})$/.test(text)) {
-        const ms = Date.parse(`${text.slice(0, 11)}23${text.slice(13)}`) + 3_600_000;
-        return Number.isFinite(ms) ? ms : null;
-      }
-      const midnight = new Date(`${text.slice(0, 10)}T00:00:00`);
-      midnight.setDate(midnight.getDate() + 1);
-      const ms = midnight.getTime();
-      return Number.isFinite(ms) ? ms : null;
     }
   }
   const ms = Date.parse(text);
