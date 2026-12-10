@@ -4,6 +4,7 @@
 // migration (and the lossless-where-possible v2->v1 downgrade), theme presets,
 // and small block helpers the renderer and editor reuse. No I/O, no DOM.
 
+import { isSafeArtifactAssetUrl } from "./asset-url";
 import {
   DECK_REFERENCE_HEIGHT,
   DECK_REFERENCE_WIDTH,
@@ -45,15 +46,6 @@ function safeText(value: unknown): value is string {
 
 function isHexColor(value: unknown): value is string {
   return typeof value === "string" && HEX_COLOR.test(value);
-}
-
-/** An image/background URL is safe when it is a same-origin relative path or an
- * https URL (the app serves artifact assets from `/api/...`). Everything else
- * (javascript:, data:, http:) fails closed. */
-function safeAssetUrl(value: unknown): value is string {
-  if (typeof value !== "string" || value.length === 0 || value.length > 4096) return false;
-  if (CONTROL_CHARS.test(value)) return false;
-  return value.startsWith("/") || value.startsWith("https://");
 }
 
 function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
@@ -128,7 +120,7 @@ function normalizeBackground(value: unknown): DeckBackground | null {
     return { type: "gradient", from: item.from, to: item.to, angle };
   }
   if (item.type === "image") {
-    return safeAssetUrl(item.url) ? { type: "image", url: item.url } : null;
+    return isSafeArtifactAssetUrl(item.url) ? { type: "image", url: item.url } : null;
   }
   return null;
 }
@@ -171,7 +163,7 @@ function normalizeBlock(value: unknown): DeckBlock | null {
   // be empty. Fail closed on anything unsafe.
   let content = "";
   if (type === "image") {
-    if (!safeAssetUrl(item.content)) return null;
+    if (!isSafeArtifactAssetUrl(item.content)) return null;
     content = item.content;
   } else if (type === "shape") {
     content = safeText(item.content) ? item.content : "";

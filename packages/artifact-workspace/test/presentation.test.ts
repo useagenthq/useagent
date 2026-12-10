@@ -69,6 +69,35 @@ describe("coercePresentationState (upgrade on load)", () => {
     expect(coerceDeck(deck)).toEqual(deck);
   });
 
+  test("loads a saved deck state with a spaced image URL", () => {
+    const savedState = {
+      deck: {
+        schemaVersion: 2,
+        theme: {
+          background: { type: "color", color: "#101020" },
+          heading: "#f5f5ff",
+          body: "#c8c8e0",
+          accent: "#ff8844",
+        },
+        slides: [{
+          id: "slide-1",
+          blocks: [{
+            id: "image-1",
+            type: "image",
+            x: 10,
+            y: 10,
+            w: 80,
+            h: 80,
+            content: "https://cdn.example/team photo.png",
+          }],
+        }],
+      },
+    } as const;
+
+    expect(isArtifactWorkpieceState("presentation", savedState)).toBe(true);
+    expect(coercePresentationState(savedState)).toEqual(savedState);
+  });
+
   test("fails closed on unsafe or malformed input", () => {
     // Control characters in text fail closed.
     expect(coercePresentationState({ slides: [{ title: `Bad${BELL}ctrl`, body: "" }] })).toBeNull();
@@ -119,6 +148,173 @@ describe("coercePresentationState (upgrade on load)", () => {
 
 describe("normalizeDeck", () => {
   const base = migrateSlidesToDeck([{ title: "T", body: "" }]);
+
+  test("rejects a protocol-relative deck background", () => {
+    expect(normalizeDeck({
+      ...base,
+      theme: { ...base.theme, background: { type: "image", url: "//host/x.png" } },
+    })).toBeNull();
+  });
+
+  test("rejects protocol-relative deck image content", () => {
+    expect(normalizeDeck({
+      ...base,
+      slides: [{
+        ...base.slides[0]!,
+        blocks: [{ id: "image", type: "image", x: 0, y: 0, w: 10, h: 10, content: "//host/x.png" }],
+      }],
+    })).toBeNull();
+  });
+
+  test("rejects a backslash protocol-relative deck background", () => {
+    expect(normalizeDeck({
+      ...base,
+      theme: { ...base.theme, background: { type: "image", url: "/\\host/x.png" } },
+    })).toBeNull();
+  });
+
+  test("rejects backslash protocol-relative deck image content", () => {
+    expect(normalizeDeck({
+      ...base,
+      slides: [{
+        ...base.slides[0]!,
+        blocks: [{ id: "image", type: "image", x: 0, y: 0, w: 10, h: 10, content: "/\\host/x.png" }],
+      }],
+    })).toBeNull();
+  });
+
+  test("rejects an LF that becomes a protocol-relative deck background", () => {
+    expect(normalizeDeck({
+      ...base,
+      theme: { ...base.theme, background: { type: "image", url: "/\n/host/x.png" } },
+    })).toBeNull();
+  });
+
+  test("rejects a CR that becomes protocol-relative deck image content", () => {
+    expect(normalizeDeck({
+      ...base,
+      slides: [{
+        ...base.slides[0]!,
+        blocks: [{ id: "image", type: "image", x: 0, y: 0, w: 10, h: 10, content: "/\r/host/x.png" }],
+      }],
+    })).toBeNull();
+  });
+
+  test("rejects CSS string breakout in a deck background", () => {
+    expect(normalizeDeck({
+      ...base,
+      theme: {
+        ...base.theme,
+        background: { type: "image", url: "/x.png\"), url(\"//evil.example/y.png" },
+      },
+    })).toBeNull();
+  });
+
+  test("rejects a double quote in deck image content", () => {
+    expect(normalizeDeck({
+      ...base,
+      slides: [{
+        ...base.slides[0]!,
+        blocks: [{ id: "image", type: "image", x: 0, y: 0, w: 10, h: 10, content: "/api/artifacts/x\"y.png" }],
+      }],
+    })).toBeNull();
+  });
+
+  test("rejects a backslash later in deck image content", () => {
+    expect(normalizeDeck({
+      ...base,
+      slides: [{
+        ...base.slides[0]!,
+        blocks: [{ id: "image", type: "image", x: 0, y: 0, w: 10, h: 10, content: "/api/artifacts/x\\y.png" }],
+      }],
+    })).toBeNull();
+  });
+
+  test("keeps a same-origin deck background", () => {
+    expect(normalizeDeck({
+      ...base,
+      theme: { ...base.theme, background: { type: "image", url: "/api/artifacts/x.png" } },
+    })?.theme.background).toEqual({ type: "image", url: "/api/artifacts/x.png" });
+  });
+
+  test("keeps same-origin deck image content", () => {
+    expect(normalizeDeck({
+      ...base,
+      slides: [{
+        ...base.slides[0]!,
+        blocks: [{
+          id: "image",
+          type: "image",
+          x: 0,
+          y: 0,
+          w: 10,
+          h: 10,
+          content: "/api/artifacts/x.png",
+        }],
+      }],
+    })?.slides[0]?.blocks[0]?.content).toBe("/api/artifacts/x.png");
+  });
+
+  test("keeps a percent-encoded same-origin deck background", () => {
+    expect(normalizeDeck({
+      ...base,
+      theme: { ...base.theme, background: { type: "image", url: "/api/artifacts/a%20b.png" } },
+    })?.theme.background).toEqual({ type: "image", url: "/api/artifacts/a%20b.png" });
+  });
+
+  test("keeps an HTTPS deck background", () => {
+    expect(normalizeDeck({
+      ...base,
+      theme: { ...base.theme, background: { type: "image", url: "https://cdn.example/x.png" } },
+    })?.theme.background).toEqual({ type: "image", url: "https://cdn.example/x.png" });
+  });
+
+  test("keeps HTTPS deck image content", () => {
+    expect(normalizeDeck({
+      ...base,
+      slides: [{
+        ...base.slides[0]!,
+        blocks: [{
+          id: "image",
+          type: "image",
+          x: 0,
+          y: 0,
+          w: 10,
+          h: 10,
+          content: "https://cdn.example/x.png",
+        }],
+      }],
+    })?.slides[0]?.blocks[0]?.content).toBe("https://cdn.example/x.png");
+  });
+
+  test("keeps spaced same-origin and HTTPS deck image URLs", () => {
+    expect(normalizeDeck({
+      ...base,
+      theme: { ...base.theme, background: { type: "image", url: "/assets/team photo.png" } },
+    })?.theme.background).toEqual({ type: "image", url: "/assets/team photo.png" });
+    expect(normalizeDeck({
+      ...base,
+      slides: [{
+        ...base.slides[0]!,
+        blocks: [{
+          id: "image",
+          type: "image",
+          x: 0,
+          y: 0,
+          w: 10,
+          h: 10,
+          content: "https://cdn.example/team photo.png",
+        }],
+      }],
+    })?.slides[0]?.blocks[0]?.content).toBe("https://cdn.example/team photo.png");
+  });
+
+  test("rejects a leading-space protocol-relative deck image URL", () => {
+    expect(normalizeDeck({
+      ...base,
+      theme: { ...base.theme, background: { type: "image", url: " //evil.example/x.png" } },
+    })).toBeNull();
+  });
 
   test("clamps out-of-range coordinates and drops unknown style keys", () => {
     const normalized = normalizeDeck({
