@@ -2,6 +2,7 @@ import type { SandboxProviderKind, SandboxProviderPlugin } from "@useagent/sandb
 import { boxPlugin } from "@useagent/sandbox-box";
 import { cubePlugin } from "@useagent/sandbox-cube";
 import { daytonaPlugin } from "@useagent/sandbox-daytona";
+import { flooPlugin } from "@useagent/sandbox-floo";
 import { localPlugin } from "@useagent/sandbox-local";
 
 /**
@@ -14,6 +15,7 @@ export const SANDBOX_PLUGINS: Readonly<Record<SandboxProviderKind, SandboxProvid
   daytona: daytonaPlugin,
   cube: cubePlugin,
   box: boxPlugin,
+  floo: flooPlugin,
   local: localPlugin,
 };
 

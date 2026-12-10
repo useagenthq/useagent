@@ -34,6 +34,14 @@ export function runtimeRunSnapshot(
     }
     return template;
   }
+  if (kind === "floo") {
+    // A Floo snapshot image id, or "" for Floo's default image.
+    return (
+      operatorEnv(env, "RUNTIME_FLOO_SNAPSHOT", "T3_FLOO_SNAPSHOT")?.trim() ||
+      env.FLOO_SNAPSHOT?.trim() ||
+      ""
+    );
+  }
   if (kind === "box") {
     // The baked native snapshot (bun, the runtime, every provider driver, Pi,
     // the document toolchain) wins over the generic Box template; "" is Box's

@@ -16,7 +16,7 @@ in `.github/workflows/ci.yml`), and the root typecheck covers them too.
 | `artifact-workspace` | browser-safe artifact MIME constants and workpiece helpers | frontend, backend, agent-client, artifact-formats |
 | `artifact-formats` | DOCX, XLSX, PPTX and PDF rendering, structured Office import, bounded text extraction and PDF page operations | backend |
 | `sandbox-contract` | the provider-neutral sandbox contract (types) and its shared conformance suite (`@useagent/sandbox-contract/conformance`) | backend, every plugin |
-| `sandbox-daytona`, `sandbox-cube`, `sandbox-box`, `sandbox-local` | one plugin per sandbox vendor; each owns its client, env config, credential check, preview auth and workspace layout | `backend/src/sandboxes/plugins.ts` |
+| `sandbox-daytona`, `sandbox-cube`, `sandbox-box`, `sandbox-floo`, `sandbox-local` | one plugin per sandbox vendor; each owns its client, env config, credential check, preview auth and workspace layout | `backend/src/sandboxes/plugins.ts` |
 | `runner-protocol` | the runner-to-plane wire: one outbound WebSocket split into RPC calls and byte streams | backend, runner, sandbox-local |
 | `runner` | the per-machine runner that lends a developer's machine as a sandbox provider (built into binaries) | the desktop app bundles its binary |
 | `cli` | the `useagent` CLI and its MCP server | nothing; a `bin` entry, not published yet |

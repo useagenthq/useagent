@@ -73,7 +73,7 @@ export function sandboxProviderLabel(kind: SandboxProviderKind, env: SandboxEnv 
  *  sandbox vendor; the operator's logs keep the original wording. "Box" is an
  *  everyday word, so it is replaced only where it names the vendor. */
 export function withoutSandboxVendor(text: string): string {
-  return text.replace(/\b(?:Cube|Daytona|E2B)\b|\bBox(?= (?:sandbox|provider|API|snapshot|CLI|terminal)s?\b)/g, "Cloud");
+  return text.replace(/\b(?:Cube|Daytona|E2B|Floo)\b|\bBox(?= (?:sandbox|provider|API|snapshot|CLI|terminal)s?\b)/g, "Cloud");
 }
 
 export function sandboxProviderApiKey(env: SandboxEnv = process.env): string | undefined {
