@@ -15,11 +15,11 @@ function commandIsPlainAndOutsidePolicy(detail: string): boolean {
   const trimmed = detail.trim();
   if (!trimmed || isCutDetail(detail) || trimmed.startsWith("{") || trimmed.startsWith("[")) return false;
   const labelled = LABELLED_DETAIL.exec(trimmed);
-  const candidates = labelled ? [trimmed, labelled[1]!.trim()] : [trimmed];
+  const candidates = labelled ? [labelled[1]!.trim()] : [trimmed];
   if (candidates.some((candidate) => !candidate || candidate.startsWith("{") || candidate.startsWith("["))) {
     return false;
   }
-  return candidates.every((candidate) => commandIsFullyUnderstood(candidate) && matchSafeOps(candidate) === null);
+  return candidates.every((candidate) => matchSafeOps(candidate) === null && commandIsFullyUnderstood(candidate));
 }
 
 /** The automatic answer for one request in Safe operations mode. Commands

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { RuntimeApprovalReply, RuntimeApprovalRequest } from "./runtime-approval";
 import { answerSafeOpsRequest, safeOpsApprovalDecision } from "./safe-ops-approval";
+import { scanSafeOpsCommand } from "./safe-ops-scanner";
 import { RUNTIME_DETAIL_LIMIT } from "./runtime-v2-view";
 
 const request = (
@@ -36,6 +37,10 @@ describe("Safe operations approval policy", () => {
     "echo a#b",
     "ls *.txt",
     "sed --version",
+    "ls -la",
+    "cat file",
+    "mkdir -p out",
+    "python3 --version",
   ])("accepts a fully understood plain command without a listed operation: %s", (detail) => {
     expect(safeOpsApprovalDecision(request("plain", "command", detail))).toBe("accept");
   });
@@ -72,8 +77,43 @@ describe("Safe operations approval policy", () => {
     "trap 'rm -rf build' EXIT; ls",
     "enable -f x.so y",
     "fc -s",
+    "printf 'rm -rf /srv/old\n' | sudo -s",
+    "sudo -i",
+    "sudo -u root -s",
+    "git config core.fsmonitor 'rm -rf build'; git status",
+    "git config alias.x '!rm -rf build'; git x",
+    "git clone --upload-pack='rm -rf build;' . /tmp/x",
+    "git branch --set-upstream-to=origin/main",
+    "git tag --list --delete v1",
+    "sudo -iu root ls",
+    "printf -v y 'a[%s(rm -rf build)]' '$'; let x=y",
+    "printf 'a\n' | mapfile -C 'rm -rf build' -c 1",
+    "printf -v PATH %s /tmp/evil; ls",
+    "tar -xf a.tar --to-command='rm -rf build'",
+    `rsync -e 'sh -c "rm -rf build"' a b:c`,
+    "printf '!rm -rf build\nq\n' | ed",
+    "vim -es -c '!rm -rf build' -c q",
+    "sqlite3 app.db '.shell rm -rf build'",
+    "man -P 'rm -rf build' ls",
+    "node build.js",
+    "python3 cleanup.py",
+    "some-unknown-tool --flag",
   ])("leaves code injection, rebinding, and deferred execution pending: %s", (detail) => {
     expect(safeOpsApprovalDecision(request("pending", "command", detail))).toBeNull();
+  });
+
+  test.each([
+    "2>/dev/null \\ls -la",
+    "</dev/null 'sudo' -s",
+  ])("requires an unquoted, unescaped literal program word after redirects: %s", (detail) => {
+    expect(safeOpsApprovalDecision(request("pending", "command", detail))).toBeNull();
+  });
+
+  test.each([
+    ["2>/dev/null \\ls -la", [true, true, false, true]],
+    ["</dev/null 'sudo' -s", [true, true, false, true]],
+  ] as const)("keeps redirect and program literalness aligned for %s", (detail, expectedPlainWords) => {
+    expect(scanSafeOpsCommand(detail).commands[0]?.plainWords).toEqual(expectedPlainWords);
   });
 
   test.each([

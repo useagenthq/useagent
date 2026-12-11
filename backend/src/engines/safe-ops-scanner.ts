@@ -149,6 +149,7 @@ export function scanSafeOpsCommand(command: string): ScanResult {
     words.push(operator);
     unsafeWords.push(false);
     expansionWords.push(false);
+    plainWords.push(true);
     operatorWords.push(true);
   };
   const takeNested = (at: number, close: ")" | "`"): number => {

@@ -5,17 +5,18 @@ description: Ask before commands that can change important system state.
 
 # Safe operations
 
-Choose **Safe operations** from a run's Permissions menu to let ordinary work
-continue while listed commands and every edit ask. Other commands run without
-asking. The control plane automatically accepts file reads and plain shell
-commands that it fully understands and that do not match the rules below. It
-records each automatic acceptance in the run log.
+Choose **Safe operations** from a run's Permissions menu to let known read-only
+and file commands run while built-in risky commands, unknown programs, scripts,
+launchers, and every edit ask. The control plane automatically accepts file
+reads and only the literal, argument-checked commands listed below when they do
+not match a risky rule. It records each automatic acceptance in the run log.
 
 Everything uncertain remains pending for a member. This includes matching or
-unreadable commands, JSON and other non-plain command details, details cut at
-the runtime limit, interpreter and task-runner execution, SSH sessions and
-remote commands, every awk-family program, unknown request kinds, and
-every file change. Command substitution, parameter and brace expansion,
+unreadable commands, unknown programs, JSON and other non-plain command details,
+details cut at the runtime limit, interpreter and task-runner execution except
+exit-only metadata flags, SSH sessions and remote commands, every awk-family
+program, unknown request kinds, and every file change. Command substitution,
+parameter and brace expansion,
 assignments, `eval`, shell functions, aliases, here-input, line continuations,
 command launchers, rebinding builtins, `xargs`, `env -S`, Git execution hooks,
 and sed scripts also remain pending.
@@ -29,15 +30,30 @@ The preset applies to one run. Saving extra rules in workspace settings is a
 later step. The matcher already accepts validated extension rules internally,
 but this release does not persist or load them from workspace settings.
 
-The matcher scans command lists, pipes, nested shell commands, common wrappers,
-shell command strings, and opaque script entry points. Its API can extend the
-list with plain program names and argument-token sequences. Extensions are
-data, not regular expressions. Later workspace extensions can cover local
-policy such as `git push --force`, `aws s3 rm`, `rsync --delete`, SQLite
-`DROP`, `curl -X DELETE`, or moving a path to `/dev/null`.
+The matcher scans command lists, pipes, redirects, and known wrappers. A wrapper
+without a command remains pending. `sudo` is understood only without shell,
+login, or edit modes. Shell command strings and opaque script entry points remain
+pending.
 
-The source of truth is `backend/src/engines/safe-ops.ts`; its test checks every
-rule below so this page cannot silently drift.
+The accepted program allowlist is: `ls`, `pwd`, `cd`, `cat`, `head`, `tail`,
+`wc`, `grep`, `egrep`, `fgrep`, `rg`, `echo`, `printf`, `stat`, `file`, `du`,
+`df`, `which`, `date`, `uname`, `whoami`, `id`, `hostname`, `printenv`, `sort`,
+`uniq`, `cut`, `tr`, `diff`, `cmp`, `comm`, `jq`, `tree`, `realpath`, `readlink`,
+`dirname`, `basename`, `true`, `false`, `test`, `[`, `sleep`, `mkdir`, `touch`,
+`cp`, `mv`, `ln`, `find`, `sed`, and `git`. `env` is not accepted because the
+wrapper has no following command. `tee` is not accepted because its general
+overwrite behavior is broader than the current risky-command rules.
+
+Arguments are checked too. `printf -v`, ripgrep `--pre`, sort output or
+compression-program options, and find actions that execute commands, delete, or
+write files remain pending. `sed` accepts only exit-only metadata flags. Git
+accepts only `status`, `log`, `diff`, `show`, branch listing, `add`, `commit -m`,
+`rev-parse`, `ls-files`, `grep`, `blame`, remote listing, tag listing, `stash
+list`, `describe`, and `shortlog`, with only `-C <path>` and `--no-pager` as
+global options. Execution-capable options remain pending.
+
+The source of truth is `backend/src/engines/safe-ops-understanding.ts` for the
+allowlist and `backend/src/engines/safe-ops.ts` for risky rules.
 
 Limits: the matcher reads shell syntax only. Commands built at run time from
 variables remain pending in every command word. Interpreters that
@@ -48,9 +64,8 @@ the control plane does not inspect its effects. Every `awk`, `gawk`, `mawk`, or
 `nawk` program remains pending for the
 same reason, including programs loaded with `-f` or `--file`. Plain `cp` and
 `mv` commands do not remain pending unless they touch a credential path.
-Workspace-saved extension rules are a later step. Fully understood commands
-outside the built-in list still run without asking, including `git push
---force`, `aws s3 rm`, `rsync --delete`, and SQLite `DROP` commands.
+Workspace-saved extension rules are a later step. Programs and Git subcommands
+outside the allowlist remain pending.
 
 | Rule | Category | Programs or syntax | What it matches |
 | --- | --- | --- | --- |

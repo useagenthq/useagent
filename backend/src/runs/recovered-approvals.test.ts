@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { HarnessInterimEvent } from "../engines/types";
-import { answerRecoveredApprovals, markPolicyAnsweredApprovals } from "./recovered-approvals";
+import { answerRecoveredApprovals, markPolicyAnsweredApprovals, recoverablePolicyApprovalIds } from "./recovered-approvals";
 
 const approval: HarnessInterimEvent = {
   id: "event-1",
@@ -21,6 +21,11 @@ const input = (signal: AbortSignal, canAnswer: () => boolean | Promise<boolean>)
 });
 
 describe("recovered approval policy ownership", () => {
+  test("computes the policy marker before a recovered request is published", () => {
+    expect([...recoverablePolicyApprovalIds([approval], "session-1", "safe-operations")]).toEqual(["approval-1"]);
+    expect([...recoverablePolicyApprovalIds([approval], "session-1", "read-only")]).toEqual([]);
+  });
+
   test("a policy-answered recovery request keeps its exact command and pending marker", () => {
     const progress: HarnessInterimEvent = {
       id: "event-2",

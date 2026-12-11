@@ -20,6 +20,23 @@ function resolvedRequestId(payload: unknown): string | null {
   return typeof requestId === "string" ? requestId : null;
 }
 
+/** Requests recovery can mark before publishing because the policy decision is local and deterministic. */
+export function recoverablePolicyApprovalIds(
+  events: readonly HarnessInterimEvent[],
+  sessionId: string,
+  permissionMode: Extract<PermissionMode, "read-only" | "safe-operations">,
+): ReadonlySet<string> {
+  if (permissionMode !== "safe-operations") return new Set();
+  const resolved = new Set(events
+    .filter((event) => event.eventType === "approval.resolved")
+    .map((event) => resolvedRequestId(event.payload)));
+  return new Set(events.flatMap((event) => {
+    if (event.eventType !== "approval.requested") return [];
+    const request = recordedApprovalRequest(event.payload, sessionId);
+    return request && !resolved.has(request.id) && safeOpsApprovalDecision(request) ? [request.id] : [];
+  }));
+}
+
 /** Keep policy-owned requests in the durable log while hiding them from pending UI. */
 export function markPolicyAnsweredApprovals(
   events: readonly HarnessInterimEvent[],

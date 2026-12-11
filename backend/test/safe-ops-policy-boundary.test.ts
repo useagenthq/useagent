@@ -12,9 +12,7 @@ import { acceptRunCancel } from "../src/commands/cancel";
 import { canAnswerRecoveredApproval } from "../src/runs/recovered-approval-ownership";
 import { claimDueReconciles, deleteReconcile, enqueueReconcile } from "../src/runs/reconcile-queue";
 import { ingestReconciliationEvents } from "../src/runs/recovery-event-capture";
-import { answerRecoveredApprovals } from "../src/runs/recovered-approvals";
-import { selectPendingApproval } from "../../frontend/components/chat/approval-state";
-import type { NativeFrame } from "@useagent/agent-client/wire";
+import { answerRecoveredApprovals, markPolicyAnsweredApprovals, recoverablePolicyApprovalIds } from "../src/runs/recovered-approvals";
 
 function approvalSnapshot(runId: string) {
   const threadId = `useagent-thread-${runId}`;
@@ -132,7 +130,16 @@ test("a failed recovered reply leaves the stored request unmarked and pending", 
     id: "recovered-approval", provider: "t3", eventType: "approval.requested", sessionId: "session-1",
     payload: { id: "approval-1", sessionID: "session-1", requestKind: "command", detail: "git status" },
   };
-  await ingestReconciliationEvents({ runId, threadId: runId }, createSecretRedactor([]), [event], true);
+  const provisional = recoverablePolicyApprovalIds([event], "session-1", "safe-operations");
+  expect([...provisional]).toEqual(["approval-1"]);
+  await ingestReconciliationEvents(
+    { runId, threadId: runId },
+    createSecretRedactor([]),
+    markPolicyAnsweredApprovals([event], provisional),
+    true,
+  );
+  const [marked] = await db.select().from(providerEvents).where(eq(providerEvents.runId, runId));
+  expect(JSON.parse(marked!.payload!).answered_by).toBe("safe-operations");
   const answered = await answerRecoveredApprovals({
     runId, threadId: runId, sessionId: "session-1", expectedSandbox: null,
     events: [event], permissionMode: "safe-operations", signal: new AbortController().signal,
@@ -143,18 +150,16 @@ test("a failed recovered reply leaves the stored request unmarked and pending", 
   });
   expect([...answered]).toEqual([]);
 
+  await ingestReconciliationEvents(
+    { runId, threadId: runId },
+    createSecretRedactor([]),
+    markPolicyAnsweredApprovals([event], answered),
+    true,
+  );
+
   const [stored] = await db.select().from(providerEvents).where(eq(providerEvents.runId, runId));
   const payload = JSON.parse(stored!.payload!);
   expect(payload).toEqual({
     id: "approval-1", sessionID: "session-1", requestKind: "command", detail: "git status",
-  });
-  const frame: NativeFrame = {
-    schemaVersion: 1, eventId: stored!.id, seq: stored!.seq, provider: "t3",
-    eventType: "approval.requested",
-    native: { sessionId: "session-1", parentSessionId: null, messageId: null, partId: null, callId: null },
-    payload,
-  };
-  expect(selectPendingApproval([frame])).toEqual({
-    id: "approval-1", sessionId: "session-1", requestKind: "command", detail: "git status",
   });
 });

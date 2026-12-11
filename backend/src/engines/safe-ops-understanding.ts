@@ -1,65 +1,112 @@
-import { SAFE_OPS_RULES, safeOpsCommandShape } from "./safe-ops";
-import { safeOpsProgramMatches } from "./safe-ops-runners";
+import {
+  safeOpsRunnerInvocationMatches,
+  safeOpsRunnerProgramMatches,
+} from "./safe-ops-runners";
+import { safeOpsCommandShape } from "./safe-ops";
 import { scanSafeOpsCommand } from "./safe-ops-scanner";
 
 const MAX_COMMAND_LENGTH = 64 * 1024;
 const MAX_DEPTH = 6;
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*\+?=/;
-const LAUNCHERS = new Set([
-  ".", "alias", "builtin", "busybox", "caffeinate", "chrt", "command", "csh",
-  "dbus-launch", "declare", "doas", "enable", "eval", "expect", "export", "fc",
-  "firejail", "flock", "function", "gdb", "hash", "local", "ltrace", "lua",
-  "nix-shell", "numactl", "osascript", "parallel", "pkexec", "powershell", "pwsh",
-  "readonly", "Rscript", "runuser", "screen", "script", "sg", "shopt",
-  "source", "ssh-agent", "strace", "su", "systemd-run", "taskset", "tcsh", "tmux",
-  "toybox", "trap", "typeset", "unbuffer", "watch", "xargs",
+const ALLOWED_PROGRAMS = new Set([
+  "ls", "pwd", "cd", "cat", "head", "tail", "wc", "grep", "egrep", "fgrep", "rg",
+  "echo", "printf", "stat", "file", "du", "df", "which", "date", "uname", "whoami",
+  "id", "hostname", "printenv", "sort", "uniq", "cut", "tr", "diff", "cmp", "comm",
+  "jq", "tree", "realpath", "readlink", "dirname", "basename", "true", "false", "test",
+  "[", "sleep", "mkdir", "touch", "cp", "mv", "ln", "find", "sed", "git",
 ]);
-const FIND_ACTIONS = new Set(["-exec", "-execdir", "-ok", "-okdir"]);
-const GIT_GLOBAL_VALUE_OPTIONS = new Set([
-  "-C", "--git-dir", "--work-tree", "--namespace", "--attr-source",
+const REJECTED_WRAPPERS = new Set([
+  "builtin", "busybox", "chroot", "command", "doas", "ionice", "setsid", "stdbuf", "xargs",
 ]);
-const GIT_GLOBAL_FLAGS = new Set([
-  "--bare", "--no-pager", "--paginate", "--literal-pathspecs", "--no-literal-pathspecs",
-  "--glob-pathspecs", "--noglob-pathspecs", "--icase-pathspecs", "--no-replace-objects",
+const FIND_ACTION = /^(?:-delete|-exec|-execdir|-ok|-okdir|-fls|-fprint.*)$/;
+const GIT_COMMANDS = new Set([
+  "status", "log", "diff", "show", "branch", "add", "commit", "rev-parse", "ls-files",
+  "grep", "blame", "remote", "tag", "stash", "describe", "shortlog",
 ]);
 const basename = (program: string) => program.slice(program.lastIndexOf("/") + 1);
+
+function gitBranchIsList(args: readonly string[]): boolean {
+  if (!args.length) return true;
+  const hasList = args.some((arg) => arg === "--list" || arg === "-l");
+  if (args.some((arg) => ["-d", "-D", "-m", "-M", "-c", "-C", "-f", "--delete", "--move", "--copy",
+    "--force", "--edit-description", "--unset-upstream", "--track", "--no-track", "--create-reflog",
+    "--no-create-reflog"].includes(arg) || arg.startsWith("--set-upstream-to="))) return false;
+  return hasList || args.every((arg) => arg.startsWith("-"));
+}
+
+function gitTagIsList(args: readonly string[]): boolean {
+  if (!args.length) return true;
+  const hasList = args.some((arg) => arg === "--list" || arg === "-l");
+  const writes = new Set(["-d", "-a", "-s", "-u", "-m", "-F", "-f", "--delete", "--annotate",
+    "--sign", "--local-user", "--message", "--file", "--force"]);
+  return hasList && !args.some((arg) => writes.has(arg) || [...writes].some((option) => arg.startsWith(`${option}=`)));
+}
 
 function gitInvocationIsUnderstood(words: readonly string[]): boolean {
   let index = 1;
   while ((words[index] ?? "").startsWith("-")) {
     const option = words[index]!;
-    const name = option.split("=", 1)[0]!;
-    if (option === "-c" || name === "--config-env" || name === "--exec-path") return false;
-    if (GIT_GLOBAL_VALUE_OPTIONS.has(name)) {
-      if (!option.includes("=") && !words[index + 1]) return false;
-      index += option.includes("=") ? 1 : 2;
+    if (option === "--no-pager") { index += 1; continue; }
+    if (option === "-C") {
+      if (!words[index + 1]) return false;
+      index += 2;
       continue;
     }
-    if (GIT_GLOBAL_FLAGS.has(name)) { index += 1; continue; }
     return false;
   }
   const subcommand = words[index];
   const args = words.slice(index + 1);
-  if (!subcommand) return true;
-  if (["filter-branch", "filter-repo", "difftool", "mergetool"].includes(subcommand)) return false;
-  if (subcommand === "rebase" && args.some((arg) => arg === "-x" || arg.startsWith("--exec"))) return false;
-  if (subcommand === "bisect" && args[0] === "run") return false;
-  if (subcommand === "submodule" && args[0] === "foreach") return false;
+  if (!subcommand || !GIT_COMMANDS.has(subcommand)) return false;
+  if (["diff", "log", "show"].includes(subcommand) &&
+    args.some((arg) => arg === "--ext-diff" || arg === "--textconv")) return false;
+  if (subcommand === "grep" &&
+    args.some((arg) => arg === "-O" || arg.startsWith("--open-files-in-pager"))) return false;
+  if (subcommand === "branch") return gitBranchIsList(args);
+  if (subcommand === "commit") return args.length === 2 && args[0] === "-m";
+  if (subcommand === "remote") return args.length === 0 || (args.length === 1 && args[0] === "-v");
+  if (subcommand === "tag") return gitTagIsList(args);
+  if (subcommand === "stash") return args.length === 1 && args[0] === "list";
   return true;
 }
 
-function hasCustomArgumentRule(program: string): boolean {
-  return SAFE_OPS_RULES.some((candidate) => candidate.argumentSequences &&
-    safeOpsProgramMatches(candidate.id, candidate.programs, program));
+function metadataInvocationIsUnderstood(program: string, args: readonly string[]): boolean {
+  for (const ruleId of ["execute.interpreter", "execute.task-runner"] as const) {
+    if (safeOpsRunnerProgramMatches(ruleId, program)) {
+      return !safeOpsRunnerInvocationMatches(ruleId, program, args);
+    }
+  }
+  return false;
 }
 
-function sedHasScript(args: readonly string[]): boolean {
-  for (let index = 0; index < args.length; index += 1) {
-    const arg = args[index]!;
-    if (arg === "--") return index + 1 < args.length;
-    if (["-e", "-f", "--expression", "--file"].includes(arg) ||
-      arg.startsWith("--expression=") || arg.startsWith("--file=") || /^-[^-]*[ef]/.test(arg)) return true;
-    if (!arg.startsWith("-")) return true;
+function programArgumentsAreUnderstood(program: string, words: readonly string[]): boolean {
+  const args = words.slice(1);
+  if (metadataInvocationIsUnderstood(program, args)) return true;
+  if (!ALLOWED_PROGRAMS.has(program)) return false;
+  if (program === "printf") return !args.some((arg) => arg === "-v" || /^-v.+/.test(arg));
+  if (program === "rg") return !args.some((arg) => arg === "--pre" || arg.startsWith("--pre="));
+  if (program === "sort") {
+    return !args.some((arg) => arg === "-o" || /^-o.+/.test(arg) ||
+      arg === "--output" || arg.startsWith("--output=") ||
+      arg === "--compress-program" || arg.startsWith("--compress-program="));
+  }
+  if (program === "find") return !args.some((arg) => FIND_ACTION.test(arg));
+  if (program === "sed") return args.length === 1 && ["--help", "--version"].includes(args[0]!);
+  if (program === "git") return gitInvocationIsUnderstood(words);
+  return true;
+}
+
+function sudoOptionsAreUnderstood(words: readonly string[]): boolean {
+  const sudoAt = words.findIndex((word) => basename(word) === "sudo");
+  if (sudoAt < 0) return true;
+  const valueOptions = new Set(["-C", "-D", "-R", "-T", "-U", "-a", "-c", "-g", "-h", "-p", "-r", "-t", "-u"]);
+  for (let index = sudoAt + 1; index < words.length; index += 1) {
+    const word = words[index]!;
+    const shortTakesValue = /^[CDRTUacghprtu]/.test(word.slice(1));
+    if (["-s", "-i", "-e", "--shell", "--login", "--edit"].includes(word) ||
+      (word.startsWith("-") && !word.startsWith("--") && !shortTakesValue && /[sie]/.test(word.slice(1)))) return false;
+    if (word === "--") return index + 1 < words.length;
+    if (!word.startsWith("-")) return true;
+    if (valueOptions.has(word)) index += 1;
   }
   return false;
 }
@@ -71,33 +118,20 @@ function understood(command: string, depth: number): boolean {
   if (parsed.nested.some((nested) => !understood(nested, depth + 1))) return false;
   for (const segment of parsed.commands) {
     if (segment.expansionWords.some(Boolean) || ASSIGNMENT.test(segment.words[0] ?? "")) return false;
-    const rawProgram = basename(segment.words[0] ?? "");
-    if (LAUNCHERS.has(rawProgram)) return false;
-    if (rawProgram === "env" && segment.words.slice(1).some((word) => ASSIGNMENT.test(word))) return false;
+    if (!sudoOptionsAreUnderstood(segment.words)) return false;
     const { unwrapped, literal, shell } = safeOpsCommandShape(segment);
     if (unwrapped.unreadable || unwrapped.unsupported || literal.unreadable || literal.unsupported) return false;
-    if (unwrapped.bindings || unwrapped.wrappers?.some((wrapper) => LAUNCHERS.has(wrapper))) return false;
+    if (unwrapped.bindings || unwrapped.wrappers?.some((wrapper) => REJECTED_WRAPPERS.has(wrapper))) return false;
     if (unwrapped.nested.some((nested) => !understood(nested, depth + 1))) return false;
-    if (!unwrapped.words.length) continue;
-    if (unwrapped.unsafeWords[0] || literal.unsafeWords[0]) return false;
+    if (!unwrapped.words.length || unwrapped.unsafeWords[0] || literal.unsafeWords[0]) return false;
     const program = basename(unwrapped.words[0]!);
-    const args = unwrapped.words.slice(1);
-    if (LAUNCHERS.has(program)) return false;
-    if (program === "set" && args.length > 0) return false;
-    if (program === "unset" && args.some((arg) => arg === "-f" || /^-[^-]*f/.test(arg))) return false;
-    if (program === "ulimit" && args.length > 0) return false;
-    if (program === "env" && args.some((arg) => ASSIGNMENT.test(arg))) return false;
-    if (program === "find" && args.some((arg) => FIND_ACTIONS.has(arg))) return false;
-    if (program === "git" && !gitInvocationIsUnderstood(unwrapped.words)) return false;
-    if (program === "sed" && sedHasScript(args)) return false;
-    if (hasCustomArgumentRule(program) && unwrapped.unsafeWords.slice(1).some(Boolean)) return false;
-    if (shell.unreadable) return false;
-    if (shell.command !== undefined && !understood(shell.command, depth + 1)) return false;
+    if (!programArgumentsAreUnderstood(program, unwrapped.words)) return false;
+    if (shell.unreadable || shell.command !== undefined || shell.script !== undefined) return false;
   }
   return true;
 }
 
-/** True only for bounded shell shapes whose executable structure is literal. */
+/** True only for literal commands in the closed, argument-checked program table. */
 export function commandIsFullyUnderstood(command: string): boolean {
   return understood(command, 0);
 }

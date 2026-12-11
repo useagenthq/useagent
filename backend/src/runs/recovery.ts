@@ -53,7 +53,8 @@ import {
   parseExpectedSandboxBinding,
   type ExpectedSandboxBinding,
 } from "../sandboxes/expected-binding";
-import { answerRecoveredApprovals, markPolicyAnsweredApprovals, type RecoveredApprovalDependencies } from "./recovered-approvals";
+import { answerRecoveredApprovals, markPolicyAnsweredApprovals,
+  recoverablePolicyApprovalIds, type RecoveredApprovalDependencies } from "./recovered-approvals";
 import { canAnswerRecoveredApproval } from "./recovered-approval-ownership";
 import {
   COMPACT_TIMED_OUT_WAITING_SUMMARY,
@@ -544,24 +545,25 @@ export async function runDueReconciles(
       run.engineSessionId,
       recoveryNativeCommand(run),
     );
-    // CONTINUITY (#63): ingest reachable native activity before deciding whether
-    // to retry or adopt. Completed-event ingestion is strict because finalization
-    // seals the run; in-progress activity remains best-effort timeline continuity.
-    // A provider that cannot surface events (ACP) simply returns none.
     const recoveredEvents = result.status === "completed" ||
       result.status === "failed" ||
       result.status === "in_progress"
       ? result.events
       : undefined;
+    const provisionalPolicyAnswers = run.permissionMode === "safe-operations" && binding && recoveredEvents?.length
+      ? recoverablePolicyApprovalIds(recoveredEvents, binding.nativeSessionId, run.permissionMode) : new Set<string>();
+    const initiallyRecordedEvents = provisionalPolicyAnswers.size
+      ? markPolicyAnsweredApprovals(recoveredEvents ?? [], provisionalPolicyAnswers) : recoveredEvents;
     let recovered = 0;
     try {
-      // Recovered events are upserts on stable ids, so a tick that stalled and lost its
-      // claim must not write them over its replacement's newer payloads: every write is
-      // fenced on the locked claim row inside its own transaction.
-      recovered = recoveredEvents?.length
-        ? await ingestReconciliationEvents(entry, redact, recoveredEvents, result.status !== "in_progress", claimFence(entry))
+      recovered = initiallyRecordedEvents?.length
+        ? await ingestReconciliationEvents(entry, redact, initiallyRecordedEvents, result.status !== "in_progress", claimFence(entry))
         : 0;
     } catch (error) {
+      if (provisionalPolicyAnswers.size && recoveredEvents?.length) {
+        await ingestReconciliationEvents(entry, redact, recoveredEvents, true).catch((rollbackError) =>
+          console.error(`[reconcile] provisional approval marker rollback for run ${entry.runId} failed:`, rollbackError));
+      }
       if (error instanceof LostClaimError) {
         eventsRecovered += error.recovered; // what landed before the claim was lost stays counted
         lostClaim(entry);
@@ -581,13 +583,11 @@ export async function runDueReconciles(
       continue;
     }
     eventsRecovered += recovered;
-    // The event is durable before the old process's permission-policy observer is replaced.
     if ((run.permissionMode === "read-only" || run.permissionMode === "safe-operations") && binding && recoveredEvents?.length) {
       const recoveryAnswerDeadline = new AbortController();
       const recoveryAnswerTimer = setTimeout(() => recoveryAnswerDeadline.abort(), RECONCILE_BUDGET_MS);
       recoveryAnswerTimer.unref?.();
       try {
-        // The claim/cancel re-check is immediately before the network reply because runtime I/O cannot run in a DB transaction.
         const policyAnswered = await answerRecoveredApprovals(
           {
             runId: run.id,
@@ -605,13 +605,13 @@ export async function runDueReconciles(
           },
           approvals,
         );
-        if (run.permissionMode === "safe-operations" && policyAnswered.size > 0) {
+        if (run.permissionMode === "safe-operations" && [...provisionalPolicyAnswers]
+          .some((requestId) => !policyAnswered.has(requestId))) {
           await ingestReconciliationEvents(
             entry,
             redact,
             markPolicyAnsweredApprovals(recoveredEvents, policyAnswered),
             true,
-            claimFence(entry),
           );
         }
       } finally {
