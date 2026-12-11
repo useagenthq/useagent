@@ -106,8 +106,15 @@ function shortPhrase(text: string): boolean {
 }
 
 export function parseDate(display: string): number | null {
-  if (!ISO_DATE.test(display.trim())) return null;
-  const ms = Date.parse(display.trim());
+  const text = display.trim();
+  if (!ISO_DATE.test(text)) return null;
+  const year = Number(text.slice(0, 4));
+  const month = Number(text.slice(5, 7));
+  const day = Number(text.slice(8, 10));
+  const leapYear = year % 400 === 0 || (year % 4 === 0 && year % 100 !== 0);
+  const daysInMonth = [31, leapYear ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  if (month < 1 || month > 12 || day < 1 || day > daysInMonth[month - 1]!) return null;
+  const ms = Date.parse(text);
   return Number.isFinite(ms) ? ms : null;
 }
 
