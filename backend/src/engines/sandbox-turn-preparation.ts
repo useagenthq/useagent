@@ -1,6 +1,14 @@
+import { providerSupportsSnapshots } from "@useagent/sandbox-contract";
 import { sandboxRuntimeLayout, type SandboxHandle } from "../sandboxes/provider";
 import { SANDBOX_STATE_DIR } from "../sandboxes/sandbox-names";
 import type { SandboxBinding } from "../sandboxes/binding";
+import {
+  dbRepoSnapshotStore,
+  runRepoSetupWithSnapshot,
+  type RepoSnapshotStore,
+} from "../sandboxes/repo-snapshots";
+import { parseRepoRef } from "../github/repo-ref";
+import { setRunSetupMetadata } from "../runs/repo";
 import { acquireThreadSandbox } from "./thread-sandbox";
 import {
   checkoutPullRequestResources,
@@ -81,6 +89,9 @@ export async function prepareSandboxTurn<T>(
   options: SandboxTurnPreparationOptions<T>,
   dependencies: {
     readonly acquireThreadSandbox: typeof acquireThreadSandbox;
+    readonly repoSnapshotStore?: RepoSnapshotStore;
+    readonly persistSetupMetadata?: typeof setRunSetupMetadata;
+    readonly materializeInputs?: typeof materializeRunInputs;
   } = { acquireThreadSandbox },
 ): Promise<PreparedSandboxTurn<T>> {
   const secretInjection = await composeSecretEnv(ctx, { excludeNames: PROVIDER_SECRET_NAMES });
@@ -181,20 +192,84 @@ export async function prepareSandboxTurn<T>(
       ctx.signal.throwIfAborted();
     }
     const prepareResources = async () => {
-      const [changedRepoPaths] = await Promise.all([
-        stage("repos", async () => {
-          const changed = await prepareRepos(sandbox, workdir, ctx, runtimeLayout);
-          const pullRequests = await checkoutPullRequestResources(
+      const snapshotRestore = Boolean(lease.repoSnapshot?.record);
+      const mayCaptureRepoSnapshot =
+        !lease.reused &&
+        Boolean(ctx.orgId) &&
+        ctx.repos?.length === 1 &&
+        providerSupportsSnapshots(lease.binding.provider);
+      const prepareReposAndSnapshots = () => stage("repos", async () => {
+        const changed = await prepareRepos(sandbox, workdir, ctx, runtimeLayout, {
+          refreshSnapshot: snapshotRestore,
+        });
+        const pullRequests = await checkoutPullRequestResources(
+          sandbox,
+          workdir,
+          ctx.resolvedResources ?? [],
+          ctx,
+          runtimeLayout,
+        );
+        if (
+          !lease.reused &&
+          ctx.orgId &&
+          ctx.repos?.length === 1 &&
+          (providerSupportsSnapshots(lease.binding.provider) ||
+            dependencies.repoSnapshotStore !== undefined)
+        ) {
+          const { repo, branch } = parseRepoRef(ctx.repos[0]!);
+          const repoDir = `${workdir}/${repo}`;
+          const store = dependencies.repoSnapshotStore ?? dbRepoSnapshotStore();
+          const persistMeta = dependencies.persistSetupMetadata ?? setRunSetupMetadata;
+          const setupResult = await runRepoSetupWithSnapshot({
+            orgId: ctx.orgId,
+            repo,
+            branch,
+            repoDir,
             sandbox,
-            workdir,
-            ctx.resolvedResources ?? [],
-            ctx,
-            runtimeLayout,
-          );
-          return [...new Set([...changed, ...pullRequests])];
-        }),
-        stage("inputs", () => materializeRunInputs(sandbox, ctx, resourceUser)),
-      ]);
+            provider: lease.binding.provider,
+            runtimeConfig: {
+              providerKind: lease.binding.kind,
+              baseTemplate: options.snapshot || null,
+            },
+            store,
+            restoredSnapshot: lease.repoSnapshot?.record ?? null,
+            restorationFailure: lease.repoSnapshot?.restorationFailure ?? null,
+            ...(runtimeLayout.runsAsRoot
+              ? {
+                  setupUser: {
+                    uid: 1000,
+                    gid: 1000,
+                    home: "/home/user",
+                    ownershipMarker: runtimeUserOwnershipMarker(repoDir, runtimeLayout),
+                    rootAccessCommand: buildRootTraversalAccessCommand({
+                      paths: ["/root"],
+                      uid: 1000,
+                      gid: 1000,
+                    }),
+                  },
+                }
+              : {}),
+            onStep: async (label) => {
+              await ctx.emit({ kind: "command", label, chip: "setup" });
+            },
+          });
+          await persistMeta(ctx.runId, setupResult.setupMetadata).catch(() => {});
+        }
+        return [...new Set([...changed, ...pullRequests])];
+      });
+      const prepareInputs = () => stage("inputs", () =>
+        (dependencies.materializeInputs ?? materializeRunInputs)(sandbox, ctx, resourceUser)
+      );
+      let changedRepoPaths: readonly string[];
+      if (mayCaptureRepoSnapshot) {
+        changedRepoPaths = await prepareReposAndSnapshots();
+        await prepareInputs();
+      } else {
+        [changedRepoPaths] = await Promise.all([
+          prepareReposAndSnapshots(),
+          prepareInputs(),
+        ]);
+      }
       if (resourceUser && changedRepoPaths.length > 0) {
         const markers = changedRepoPaths.map((path) => {
           const marker = shq(runtimeUserOwnershipMarker(path, runtimeLayout));

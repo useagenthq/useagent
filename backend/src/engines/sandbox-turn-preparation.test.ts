@@ -8,6 +8,7 @@ import type { EngineRunContext } from "./types";
 import { prepareSandboxTurn } from "./sandbox-turn-preparation";
 import { prefetchSandboxCommand, takePrefetchedSandboxResult } from "../sandboxes/command-prefetch";
 import { buildRuntimeIdentityPreflightCommand } from "./runtime-environment";
+import { memoryRepoSnapshotStore } from "../sandboxes/repo-snapshots";
 
 const binding = { kind: "cube" } as SandboxBinding;
 
@@ -51,6 +52,9 @@ function sandboxFixture(options: {
         if (command.includes("echo state:absent") && !command.includes("git clone")) {
           return { exitCode: 0, result: `state:${options.state ?? "absent"}` };
         }
+        if (command.includes("fetch --prune")) {
+          return { exitCode: 0, result: "refresh:ok sha=1234567890abcdef" };
+        }
         if (command.includes("git clone")) {
           return options.cloneFails
             ? { exitCode: 1, result: "clone failed" }
@@ -87,6 +91,110 @@ function freshLease(sandbox: SandboxHandle) {
 }
 
 describe("sandbox turn provider cleanup", () => {
+  test("materializes attachments only after a reusable repository snapshot is captured", async () => {
+    const order: string[] = [];
+    const fresh = sandboxFixture();
+    const snapshotProvider = {
+      capabilities: { snapshots: true },
+      async createSnapshot() {
+        order.push("snapshot");
+        return { id: "snapshot-1", name: "snapshot-1", state: "active" as const };
+      },
+    } as unknown as SandboxBinding["provider"];
+    const ctx = context(["acme/widget"]);
+    ctx.orgId = "org-snapshot";
+    ctx.inputFiles = [{
+      id: "upload-1",
+      name: "attached.txt",
+      contentType: "text/plain",
+      sizeBytes: 1,
+      sha256: "digest",
+      storageKey: "storage-key",
+      sandboxPath: "/root/work/.useagent-inputs/upload-1-attached.txt",
+    }];
+
+    await prepareSandboxTurn(
+      ctx,
+      {
+        snapshot: "runtime",
+        chip: "pi",
+        timingPrefix: "pi",
+        async prepareProvider() {
+          return {};
+        },
+      },
+      {
+        acquireThreadSandbox: async () => ({
+          ...freshLease(fresh.sandbox),
+          binding: { ...binding, provider: snapshotProvider } as SandboxBinding,
+        }),
+        repoSnapshotStore: memoryRepoSnapshotStore(),
+        async materializeInputs() {
+          order.push("attachments");
+        },
+        async persistSetupMetadata() {},
+      },
+    );
+
+    expect(order).toEqual(["snapshot", "attachments"]);
+  });
+
+  test("fetches current repository code before inspecting a restored snapshot", async () => {
+    const commands: string[] = [];
+    const store = memoryRepoSnapshotStore();
+    const restoredSnapshot = await store.insert({
+      id: "restored-snapshot",
+      orgId: "org-snapshot",
+      repo: "acme/widget",
+      branch: "main",
+      providerKind: "cube",
+      fingerprint: "stale-fingerprint",
+      providerSnapshotId: "provider-snapshot",
+      setupDurationMs: 1,
+      createdAt: new Date("2026-01-01T00:00:00Z"),
+      expiresAt: new Date("2027-01-01T00:00:00Z"),
+    });
+    const provider = {
+      async deleteSnapshot() {},
+    } as unknown as SandboxBinding["provider"];
+    const restored = sandboxFixture({
+      state: "reuse",
+      onCommand(command) {
+        commands.push(command);
+      },
+    });
+    const ctx = context(["acme/widget"]);
+    ctx.orgId = "org-snapshot";
+
+    await prepareSandboxTurn(
+      ctx,
+      {
+        snapshot: "runtime",
+        chip: "pi",
+        timingPrefix: "pi",
+        async prepareProvider() {
+          return {};
+        },
+      },
+      {
+        acquireThreadSandbox: async () => ({
+          ...freshLease(restored.sandbox),
+          binding: { ...binding, provider } as SandboxBinding,
+          repoSnapshot: { record: restoredSnapshot, restorationFailure: null },
+        }),
+        repoSnapshotStore: store,
+        async persistSetupMetadata() {},
+      },
+    );
+
+    const fetch = commands.findIndex((command) => command.includes("fetch --prune"));
+    const inspection = commands.findIndex((command) =>
+      command.startsWith("cd '/root/work/acme/widget' 2>/dev/null")
+    );
+    expect(fetch).toBeGreaterThanOrEqual(0);
+    expect(inspection).toBeGreaterThan(fetch);
+  });
+
   test("runs the unsupported-ACL fallback and stops on its first permission failure", async () => {
     for (const scenario of [
       { aclFailure: "unsupported", chownFailure: false, expectedExit: 0 },

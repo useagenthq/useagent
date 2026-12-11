@@ -28,6 +28,16 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
+function formatSetupDuration(durationMs: number | null): string | null {
+  if (durationMs === null || !Number.isFinite(durationMs) || durationMs < 0) return null;
+  if (durationMs < 1_000) return `${Math.round(durationMs)}ms`;
+  const seconds = durationMs / 1_000;
+  if (seconds < 60) return `${seconds.toFixed(1)}s`;
+  const minutes = Math.floor(seconds / 60);
+  const remSeconds = Math.round(seconds % 60);
+  return remSeconds > 0 ? `${minutes}m ${remSeconds}s` : `${minutes}m`;
+}
+
 function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex items-baseline justify-between gap-3 text-body-2-regular">
@@ -78,6 +88,8 @@ export function SessionDetailsRail({
   const branch = refs.flatMap((ref) => (ref.branch ? [ref.branch] : [])).join(", ");
   const plan = useMemo(() => latestThreadPlan(turns), [turns]);
   const usage = useMemo(() => threadUsage(turns), [turns]);
+  const setup = newest.setup_metadata ?? root.setup_metadata ?? null;
+  const setupDuration = setup ? formatSetupDuration(setup.setup_duration_ms) : null;
   return (
     <div data-testid="session-details" className="flex h-full flex-col gap-6 overflow-y-auto p-4">
       {partial && (
@@ -106,6 +118,31 @@ export function SessionDetailsRail({
             </span>
           </Row>
           <Row label="Branch">{branch || "Default branch"}</Row>
+          {setup && (
+            <Row label="Setup">
+              <span
+                data-testid="environment-setup"
+                className="inline-flex min-w-0 items-center justify-end gap-1.5"
+              >
+                {setupDuration && (
+                  <span data-testid="setup-duration" className="tabular-nums text-text-primary">
+                    {setupDuration}
+                  </span>
+                )}
+                <span
+                  data-testid="setup-snapshot-indicator"
+                  className={cx(
+                    "rounded-md px-1.5 py-0.5 text-caption-1-medium",
+                    setup.snapshot_used
+                      ? "bg-background-primary-default text-text-primary"
+                      : "bg-background-primary-default text-text-tertiary",
+                  )}
+                >
+                  {setup.snapshot_used ? "Snapshot" : "Fresh setup"}
+                </span>
+              </span>
+            </Row>
+          )}
         </dl>
       </Section>
       <Section title="Task plan">
