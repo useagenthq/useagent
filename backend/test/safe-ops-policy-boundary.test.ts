@@ -97,11 +97,12 @@ async function claimedRecovery() {
   });
   await enqueueReconcile({
     runId, threadId: runId, sandboxId: "sandbox-1", sessionId: "session-1",
-    sinceAt: new Date(0), nextAttemptAt: new Date(Date.now() - 1_000),
+    sinceAt: new Date(0), nextAttemptAt: new Date(0),
     deadline: new Date(Date.now() + 60_000),
   });
-  const [claim] = await claimDueReconciles(1);
-  if (!claim) throw new Error("expected one reconcile claim");
+  // The queue is shared with other test files, so claim every due row and keep this run's.
+  const claim = (await claimDueReconciles(100)).find((entry) => entry.runId === runId);
+  if (!claim) throw new Error("expected this run's reconcile claim");
   return { runId, orgId, claim };
 }
 

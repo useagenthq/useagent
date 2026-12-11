@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { RuntimeApprovalReply, RuntimeApprovalRequest } from "./runtime-approval";
 import { answerSafeOpsRequest, safeOpsApprovalDecision } from "./safe-ops-approval";
 import { scanSafeOpsCommand } from "./safe-ops-scanner";
+import { commandIsFullyUnderstood } from "./safe-ops-understanding";
 import { RUNTIME_DETAIL_LIMIT } from "./runtime-v2-view";
 
 const request = (
@@ -42,8 +43,12 @@ describe("Safe operations approval policy", () => {
     "ls > /dev/null",
     "ls 2>/dev/null",
     "git --no-pager log",
-    "git -C . status",
     "git show HEAD",
+    "git branch",
+    "git branch -a",
+    "git branch --show-current",
+    "git branch --list 'feature/*'",
+    "git branch --contains HEAD --verbose",
     "git branch --list",
     "git rev-parse HEAD",
     "git ls-files",
@@ -54,6 +59,52 @@ describe("Safe operations approval policy", () => {
     "git tag -l",
     "git stash list",
   ])("accepts a fully understood plain command without a listed operation: %s", (detail) => {
+    expect(safeOpsApprovalDecision(request("plain", "command", detail))).toBe("accept");
+  });
+
+  test.each([
+    "tools/git status",
+    "./git log",
+    "/tmp/evil/git status",
+    "./find .",
+    "tools/find . -name x",
+    "x/touch f",
+    "vendor/sudo ls",
+    "echo x > 1",
+    "echo x >| 12",
+    "echo w &> 5",
+    "echo w >> 7",
+    "echo w &>> 7",
+    "echo x > -",
+    "git branch --unset",
+    "git branch --unset-up",
+    "git branch --set-upstream-t=other",
+    "git branch --edit",
+    "git branch --edit-d",
+    "git branch newname",
+    "file -C -m important",
+    "file x",
+    "sudo touch /etc/nologin",
+    "sudo -u root touch /etc/nologin",
+    "sudo mkdir /etc/x",
+    "sudo -R /tmp/root ls",
+    "sudo --chroot=/tmp/root ls",
+    "sudo -A ls",
+    "sudo ls",
+    "git -C evil.git status",
+    "git -C . status",
+    "cd evil.git && git status",
+  ])("leaves commands outside the closed understood forms pending: %s", (detail) => {
+    expect(commandIsFullyUnderstood(detail)).toBe(false);
+    expect(safeOpsApprovalDecision(request("pending", "command", detail))).toBeNull();
+  });
+
+  test.each([
+    "ls 2>&1",
+    "ls > /dev/null 2>&1",
+    "ls 2>/dev/null",
+  ])("accepts descriptor redirects and the null device: %s", (detail) => {
+    expect(commandIsFullyUnderstood(detail)).toBe(true);
     expect(safeOpsApprovalDecision(request("plain", "command", detail))).toBe("accept");
   });
 

@@ -40,7 +40,7 @@ export interface PermissionMenuOption<Id extends string = ComposerPermission> {
 export const COMPOSER_PERMISSIONS: Record<ComposerPermission, PermissionMenuOption> = {
   auto: { id: "auto", label: "Auto", description: "Edits run, commands ask", icon: RiSpeedUpFill },
   manual: { id: "manual", label: "Manual", description: "Asks to run or edit", icon: RiShieldCheckLine },
-  safe: { id: "safe", label: "Safe operations", description: "Short-listed commands run; everything else, including edits, asks", icon: RiShieldFlashLine },
+  safe: { id: "safe", label: "Safe operations", description: "Commands from a short list run; everything else, including edits, asks.", icon: RiShieldFlashLine },
   plan: { id: "plan", label: "Plan mode", description: "Reads, edits nothing", icon: RiRouteLine, flip: true },
   bypass: { id: "bypass", label: "Bypass all", description: "Runs, edits unasked", icon: RiGitMergeLine, flip: true },
 };
@@ -124,7 +124,7 @@ export function PermissionMenu({
     <Dropdown isOpen={open} onOpenChange={setOpen}>
       <DropdownTrigger
         aria-label={value === "safe"
-          ? `Permission: ${face.label}. ${face.description}.`
+          ? `Permission: ${face.label}. ${face.description}`
           : `Permission: ${face.label}`}
         isDisabled={disabled}
         className={cx(

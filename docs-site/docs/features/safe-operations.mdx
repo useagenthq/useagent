@@ -5,8 +5,8 @@ description: Ask before commands that can change important system state.
 
 # Safe operations
 
-Choose **Safe operations** from a run's Permissions menu. Read-only commands
-from a short list run; everything else, including edits, asks. The control plane automatically accepts file
+Choose **Safe operations** from a run's Permissions menu. Commands from a short
+list run; everything else, including edits, asks. The control plane automatically accepts file
 reads and only the literal, argument-checked commands listed below when they do
 not match a risky rule. It records each automatic acceptance in the run log.
 
@@ -30,24 +30,23 @@ later step. The matcher already accepts validated extension rules internally,
 but this release does not persist or load them from workspace settings.
 
 The matcher scans command lists, pipes, redirects, and known wrappers. A wrapper
-without a command remains pending. `sudo` is understood only without shell,
-login, or edit modes. Shell command strings and opaque script entry points remain
-pending.
+without a command remains pending. Every `sudo` command remains pending. Shell
+command strings and opaque script entry points remain pending.
 
 The accepted program allowlist is: `ls`, `pwd`, `cd`, `cat`, `head`, `tail`,
-`wc`, `grep`, `egrep`, `fgrep`, `echo`, `printf`, `stat`, `file`, `du`, `df`,
+`wc`, `grep`, `egrep`, `fgrep`, `echo`, `printf`, `stat`, `du`, `df`,
 `which`, `uname`, `whoami`, `id`, `hostname`, `printenv`, bare `env`, `true`,
 `false`, `test`, `[`, `sleep`, `mkdir`, `touch`, `realpath`, `readlink`,
 `dirname`, `basename`, `comm`, `cmp`, `diff`, `jq`, `find`, and `git`.
 `hostname` accepts no operands. Programs with output-file or command-execution
-options, including `cp`, `mv`, `ln`, `sort`, `uniq`, `tree`, `rg`, `date`,
+options, including `file`, `cp`, `mv`, `ln`, `sort`, `uniq`, `tree`, `rg`, `date`,
 `tee`, `sed`, `cut`, and `tr`, are not on the list.
 
 Arguments are checked too. `printf -v`, diff output options, and find actions
 that execute commands, delete, or write files remain pending. Git accepts only
 `status`, `log`, `diff`, `show`, branch listing, `rev-parse`, `ls-files`,
 `blame`, `describe`, `shortlog`, `remote -v`, tag listing, and `stash list`,
-with only `-C <literal path>` and `--no-pager` as global options. Output and
+with only `--no-pager` as a global option. Output and
 execution-capable long options, including their Git abbreviations, remain
 pending. `git add`, `git commit`, and `git grep` remain pending.
 

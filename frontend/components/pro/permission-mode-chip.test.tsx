@@ -28,7 +28,7 @@ describe("permission mode faces", () => {
     expect(rows.map((row) => [row.id, row.label, row.description])).toEqual([
       ["auto", "Auto", "Edits run, commands ask"],
       ["manual", "Manual", "Asks to run or edit"],
-      ["safe", "Safe operations", "Short-listed commands run; everything else, including edits, asks"],
+      ["safe", "Safe operations", "Commands from a short list run; everything else, including edits, asks."],
       ["plan", "Plan mode", "Reads, edits nothing"],
       ["bypass", "Bypass all", "Runs, edits unasked"],
     ]);
@@ -36,7 +36,7 @@ describe("permission mode faces", () => {
     expect(rows.map((row) => row.title)).toEqual([
       "File edits go through without asking; commands still ask.",
       "Asks before running a command or changing a file.",
-      "Read-only commands from a short list run; everything else, including edits, asks.",
+      "Commands from a short list run; everything else, including edits, asks.",
       "Reads and answers; never runs commands or changes files.",
       "Runs commands and changes files without asking.",
     ]);
@@ -61,7 +61,7 @@ describe("permission mode faces", () => {
     expect(auto).toContain('title="File edits, and commands that stay inside the workspace, go through without asking."');
     // Every row carries its full sentence on its title.
     expect(rows[1]).toContain('title="Asks before running a command or changing a file."');
-    expect(rows[2]).toContain('title="Read-only commands from a short list run; everything else, including edits, asks."');
+    expect(rows[2]).toContain('title="Commands from a short list run; everything else, including edits, asks."');
     // The selected surface as its own token, not the hover variant every row carries.
     expect(auto).toMatch(/[\s"]bg-background-primary-hover[\s"]/);
     expect(rows[1]).not.toMatch(/[\s"]bg-background-primary-hover[\s"]/);
@@ -137,7 +137,7 @@ describe("permission mode chip and tag", () => {
     expect(held).toContain('aria-label="Permission: Plan mode"');
     expect(held).toContain('disabled=""');
     const safe = renderToStaticMarkup(<PermissionModeChip mode="safe-operations" onChange={() => {}} />);
-    expect(safe).toContain('aria-label="Permission: Safe operations. Short-listed commands run; everything else, including edits, asks."');
+    expect(safe).toContain('aria-label="Permission: Safe operations. Commands from a short list run; everything else, including edits, asks."');
     // The chip is the model chip's box (h-8) and size (13px), not the panel's 30px and 14px,
     // and the popover's header is 13px too (read from the source: nothing renders closed).
     expect(live).toContain("h-8 ");
