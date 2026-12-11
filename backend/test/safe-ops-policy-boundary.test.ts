@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { db } from "../src/db/client";
-import { providerEvents, runs } from "../src/db/schema";
+import { providerEvents, reconcileQueue, runs } from "../src/db/schema";
 import { createTurnProjector } from "../src/engines/turn-projector";
 import type { EngineRunContext, HarnessInterimEvent } from "../src/engines/types";
 import { runtimeThreadView } from "../src/engines/runtime-v2-view";
@@ -11,8 +11,11 @@ import { createSecretRedactor } from "../src/secrets/redact";
 import { acceptRunCancel } from "../src/commands/cancel";
 import { canAnswerRecoveredApproval } from "../src/runs/recovered-approval-ownership";
 import { claimDueReconciles, deleteReconcile, enqueueReconcile } from "../src/runs/reconcile-queue";
-import { ingestReconciliationEvents } from "../src/runs/recovery-event-capture";
-import { answerRecoveredApprovals, markPolicyAnsweredApprovals, recoverablePolicyApprovalIds } from "../src/runs/recovered-approvals";
+import { runDueReconciles } from "../src/runs/recovery";
+import { providerSessionBinding } from "@useagent/agent-harness/canonical";
+import { providerProtocolIdentity } from "@useagent/agent-harness/control";
+import { t3ProviderDrivers } from "../src/engines/t3-provider-driver";
+import { approvalEventId } from "../src/engines/runtime-approval";
 
 function approvalSnapshot(runId: string) {
   const threadId = `useagent-thread-${runId}`;
@@ -120,46 +123,70 @@ test("a lost real reconcile claim fences the recovered approval immediately befo
   expect(deadline.signal.aborted).toBe(true);
 });
 
-test("a failed recovered reply leaves the stored request unmarked and pending", async () => {
+async function parkedPolicyRun() {
   const runId = `safe-failed-reply-${crypto.randomUUID()}`;
+  const sessionId = "session-1";
+  const sandboxId = "sandbox-1";
+  const driver = t3ProviderDrivers.opencode;
   await db.insert(runs).values({
     id: runId, orgId: `org-${runId}`, userId: "user-1", prompt: "status", model: "model-1",
-    engine: "opencode", status: "running", threadId: runId, permissionMode: "safe-operations",
+    engine: "opencode", status: "running", threadId: runId, permissionMode: "safe-operations", sandboxId,
+    engineSessionId: sessionId,
+    providerSession: providerSessionBinding({
+      provider: "opencode", nativeSessionId: sessionId,
+      protocolVersion: providerProtocolIdentity(driver.descriptor.protocol),
+      runtime: { kind: "sandbox", id: sandboxId }, capabilities: {} as never,
+      generation: driver.descriptor.sessionGeneration as number,
+    }),
   });
   const event: HarnessInterimEvent = {
-    id: "recovered-approval", provider: "t3", eventType: "approval.requested", sessionId: "session-1",
-    payload: { id: "approval-1", sessionID: "session-1", requestKind: "command", detail: "git status" },
+    id: approvalEventId(runId, "approval-1", "requested"), runScopedId: true,
+    provider: "t3", eventType: "approval.requested", sessionId,
+    payload: { id: "approval-1", sessionID: sessionId, requestKind: "command", detail: "git status" },
   };
-  const provisional = recoverablePolicyApprovalIds([event], "session-1", "safe-operations");
-  expect([...provisional]).toEqual(["approval-1"]);
-  await ingestReconciliationEvents(
-    { runId, threadId: runId },
-    createSecretRedactor([]),
-    markPolicyAnsweredApprovals([event], provisional),
-    true,
-  );
-  const [marked] = await db.select().from(providerEvents).where(eq(providerEvents.runId, runId));
-  expect(JSON.parse(marked!.payload!).answered_by).toBe("safe-operations");
-  const answered = await answerRecoveredApprovals({
-    runId, threadId: runId, sessionId: "session-1", expectedSandbox: null,
-    events: [event], permissionMode: "safe-operations", signal: new AbortController().signal,
-    canAnswer: () => true,
-  }, {
+  await enqueueReconcile({
+    runId, threadId: runId, sandboxId, sessionId, sinceAt: new Date(0),
+    nextAttemptAt: new Date(Date.now() - 1_000), deadline: new Date(Date.now() + 60_000),
+  });
+  return { runId, event };
+}
+
+test("a failed recovered reply leaves the stored request unmarked and pending through the real reconcile entry point", async () => {
+  const { runId, event } = await parkedPolicyRun();
+  await runDueReconciles(async () => ({ status: "in_progress", events: [event] }), async () => {}, {
     eventExists: async () => false,
     resolveSandbox: async () => { throw new Error("runtime unavailable"); },
   });
-  expect([...answered]).toEqual([]);
-
-  await ingestReconciliationEvents(
-    { runId, threadId: runId },
-    createSecretRedactor([]),
-    markPolicyAnsweredApprovals([event], answered),
-    true,
-  );
 
   const [stored] = await db.select().from(providerEvents).where(eq(providerEvents.runId, runId));
   const payload = JSON.parse(stored!.payload!);
   expect(payload).toEqual({
     id: "approval-1", sessionID: "session-1", requestKind: "command", detail: "git status",
+  });
+});
+
+test("a tick that lost its claim cannot overwrite its replacement tick's approval marker", async () => {
+  const { runId, event } = await parkedPolicyRun();
+  let releaseReply!: () => void;
+  let replyStarted!: () => void;
+  const released = new Promise<void>((resolve) => { releaseReply = resolve; });
+  const started = new Promise<void>((resolve) => { replyStarted = resolve; });
+  const staleTick = runDueReconciles(async () => ({ status: "in_progress", events: [event] }), async () => {}, {
+    eventExists: async () => false,
+    resolveSandbox: async () => { replyStarted(); await released; throw new Error("stale reply failed"); },
+  });
+  await started;
+  await db.update(reconcileQueue).set({ nextAttemptAt: new Date(Date.now() - 1_000) })
+    .where(eq(reconcileQueue.runId, runId));
+  await runDueReconciles(async () => ({ status: "in_progress", events: [event] }), async () => {}, {
+    eventExists: async () => true,
+  });
+  releaseReply();
+  expect((await staleTick).lost).toBe(1);
+
+  const [stored] = await db.select().from(providerEvents).where(eq(providerEvents.runId, runId));
+  expect(JSON.parse(stored!.payload!)).toEqual({
+    id: "approval-1", sessionID: "session-1", requestKind: "command", detail: "git status",
+    answered_by: "safe-operations",
   });
 });

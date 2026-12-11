@@ -435,9 +435,9 @@ interface Redirect {
   readonly unsafeTarget: boolean;
 }
 
-const REDIRECT_OPERATORS = new Set(["<", "<<", ">", ">>", ">|", "&>", "&>>", ">&"]);
-const SAFE_REDIRECT_TARGETS = new Set(["/dev/null", "/dev/stdout", "/dev/stderr"]);
-
+const REDIRECT_OPERATORS = new Set(["<", "<<", "<>", ">", ">>", ">|", "&>", "&>>", ">&"]);
+const SAFE_REDIRECT_TARGETS = new Set(["/dev/null"]);
+const SAFE_TEE_TARGETS = new Set(["/dev/null", "/dev/stdout", "/dev/stderr"]);
 function wordsWithoutRedirects(
   words: readonly string[],
   unsafeWords: readonly boolean[],
@@ -490,7 +490,7 @@ function redirects(words: readonly string[], operatorWords: readonly boolean[], 
 }
 
 function overwritesFile(redirect: Redirect): boolean {
-  return [">", ">|", "&>", ">&"].includes(redirect.operator) &&
+  return ["<>", ">", ">>", ">|", "&>", "&>>", ">&"].includes(redirect.operator) &&
     !SAFE_REDIRECT_TARGETS.has(redirect.target) &&
     redirect.target !== "-" &&
     !/^\d+$/.test(redirect.target) &&
@@ -571,7 +571,7 @@ function builtInMatches(
         return args.some((arg) => {
           if (!optionsEnded && arg === "--") { optionsEnded = true; return false; }
           if (!optionsEnded && arg.startsWith("-")) return false;
-          return !SAFE_REDIRECT_TARGETS.has(arg);
+          return !SAFE_TEE_TARGETS.has(arg);
         });
       }
       if (program === "sed") {

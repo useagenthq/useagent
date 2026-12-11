@@ -560,15 +560,15 @@ export async function runDueReconciles(
         ? await ingestReconciliationEvents(entry, redact, initiallyRecordedEvents, result.status !== "in_progress", claimFence(entry))
         : 0;
     } catch (error) {
-      if (provisionalPolicyAnswers.size && recoveredEvents?.length) {
-        await ingestReconciliationEvents(entry, redact, recoveredEvents, true).catch((rollbackError) =>
-          console.error(`[reconcile] provisional approval marker rollback for run ${entry.runId} failed:`, rollbackError));
-      }
       if (error instanceof LostClaimError) {
         eventsRecovered += error.recovered; // what landed before the claim was lost stays counted
         lostClaim(entry);
         lost++;
         continue;
+      }
+      if (provisionalPolicyAnswers.size && recoveredEvents?.length) {
+        await ingestReconciliationEvents(entry, redact, recoveredEvents, true, claimFence(entry)).catch((rollbackError) =>
+          console.error(`[reconcile] provisional approval marker rollback for run ${entry.runId} failed:`, rollbackError));
       }
       console.error(`[reconcile] terminal event backfill for run ${entry.runId} failed; retained for retry:`, error);
       if (nextReconcileAction(false, Date.now(), entry.deadlineMs) === "fail") {
@@ -611,7 +611,7 @@ export async function runDueReconciles(
             entry,
             redact,
             markPolicyAnsweredApprovals(recoveredEvents, policyAnswered),
-            true,
+            true, claimFence(entry),
           );
         }
       } finally {

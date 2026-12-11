@@ -293,7 +293,7 @@ export function scanSafeOpsCommand(command: string): ScanResult {
       continue;
     }
     if (pair === "<<") unsupported = true;
-    if (["<<", ">>", ">|", "&>", ">&"].includes(pair)) {
+    if (["<<", "<>", ">>", ">|", "&>", ">&"].includes(pair)) {
       finishRedirect(pair);
       index += 1;
       continue;

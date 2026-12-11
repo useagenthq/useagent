@@ -5,9 +5,8 @@ description: Ask before commands that can change important system state.
 
 # Safe operations
 
-Choose **Safe operations** from a run's Permissions menu to let known read-only
-and file commands run while built-in risky commands, unknown programs, scripts,
-launchers, and every edit ask. The control plane automatically accepts file
+Choose **Safe operations** from a run's Permissions menu. Read-only commands
+from a short list run; everything else, including edits, asks. The control plane automatically accepts file
 reads and only the literal, argument-checked commands listed below when they do
 not match a risky rule. It records each automatic acceptance in the run log.
 
@@ -36,21 +35,24 @@ login, or edit modes. Shell command strings and opaque script entry points remai
 pending.
 
 The accepted program allowlist is: `ls`, `pwd`, `cd`, `cat`, `head`, `tail`,
-`wc`, `grep`, `egrep`, `fgrep`, `rg`, `echo`, `printf`, `stat`, `file`, `du`,
-`df`, `which`, `date`, `uname`, `whoami`, `id`, `hostname`, `printenv`, `sort`,
-`uniq`, `cut`, `tr`, `diff`, `cmp`, `comm`, `jq`, `tree`, `realpath`, `readlink`,
-`dirname`, `basename`, `true`, `false`, `test`, `[`, `sleep`, `mkdir`, `touch`,
-`cp`, `mv`, `ln`, `find`, `sed`, and `git`. `env` is not accepted because the
-wrapper has no following command. `tee` is not accepted because its general
-overwrite behavior is broader than the current risky-command rules.
+`wc`, `grep`, `egrep`, `fgrep`, `echo`, `printf`, `stat`, `file`, `du`, `df`,
+`which`, `uname`, `whoami`, `id`, `hostname`, `printenv`, bare `env`, `true`,
+`false`, `test`, `[`, `sleep`, `mkdir`, `touch`, `realpath`, `readlink`,
+`dirname`, `basename`, `comm`, `cmp`, `diff`, `jq`, `find`, and `git`.
+`hostname` accepts no operands. Programs with output-file or command-execution
+options, including `cp`, `mv`, `ln`, `sort`, `uniq`, `tree`, `rg`, `date`,
+`tee`, `sed`, `cut`, and `tr`, are not on the list.
 
-Arguments are checked too. `printf -v`, ripgrep `--pre`, sort output or
-compression-program options, and find actions that execute commands, delete, or
-write files remain pending. `sed` accepts only exit-only metadata flags. Git
-accepts only `status`, `log`, `diff`, `show`, branch listing, `add`, `commit -m`,
-`rev-parse`, `ls-files`, `grep`, `blame`, remote listing, tag listing, `stash
-list`, `describe`, and `shortlog`, with only `-C <path>` and `--no-pager` as
-global options. Execution-capable options remain pending.
+Arguments are checked too. `printf -v`, diff output options, and find actions
+that execute commands, delete, or write files remain pending. Git accepts only
+`status`, `log`, `diff`, `show`, branch listing, `rev-parse`, `ls-files`,
+`blame`, `describe`, `shortlog`, `remote -v`, tag listing, and `stash list`,
+with only `-C <literal path>` and `--no-pager` as global options. Output and
+execution-capable long options, including their Git abbreviations, remain
+pending. `git add`, `git commit`, and `git grep` remain pending.
+
+Any write redirect remains pending unless its target is exactly `/dev/null`.
+This includes `>`, `>>`, `>|`, `&>`, `&>>`, file-targeted `>&`, and `<>`.
 
 The source of truth is `backend/src/engines/safe-ops-understanding.ts` for the
 allowlist and `backend/src/engines/safe-ops.ts` for risky rules.
@@ -62,8 +64,8 @@ pending. Every invocation of a known package manager or task runner remains
 pending too, except a lone metadata flag that exits for that program, because
 the control plane does not inspect its effects. Every `awk`, `gawk`, `mawk`, or
 `nawk` program remains pending for the
-same reason, including programs loaded with `-f` or `--file`. Plain `cp` and
-`mv` commands do not remain pending unless they touch a credential path.
+same reason, including programs loaded with `-f` or `--file`. `cp`, `mv`, and
+`ln` always remain pending.
 Workspace-saved extension rules are a later step. Programs and Git subcommands
 outside the allowlist remain pending.
 

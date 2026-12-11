@@ -757,6 +757,9 @@ describe("matchSafeOps", () => {
     ["echo value >| output.txt", "overwrite.redirect"],
     ["echo value &> output.txt", "overwrite.redirect"],
     ["echo value 3>output.txt", "overwrite.redirect"],
+    ["echo value >> output.txt", "overwrite.redirect"],
+    ["echo value &>> output.txt", "overwrite.redirect"],
+    ["echo value <> output.txt", "overwrite.redirect"],
   ] as const)("matches redirect form %s", (command, expectedId) => {
     expect(matchSafeOps(command)?.rule.id).toBe(expectedId);
   });
@@ -788,16 +791,17 @@ describe("matchSafeOps", () => {
   );
 
   test.each([
-    "echo value >> output.txt",
-    "echo value &>> output.txt",
     "echo value >&2",
     "echo value 1>&2",
     "echo value > /dev/null",
-    "echo value > /dev/stdout",
-    "echo value > /dev/stderr",
   ])("does not treat non-overwriting redirect as destructive: %s", (command) => {
     expect(matchSafeOps(command)).toBeNull();
   });
+
+  test.each(["echo value > /dev/stdout", "echo value > /dev/stderr"])(
+    "allows only exact /dev/null as a file-write redirect target: %s",
+    (command) => expect(matchSafeOps(command)?.rule.id).toBe("overwrite.redirect"),
+  );
 
   test.each([
     'echo ">" output.txt',

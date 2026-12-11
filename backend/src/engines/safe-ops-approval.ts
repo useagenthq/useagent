@@ -5,7 +5,7 @@ import type { RuntimeApprovalReply, RuntimeApprovalRequest } from "./runtime-app
 import { RUNTIME_DETAIL_LIMIT } from "./runtime-v2-view";
 import type { EmitStep } from "./types";
 
-const LABELLED_DETAIL = /^[A-Za-z_][A-Za-z0-9_-]*(?: [A-Za-z_][A-Za-z0-9_-]*){0,2}:\s(.*)$/s;
+const LABELLED_DETAIL = /^(?:Bash|Run command):\s(.*)$/s;
 
 function isCutDetail(detail: string): boolean {
   return detail.trimEnd().endsWith("…") || detail.length >= RUNTIME_DETAIL_LIMIT - 1;

@@ -9,21 +9,29 @@ const MAX_COMMAND_LENGTH = 64 * 1024;
 const MAX_DEPTH = 6;
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*\+?=/;
 const ALLOWED_PROGRAMS = new Set([
-  "ls", "pwd", "cd", "cat", "head", "tail", "wc", "grep", "egrep", "fgrep", "rg",
-  "echo", "printf", "stat", "file", "du", "df", "which", "date", "uname", "whoami",
-  "id", "hostname", "printenv", "sort", "uniq", "cut", "tr", "diff", "cmp", "comm",
-  "jq", "tree", "realpath", "readlink", "dirname", "basename", "true", "false", "test",
-  "[", "sleep", "mkdir", "touch", "cp", "mv", "ln", "find", "sed", "git",
+  "ls", "pwd", "cd", "cat", "head", "tail", "wc", "grep", "egrep", "fgrep",
+  "echo", "printf", "stat", "file", "du", "df", "which", "uname", "whoami", "id",
+  "hostname", "printenv", "true", "false", "test", "[", "sleep", "mkdir", "touch",
+  "realpath", "readlink", "dirname", "basename", "comm", "cmp", "diff", "jq", "find", "git",
 ]);
 const REJECTED_WRAPPERS = new Set([
   "builtin", "busybox", "chroot", "command", "doas", "ionice", "setsid", "stdbuf", "xargs",
 ]);
 const FIND_ACTION = /^(?:-delete|-exec|-execdir|-ok|-okdir|-fls|-fprint.*)$/;
 const GIT_COMMANDS = new Set([
-  "status", "log", "diff", "show", "branch", "add", "commit", "rev-parse", "ls-files",
-  "grep", "blame", "remote", "tag", "stash", "describe", "shortlog",
+  "status", "log", "diff", "show", "branch", "rev-parse", "ls-files", "blame", "remote",
+  "tag", "stash", "describe", "shortlog",
 ]);
+const GIT_DANGEROUS_LONG_OPTIONS = [
+  "output", "ext-diff", "textconv", "open-files-in-pager", "exec", "upload-pack",
+];
 const basename = (program: string) => program.slice(program.lastIndexOf("/") + 1);
+
+function isDangerousGitLongOption(arg: string): boolean {
+  if (!arg.startsWith("--")) return false;
+  const name = arg.slice(2).split("=", 1)[0]!;
+  return name.length > 0 && GIT_DANGEROUS_LONG_OPTIONS.some((dangerous) => dangerous.startsWith(name));
+}
 
 function gitBranchIsList(args: readonly string[]): boolean {
   if (!args.length) return true;
@@ -35,7 +43,7 @@ function gitBranchIsList(args: readonly string[]): boolean {
 }
 
 function gitTagIsList(args: readonly string[]): boolean {
-  if (!args.length) return true;
+  if (!args.length) return false;
   const hasList = args.some((arg) => arg === "--list" || arg === "-l");
   const writes = new Set(["-d", "-a", "-s", "-u", "-m", "-F", "-f", "--delete", "--annotate",
     "--sign", "--local-user", "--message", "--file", "--force"]);
@@ -57,13 +65,9 @@ function gitInvocationIsUnderstood(words: readonly string[]): boolean {
   const subcommand = words[index];
   const args = words.slice(index + 1);
   if (!subcommand || !GIT_COMMANDS.has(subcommand)) return false;
-  if (["diff", "log", "show"].includes(subcommand) &&
-    args.some((arg) => arg === "--ext-diff" || arg === "--textconv")) return false;
-  if (subcommand === "grep" &&
-    args.some((arg) => arg === "-O" || arg.startsWith("--open-files-in-pager"))) return false;
+  if (args.some(isDangerousGitLongOption)) return false;
   if (subcommand === "branch") return gitBranchIsList(args);
-  if (subcommand === "commit") return args.length === 2 && args[0] === "-m";
-  if (subcommand === "remote") return args.length === 0 || (args.length === 1 && args[0] === "-v");
+  if (subcommand === "remote") return args.length === 1 && args[0] === "-v";
   if (subcommand === "tag") return gitTagIsList(args);
   if (subcommand === "stash") return args.length === 1 && args[0] === "list";
   return true;
@@ -83,14 +87,10 @@ function programArgumentsAreUnderstood(program: string, words: readonly string[]
   if (metadataInvocationIsUnderstood(program, args)) return true;
   if (!ALLOWED_PROGRAMS.has(program)) return false;
   if (program === "printf") return !args.some((arg) => arg === "-v" || /^-v.+/.test(arg));
-  if (program === "rg") return !args.some((arg) => arg === "--pre" || arg.startsWith("--pre="));
-  if (program === "sort") {
-    return !args.some((arg) => arg === "-o" || /^-o.+/.test(arg) ||
-      arg === "--output" || arg.startsWith("--output=") ||
-      arg === "--compress-program" || arg.startsWith("--compress-program="));
-  }
+  if (program === "hostname") return args.length === 0;
   if (program === "find") return !args.some((arg) => FIND_ACTION.test(arg));
-  if (program === "sed") return args.length === 1 && ["--help", "--version"].includes(args[0]!);
+  if (program === "diff") return !args.some((arg) => arg === "-o" || /^-o.+/.test(arg) ||
+    arg === "--output" || arg.startsWith("--output="));
   if (program === "git") return gitInvocationIsUnderstood(words);
   return true;
 }
@@ -118,6 +118,7 @@ function understood(command: string, depth: number): boolean {
   if (parsed.nested.some((nested) => !understood(nested, depth + 1))) return false;
   for (const segment of parsed.commands) {
     if (segment.expansionWords.some(Boolean) || ASSIGNMENT.test(segment.words[0] ?? "")) return false;
+    if (segment.words.length === 1 && segment.words[0] === "env" && segment.plainWords[0]) continue;
     if (!sudoOptionsAreUnderstood(segment.words)) return false;
     const { unwrapped, literal, shell } = safeOpsCommandShape(segment);
     if (unwrapped.unreadable || unwrapped.unsupported || literal.unreadable || literal.unsupported) return false;
