@@ -90,6 +90,7 @@ function receipt(overrides: Partial<GitHubPublicationReceiptRecord> = {}): GitHu
     commitSha: null,
     pullRequestNumber: null,
     pullRequestUrl: null,
+    verificationProof: null,
     attemptCount: 0,
     lastError: null,
     claimToken: null,
@@ -679,5 +680,93 @@ describe("GitHub publication gateway workflow", () => {
     const deniedStatus = await denied(claims, "github_publication_status", { changeSetId: "change-a" });
     expect(deniedStatus.isError).toBe(true);
     expect(deniedStatus.content[0]?.text).toContain("not found for this run");
+  });
+
+  test("publish attaches collected verification proof to GitHub PR and persists it on receipt", async () => {
+    const payloadBytes = Buffer.from(JSON.stringify({
+      version: 1,
+      files: [{ path: "README.md", mode: "100644", contentBase64: "aGk=" }],
+    }));
+    const payloadSha = createHash("sha256").update(payloadBytes).digest("hex");
+    const sampleProof = {
+      version: 1 as const,
+      runId: claims.runId,
+      threadId: claims.threadId,
+      status: "passed" as const,
+      generatedAt: "2026-12-08T10:00:00.000Z",
+      commands: [{
+        id: "step-1",
+        command: "bun run test",
+        status: "passed" as const,
+        exitCode: 0,
+        output: "5 pass, 0 fail",
+        outputTruncated: false,
+        executedAt: "2026-12-08T09:59:50.000Z",
+        durationMs: 320,
+      }],
+      ui: {
+        required: false,
+        changedUiFiles: [],
+        desktopScreenshots: [],
+        mobileScreenshots: [],
+        recordings: [],
+        missing: [],
+      },
+    };
+
+    let publishedProof: unknown = null;
+    let persistedProof: unknown = null;
+
+    const execute = createGithubPublicationToolExecutor(dependencies({
+      getChangeSet: async () => changeSet({
+        payloadStorageKey: payloadSha,
+        payloadSha256: payloadSha,
+        payloadSizeBytes: payloadBytes.byteLength,
+      }),
+      readPayload: async () => payloadBytes,
+      collectVerificationProof: async () => sampleProof,
+      publish: async (input) => {
+        publishedProof = input.verificationProof;
+        return {
+          repository: "acme/widget",
+          targetBranch: "main",
+          headBranch: "useagent/readme",
+          baseSha: SHA,
+          treeSha: "1".repeat(40),
+          commitSha: COMMIT,
+          pullRequestNumber: 42,
+          pullRequestUrl: "https://github.com/acme/widget/pull/42",
+        };
+      },
+      recordSuccess: async (input) => {
+        persistedProof = input.verificationProof;
+        return receipt({
+          state: "published",
+          commitSha: COMMIT,
+          pullRequestNumber: 42,
+          pullRequestUrl: "https://github.com/acme/widget/pull/42",
+          verificationProof: input.verificationProof ?? null,
+        });
+      },
+    }));
+
+    const result = await execute(claims, "github_pull_request_publish", {
+      changeSetId: "change-a",
+      idempotencyKey: "key-proof",
+      headBranch: "useagent/readme",
+      commitMessage: "Update README",
+      pullRequestTitle: "Update README",
+      pullRequestBody: "Summary\nUpdates README",
+      draft: false,
+    });
+
+    expect(result.isError).toBeUndefined();
+    expect(publishedProof).toEqual(sampleProof);
+    expect(persistedProof).toEqual(sampleProof);
+    expect(result.structuredContent?.publication).toMatchObject({
+      state: "published",
+      pull_request_number: 42,
+      verification_proof: sampleProof,
+    });
   });
 });
