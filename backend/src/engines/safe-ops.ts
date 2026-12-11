@@ -62,7 +62,7 @@ export const SAFE_OPS_RULES: readonly SafeOpsRule[] = [
   rule("delete.terraform", "delete-or-overwrite", "Destroys infrastructure through Terraform destroy or apply -destroy.", ["terraform"], [["destroy"], ["apply", "-destroy"]]),
   rule("delete.database", "delete-or-overwrite", "Runs DROP or TRUNCATE SQL through psql or mysql command text.", ["psql", "mysql"], [["-c", "DROP"], ["-c", "TRUNCATE"]]),
   rule("execute.remote-command", "delete-or-overwrite", "Opens an SSH session or runs a remote command whose effects cannot be inspected.", SAFE_OPS_REMOTE_COMMAND_PROGRAMS),
-  rule("execute.task-runner", "delete-or-overwrite", "Runs a package manager or task runner; every invocation except one lone metadata flag remains pending.", SAFE_OPS_TASK_RUNNER_PROGRAMS),
+  rule("execute.task-runner", "delete-or-overwrite", "Runs a package manager or task runner; every invocation remains pending.", SAFE_OPS_TASK_RUNNER_PROGRAMS),
   rule("execute.interpreter", "delete-or-overwrite", "Runs inline code or a script through a general-purpose interpreter whose effects cannot be inspected.", SAFE_OPS_INTERPRETER_PROGRAMS),
   rule("execute.awk", "delete-or-overwrite", "Runs an awk program whose effects the control plane cannot inspect.", SAFE_OPS_AWK_PROGRAMS),
   rule("delete.script", "delete-or-overwrite", "Runs a script whose contents the control plane cannot inspect.", ["sh", "bash", "zsh", "dash", "ksh", "mksh", "fish"], undefined, "script"),

@@ -611,7 +611,7 @@ export async function runDueReconciles(
             entry,
             redact,
             markPolicyAnsweredApprovals(recoveredEvents, policyAnswered),
-            true, claimFence(entry),
+            result.status !== "in_progress", claimFence(entry),
           );
         }
       } finally {

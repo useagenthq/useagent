@@ -12,8 +12,8 @@ not match a risky rule. It records each automatic acceptance in the run log.
 
 Everything uncertain remains pending for a member. This includes matching or
 unreadable commands, unknown programs, JSON and other non-plain command details,
-details cut at the runtime limit, interpreter and task-runner execution except
-exit-only metadata flags, SSH sessions and remote commands, every awk-family
+details cut at the runtime limit, every interpreter and task-runner invocation,
+SSH sessions and remote commands, every awk-family
 program, unknown request kinds, and every file change. Command substitution,
 parameter and brace expansion,
 assignments, `eval`, shell functions, aliases, here-input, line continuations,
@@ -29,11 +29,11 @@ The preset applies to one run. Saving extra rules in workspace settings is a
 later step. The matcher already accepts validated extension rules internally,
 but this release does not persist or load them from workspace settings.
 
-The matcher scans command lists, pipes, redirects, and known wrappers. A wrapper
-without a command remains pending. Every `sudo` command remains pending. Shell
-command strings and opaque script entry points remain pending.
+The matcher scans command lists, pipes, redirects, and nested groups. Every
+wrapper command remains pending. Shell command strings and opaque script entry
+points remain pending.
 
-The accepted program allowlist is: `ls`, `pwd`, `cd`, `cat`, `head`, `tail`,
+The accepted program allowlist is: `ls`, `pwd`, `cat`, `head`, `tail`,
 `wc`, `grep`, `egrep`, `fgrep`, `echo`, `printf`, `stat`, `du`, `df`,
 `which`, `uname`, `whoami`, `id`, `hostname`, `printenv`, bare `env`, `true`,
 `false`, `test`, `[`, `sleep`, `mkdir`, `touch`, `realpath`, `readlink`,
@@ -60,8 +60,8 @@ Limits: the matcher reads shell syntax only. Commands built at run time from
 variables remain pending in every command word. Interpreters that
 run code or script files, including code supplied through standard input, remain
 pending. Every invocation of a known package manager or task runner remains
-pending too, except a lone metadata flag that exits for that program, because
-the control plane does not inspect its effects. Every `awk`, `gawk`, `mawk`, or
+pending too because the control plane does not inspect its effects. Every
+`awk`, `gawk`, `mawk`, or
 `nawk` program remains pending for the
 same reason, including programs loaded with `-f` or `--file`. `cp`, `mv`, and
 `ln` always remain pending.
@@ -97,7 +97,7 @@ outside the allowlist remain pending.
 | `delete.terraform` | Delete or overwrite | `terraform` | Destroys infrastructure through Terraform destroy or apply -destroy. |
 | `delete.database` | Delete or overwrite | `psql`, `mysql` | Runs DROP or TRUNCATE SQL through psql or mysql command text. |
 | `execute.remote-command` | Delete or overwrite | `ssh` | Opens an SSH session or runs a remote command whose effects cannot be inspected. |
-| `execute.task-runner` | Delete or overwrite | `npm`, `pnpm`, `yarn`, `bun`, `cargo`, `go`, `make`, `just`, `npx`, `bunx`, `deno`, `pip`, `poetry`, `uv`, `gradle`, `gradlew`, `mvn`, `rake`, `composer` | Runs a package manager or task runner; every invocation except one lone metadata flag remains pending. |
+| `execute.task-runner` | Delete or overwrite | `npm`, `pnpm`, `yarn`, `bun`, `cargo`, `go`, `make`, `just`, `npx`, `bunx`, `deno`, `pip`, `poetry`, `uv`, `gradle`, `gradlew`, `mvn`, `rake`, `composer` | Runs a package manager or task runner; every invocation remains pending. |
 | `execute.interpreter` | Delete or overwrite | `python`, `python3`, `pypy`, `pypy3`, `node`, `nodejs`, `perl`, `ruby`, `php`, `deno` | Runs inline code or a script through a general-purpose interpreter whose effects cannot be inspected. |
 | `execute.awk` | Delete or overwrite | `awk`, `gawk`, `mawk`, `nawk` | Runs an awk program whose effects the control plane cannot inspect. |
 | `delete.script` | Delete or overwrite | `sh`, `bash`, `zsh`, `dash`, `ksh`, `mksh`, `fish`, and script syntax | Runs a script whose contents the control plane cannot inspect. |

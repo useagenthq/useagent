@@ -166,6 +166,55 @@ test("a failed recovered reply leaves the stored request unmarked and pending th
   });
 });
 
+test("an unrecordable event cannot leave a later failed recovered reply marked", async () => {
+  const { runId, event: first } = await parkedPolicyRun();
+  const second: HarnessInterimEvent = {
+    ...first,
+    id: approvalEventId(runId, "approval-2", "requested"),
+    payload: { ...first.payload as Record<string, unknown>, id: "approval-2" },
+  };
+  const unrecordable: HarnessInterimEvent = {
+    ...first,
+    id: "wrong-run-scoped-id",
+    eventType: "approval.resolved",
+    payload: { requestId: "not-an-approval" },
+  };
+  let replies = 0;
+  const threadId = "session-1";
+  const pending = v2Snapshot(1, v2Projection({
+    thread: { id: threadId, runtimeMode: "approval-required", activeProviderThreadId: null },
+    runs: [v2Run({ id: runId, status: "running", completedAt: null, threadId })],
+    turnItems: ["approval-1", "approval-2"].map((requestId, ordinal) => v2Item({
+      id: `item-${requestId}`, type: "approval_request", runId, threadId, status: "waiting",
+      requestId, requestKind: "command", prompt: "git status", ordinal,
+    })),
+    runtimeRequests: ["approval-1", "approval-2"].map((id) => ({ id, kind: "command", status: "pending" })),
+    providerSessions: [],
+    providerThreads: [],
+  }, threadId));
+
+  await runDueReconciles(
+    async () => ({ status: "in_progress", events: [unrecordable, first, second] }),
+    async () => {},
+    {
+      resolveSandbox: async () => ({} as never),
+      request: (async () => pending) as never,
+      dispatch: async () => {
+        if (++replies === 2) throw new Error("second reply failed");
+        return { sequence: 2 };
+      },
+    },
+  );
+
+  const stored = await db.select().from(providerEvents).where(eq(providerEvents.runId, runId));
+  const secondPayload = stored.map((row) => JSON.parse(row.payload!))
+    .find((payload) => payload.id === "approval-2");
+  expect(replies).toBe(2);
+  expect(secondPayload).toEqual({
+    id: "approval-2", sessionID: "session-1", requestKind: "command", detail: "git status",
+  });
+});
+
 test("a tick that lost its claim cannot overwrite its replacement tick's approval marker", async () => {
   const { runId, event } = await parkedPolicyRun();
   let releaseReply!: () => void;

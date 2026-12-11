@@ -41,7 +41,7 @@ const expectedRuleRows = [
   ["delete.terraform", "Delete or overwrite", "`terraform`", "Destroys infrastructure through Terraform destroy or apply -destroy."],
   ["delete.database", "Delete or overwrite", "`psql`, `mysql`", "Runs DROP or TRUNCATE SQL through psql or mysql command text."],
   ["execute.remote-command", "Delete or overwrite", "`ssh`", "Opens an SSH session or runs a remote command whose effects cannot be inspected."],
-  ["execute.task-runner", "Delete or overwrite", "`npm`, `pnpm`, `yarn`, `bun`, `cargo`, `go`, `make`, `just`, `npx`, `bunx`, `deno`, `pip`, `poetry`, `uv`, `gradle`, `gradlew`, `mvn`, `rake`, `composer`", "Runs a package manager or task runner; every invocation except one lone metadata flag remains pending."],
+  ["execute.task-runner", "Delete or overwrite", "`npm`, `pnpm`, `yarn`, `bun`, `cargo`, `go`, `make`, `just`, `npx`, `bunx`, `deno`, `pip`, `poetry`, `uv`, `gradle`, `gradlew`, `mvn`, `rake`, `composer`", "Runs a package manager or task runner; every invocation remains pending."],
   ["execute.interpreter", "Delete or overwrite", "`python`, `python3`, `pypy`, `pypy3`, `node`, `nodejs`, `perl`, `ruby`, `php`, `deno`", "Runs inline code or a script through a general-purpose interpreter whose effects cannot be inspected."],
   ["execute.awk", "Delete or overwrite", "`awk`, `gawk`, `mawk`, `nawk`", "Runs an awk program whose effects the control plane cannot inspect."],
   ["delete.script", "Delete or overwrite", "`sh`, `bash`, `zsh`, `dash`, `ksh`, `mksh`, `fish`, and script syntax", "Runs a script whose contents the control plane cannot inspect."],
@@ -320,31 +320,35 @@ describe("matchSafeOps", () => {
     }
   });
 
-  test("accepts a lone task-runner metadata flag", () => {
-    expect(matchSafeOps("npm --version")).toBeNull();
+  test("matches a lone task-runner metadata flag", () => {
+    expect(matchSafeOps("npm --version")?.rule.id).toBe("execute.task-runner");
   });
 
   test.each([
-    ["python3 --version", null],
-    ["python3 -V", null],
-    ["python3 --help", null],
-    ["python3 -h", null],
+    ["python3 --version", "execute.interpreter"],
+    ["python3 -V", "execute.interpreter"],
+    ["python3 --help", "execute.interpreter"],
+    ["python3 -h", "execute.interpreter"],
     ["python3 -v", "execute.interpreter"],
     ["python3.11 -v", "execute.interpreter"],
     ["pypy3 -v", "execute.interpreter"],
-    ["node -v", null],
+    ["node -v", "execute.interpreter"],
     ["node -V", "execute.interpreter"],
-    ["nodejs -v", null],
-    ["perl -V", null],
-    ["ruby -v", null],
-    ["php -v", null],
-    ["deno -V", null],
-    ["npm --version", null],
-    ["cargo -V", null],
-    ["gradlew --help", null],
+    ["nodejs -v", "execute.interpreter"],
+    ["perl -V", "execute.interpreter"],
+    ["ruby -v", "execute.interpreter"],
+    ["php -v", "execute.interpreter"],
+    ["deno -V", "execute.task-runner"],
+    ["npm --version", "execute.task-runner"],
+    ["cargo -V", "execute.task-runner"],
+    ["gradlew --help", "execute.task-runner"],
+    ["yarn --version", "execute.task-runner"],
+    ["yarn -v", "execute.task-runner"],
+    ["mvn --version", "execute.task-runner"],
+    ["mvn -v", "execute.task-runner"],
     ["just -v", "execute.task-runner"],
     ["rake -v", "execute.task-runner"],
-  ] as const)("uses per-program metadata flags for %s", (command, expectedRule) => {
+  ] as const)("matches every interpreter and task-runner invocation for %s", (command, expectedRule) => {
     expect(matchSafeOps(command)?.rule.id ?? null).toBe(expectedRule);
   });
 

@@ -1,7 +1,3 @@
-import {
-  safeOpsRunnerInvocationMatches,
-  safeOpsRunnerProgramMatches,
-} from "./safe-ops-runners";
 import { safeOpsCommandShape } from "./safe-ops";
 import { scanSafeOpsCommand } from "./safe-ops-scanner";
 
@@ -9,13 +5,10 @@ const MAX_COMMAND_LENGTH = 64 * 1024;
 const MAX_DEPTH = 6;
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*\+?=/;
 const ALLOWED_PROGRAMS = new Set([
-  "ls", "pwd", "cd", "cat", "head", "tail", "wc", "grep", "egrep", "fgrep",
+  "ls", "pwd", "cat", "head", "tail", "wc", "grep", "egrep", "fgrep",
   "echo", "printf", "stat", "du", "df", "which", "uname", "whoami", "id",
   "hostname", "printenv", "true", "false", "test", "[", "sleep", "mkdir", "touch",
   "realpath", "readlink", "dirname", "basename", "comm", "cmp", "diff", "jq", "find", "git",
-]);
-const REJECTED_WRAPPERS = new Set([
-  "builtin", "busybox", "chroot", "command", "doas", "ionice", "setsid", "stdbuf", "xargs",
 ]);
 const FIND_ACTION = /^(?:-delete|-exec|-execdir|-ok|-okdir|-fls|-fprint.*)$/;
 const GIT_COMMANDS = new Set([
@@ -83,22 +76,12 @@ function gitInvocationIsUnderstood(words: readonly string[], unsafeWords: readon
   return true;
 }
 
-function metadataInvocationIsUnderstood(program: string, args: readonly string[]): boolean {
-  for (const ruleId of ["execute.interpreter", "execute.task-runner"] as const) {
-    if (safeOpsRunnerProgramMatches(ruleId, program)) {
-      return !safeOpsRunnerInvocationMatches(ruleId, program, args);
-    }
-  }
-  return false;
-}
-
 function programArgumentsAreUnderstood(
   program: string,
   words: readonly string[],
   unsafeWords: readonly boolean[],
 ): boolean {
   const args = words.slice(1);
-  if (metadataInvocationIsUnderstood(program, args)) return true;
   if (!ALLOWED_PROGRAMS.has(program)) return false;
   if (program === "printf") return !args.some((arg) => arg === "-v" || /^-v.+/.test(arg));
   if (program === "hostname") return args.length === 0;
@@ -127,24 +110,18 @@ function understood(command: string, depth: number): boolean {
   const parsed = scanSafeOpsCommand(command);
   if (parsed.malformed || parsed.unsupported) return false;
   if (parsed.nested.some((nested) => !understood(nested, depth + 1))) return false;
-  let hasCd = false;
-  let hasGit = false;
   for (const segment of parsed.commands) {
     if (segment.expansionWords.some(Boolean) || ASSIGNMENT.test(segment.words[0] ?? "")) return false;
     if (!redirectsAreUnderstood(segment.words, segment.operatorWords)) return false;
     if (segment.words.length === 1 && segment.words[0] === "env" && segment.plainWords[0]) continue;
     const { unwrapped, literal, shell } = safeOpsCommandShape(segment);
     if (unwrapped.unreadable || unwrapped.unsupported || literal.unreadable || literal.unsupported) return false;
-    if (unwrapped.bindings || unwrapped.wrappers?.some((wrapper) =>
-      wrapper === "sudo" || REJECTED_WRAPPERS.has(wrapper))) return false;
+    if (unwrapped.bindings || unwrapped.wrappers?.length) return false;
     if (unwrapped.nested.some((nested) => !understood(nested, depth + 1))) return false;
     if (!unwrapped.words.length || unwrapped.unsafeWords[0] || literal.unsafeWords[0]) return false;
     const programWord = unwrapped.words[0]!;
     if (programWord.includes("/")) return false;
     const program = basename(programWord);
-    hasCd ||= program === "cd";
-    hasGit ||= program === "git";
-    if (hasCd && hasGit) return false;
     if (!programArgumentsAreUnderstood(program, unwrapped.words, unwrapped.unsafeWords)) return false;
     if (shell.unreadable || shell.command !== undefined || shell.script !== undefined) return false;
   }

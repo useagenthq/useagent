@@ -29,7 +29,6 @@ describe("Safe operations approval policy", () => {
     "ls .",
     "grep -rn foo .",
     "find . -name x",
-    "cd . && ls",
     "git diff -- source",
     "echo eval",
     "git log --grep=eval",
@@ -38,7 +37,6 @@ describe("Safe operations approval policy", () => {
     "ls -la",
     "cat file",
     "mkdir -p out",
-    "python3 --version",
     "env",
     "ls > /dev/null",
     "ls 2>/dev/null",
@@ -58,6 +56,7 @@ describe("Safe operations approval policy", () => {
     "git remote -v",
     "git tag -l",
     "git stash list",
+    "(ls)",
   ])("accepts a fully understood plain command without a listed operation: %s", (detail) => {
     expect(safeOpsApprovalDecision(request("plain", "command", detail))).toBe("accept");
   });
@@ -94,6 +93,32 @@ describe("Safe operations approval policy", () => {
     "git -C evil.git status",
     "git -C . status",
     "cd evil.git && git status",
+    "env -P evilbin git status",
+    "env -C evil git status",
+    "env --chdir=evil git status",
+    "nice env -P evilbin git status",
+    "env -P evilbin find .",
+    "evilbin/nice ls",
+    "./nice ls",
+    "tools/timeout 5 ls",
+    "/tmp/evil/nohup ls",
+    "x/exec ls",
+    "./time ls",
+    "env time -o out.txt ls",
+    "nice -n 1 time -o out.txt ls",
+    "exec time -o out.txt ls",
+    "env ls",
+    "nice ls",
+    "cd evil && (git status)",
+    "cd evil; (git status)",
+    "cd evil && (git log -1)",
+    "cd . && ls",
+    "(env ls)",
+    "yarn --version",
+    "yarn -v",
+    "mvn --version",
+    "mvn -v",
+    "python3 --version",
   ])("leaves commands outside the closed understood forms pending: %s", (detail) => {
     expect(commandIsFullyUnderstood(detail)).toBe(false);
     expect(safeOpsApprovalDecision(request("pending", "command", detail))).toBeNull();
@@ -347,8 +372,8 @@ describe("Safe operations approval policy", () => {
     }
   });
 
-  test("accepts a lone task-runner metadata flag", () => {
-    expect(safeOpsApprovalDecision(request("1", "command", "npm --version"))).toBe("accept");
+  test("leaves task-runner metadata flags pending", () => {
+    expect(safeOpsApprovalDecision(request("1", "command", "npm --version"))).toBeNull();
   });
 
   test.each([
