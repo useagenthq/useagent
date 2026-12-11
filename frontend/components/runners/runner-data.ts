@@ -123,6 +123,7 @@ export const PROVIDER_NAMES: Readonly<Record<string, string>> = {
   daytona: "Daytona",
   cube: "Cube",
   box: "Box",
+  floo: "Floo",
   local: "Local machine",
 };
 

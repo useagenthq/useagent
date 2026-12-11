@@ -11,7 +11,7 @@
 // Keep this file a pure leaf with zero imports or external runtime dependencies, so any
 // runtime can depend on the contract without pulling server code.
 
-export type SandboxProviderKind = "daytona" | "cube" | "box" | "local";
+export type SandboxProviderKind = "daytona" | "cube" | "box" | "floo" | "local";
 
 /** A provider's top-level metadata lookup proved that the sandbox itself is absent. */
 export class SandboxNotFoundError extends Error {
