@@ -127,6 +127,10 @@ describe("Safe operations approval policy", () => {
     "ls *.txt",
     "cat ?.txt",
     "ls [ab].txt",
+    "git push --force origin main",
+    "aws s3 rm s3://bucket/key",
+    "rsync --delete src/ dest/",
+    "sqlite3 app.db 'DROP TABLE users'",
   ])("leaves commands outside the closed understood forms pending: %s", (detail) => {
     expect(commandIsFullyUnderstood(detail)).toBe(false);
     expect(safeOpsApprovalDecision(request("pending", "command", detail))).toBeNull();
