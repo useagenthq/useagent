@@ -11,6 +11,7 @@ import {
   RiGitMergeLine,
   RiRouteLine,
   RiShieldCheckLine,
+  RiShieldFlashLine,
   RiSpeedUpFill,
 } from "@remixicon/react";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
@@ -23,7 +24,7 @@ import { cx } from "@/utils/cx";
 
 /* ------------------------------------------------------------- permissions */
 
-export type ComposerPermission = "auto" | "manual" | "plan" | "bypass";
+export type ComposerPermission = "auto" | "manual" | "safe" | "plan" | "bypass";
 
 export interface PermissionMenuOption<Id extends string = ComposerPermission> {
   id: Id;
@@ -39,6 +40,7 @@ export interface PermissionMenuOption<Id extends string = ComposerPermission> {
 export const COMPOSER_PERMISSIONS: Record<ComposerPermission, PermissionMenuOption> = {
   auto: { id: "auto", label: "Auto", description: "Edits run, commands ask", icon: RiSpeedUpFill },
   manual: { id: "manual", label: "Manual", description: "Asks to run or edit", icon: RiShieldCheckLine },
+  safe: { id: "safe", label: "Safe operations", description: "Risky runs, edits ask", icon: RiShieldFlashLine },
   plan: { id: "plan", label: "Plan mode", description: "Reads, edits nothing", icon: RiRouteLine, flip: true },
   bypass: { id: "bypass", label: "Bypass all", description: "Runs, edits unasked", icon: RiGitMergeLine, flip: true },
 };

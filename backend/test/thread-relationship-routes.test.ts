@@ -486,7 +486,7 @@ describe("thread relationship routes", () => {
       body: {
         error: "invalid_body",
         field: "permission_mode",
-        message: "permission_mode must be one of: read-only, approval-required, auto-accept-edits, auto, full-access.",
+        message: "permission_mode must be one of: read-only, approval-required, auto-accept-edits, safe-operations, auto, full-access.",
       },
     });
     expect(await json(`/api/threads/${childB.child.threadId}/messages`, {

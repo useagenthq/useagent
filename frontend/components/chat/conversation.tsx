@@ -740,6 +740,7 @@ export const Conversation = memo(function Conversation({
               request={pendingApproval}
               submitting={answeringApproval === true}
               error={approvalError ?? null}
+              sessionGrantAllowed={turns.at(-1)?.run.permission_mode !== "safe-operations"}
               onRespond={onAnswerApproval}
             />
           )}

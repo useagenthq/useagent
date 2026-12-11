@@ -4,6 +4,7 @@
 // so this scanner deliberately recognizes only the bounded syntax needed here.
 
 import { scanSafeOpsCommand } from "./safe-ops-scanner";
+import { SAFE_OPS_AWK_PROGRAMS, SAFE_OPS_INTERPRETER_PROGRAMS, SAFE_OPS_REMOTE_COMMAND_PROGRAMS, SAFE_OPS_TASK_RUNNER_PROGRAMS, safeOpsProgramMatches, safeOpsRunnerInvocationMatches, safeOpsRunnerProgramMatches } from "./safe-ops-runners";
 import { SAFE_OPS_SHELLS, shellInvocation } from "./safe-ops-wrappers";
 
 export const SAFE_OPS_CATEGORIES = [
@@ -75,6 +76,10 @@ export const SAFE_OPS_RULES: readonly SafeOpsRule[] = [
   rule("delete.kubernetes", "delete-or-overwrite", "Deletes Kubernetes resources.", ["kubectl"], [["delete"]]),
   rule("delete.terraform", "delete-or-overwrite", "Destroys infrastructure through Terraform destroy or apply -destroy.", ["terraform"], [["destroy"], ["apply", "-destroy"]]),
   rule("delete.database", "delete-or-overwrite", "Runs DROP or TRUNCATE SQL through psql or mysql command text.", ["psql", "mysql"], [["-c", "DROP"], ["-c", "TRUNCATE"]]),
+  rule("execute.remote-command", "delete-or-overwrite", "Opens an SSH session or runs a remote command whose effects cannot be inspected.", SAFE_OPS_REMOTE_COMMAND_PROGRAMS),
+  rule("execute.task-runner", "delete-or-overwrite", "Runs a package manager or task runner; every invocation except one lone metadata flag remains pending.", SAFE_OPS_TASK_RUNNER_PROGRAMS),
+  rule("execute.interpreter", "delete-or-overwrite", "Runs inline code or a script through a general-purpose interpreter whose effects cannot be inspected.", SAFE_OPS_INTERPRETER_PROGRAMS),
+  rule("execute.awk", "delete-or-overwrite", "Runs an awk program whose effects the control plane cannot inspect.", SAFE_OPS_AWK_PROGRAMS),
   rule("delete.script", "delete-or-overwrite", "Runs a script whose contents the control plane cannot inspect.", ["sh", "bash", "zsh", "dash", "ksh", "mksh", "fish"], undefined, "script"),
   rule("delete.shell-stream", "delete-or-overwrite", "Runs shell commands supplied through a pipe or heredoc.", ["sh", "bash", "zsh", "dash", "ksh", "mksh", "fish"]),
   rule("delete.unreadable", "delete-or-overwrite", "Cannot safely read a command because it is too large, malformed, or nested too deeply.", [], undefined, "unreadable"),
@@ -563,6 +568,7 @@ function builtInMatches(
   words: readonly string[],
   operatorWords: readonly boolean[],
 ): boolean {
+  if (safeOpsRunnerProgramMatches(candidate.id, program)) return safeOpsRunnerInvocationMatches(candidate.id, program, args);
   switch (candidate.id) {
     case "overwrite.redirect": {
       return redirects(words, operatorWords).some(overwritesFile);
@@ -693,15 +699,11 @@ function builtInMatches(
   }
 }
 
-function programMatches(ruleProgram: string, program: string): boolean {
-  return ruleProgram.endsWith("*") ? program.startsWith(ruleProgram.slice(0, -1)) : ruleProgram === program;
-}
-
 function opaqueProgram(words: readonly string[], rules: readonly SafeOpsRule[]): string | null {
   const raw = words[0] ?? "";
   if (!raw.includes("/")) return null;
   const program = basename(raw);
-  const known = rules.some((candidate) => candidate.programs.some((name) => programMatches(name, program))) ||
+  const known = rules.some((candidate) => safeOpsProgramMatches(candidate.id, candidate.programs, program)) ||
     SAFE_OPS_SHELLS.has(program) || Object.hasOwn(WRAPPER_OPTIONS, program);
   return known ? null : raw;
 }
@@ -774,7 +776,8 @@ function matchAtDepth(
       if (["delete.script", "delete.shell-stream", "delete.unreadable"].includes(candidate.id)) continue;
       if (candidate.id === "credentials.path") continue;
       if (candidate.matchedBy === "redirect") continue;
-      if (!candidate.programs.some((name) => programMatches(name, program)) && !(candidate.id === "delete.filesystem" && program.startsWith("mkfs."))) continue;
+      if (!safeOpsProgramMatches(candidate.id, candidate.programs, program) &&
+        !(candidate.id === "delete.filesystem" && program.startsWith("mkfs."))) continue;
       if (builtInMatches(candidate, program, args, segment.words, segment.operatorWords)) return { rule: candidate, command: segment.text };
     }
   }

@@ -12,8 +12,8 @@ import { buildV2RuntimeModeSet, type RuntimeCommand } from "./runtime-v2-wire";
 /**
  * A grant answered "always allow this session" outlives a mode change on the
  * provider session, and the runtime offers no way to take it back, so a
- * read-only turn cannot be enforced on a thread that may hold one. The thread
- * is refused, visibly, before its turn starts. "May hold one" is read from our
+ * read-only or Safe operations turn cannot be enforced on a thread that may
+ * hold one. The thread is refused, visibly, before its turn starts. "May hold one" is read from our
  * own durable records: the intent written before a grant is dispatched and the
  * receipt written after; an intent whose receipt never landed counts too.
  */
@@ -23,10 +23,11 @@ export async function assertReadOnlyTurnAllowed(input: {
   readonly threadExists: boolean;
   readonly hasSessionGrant?: typeof threadHasSessionGrant;
 }): Promise<void> {
-  if (!input.threadExists || input.permissionMode !== "read-only") return;
+  if (!input.threadExists || (input.permissionMode !== "read-only" && input.permissionMode !== "safe-operations")) return;
   if (await (input.hasSessionGrant ?? threadHasSessionGrant)(input.threadId)) {
+    const label = input.permissionMode === "read-only" ? "read only" : "Safe operations";
     throw new Error(
-      "This thread remembers approvals for its session, so read only cannot be enforced on it. Start a new thread for read-only work.",
+      `This thread remembers approvals for its session, so ${label} cannot be enforced on it. Start a new thread for ${label} work.`,
     );
   }
 }

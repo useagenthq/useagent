@@ -53,7 +53,7 @@ import {
   parseExpectedSandboxBinding,
   type ExpectedSandboxBinding,
 } from "../sandboxes/expected-binding";
-import { refuseRecoveredApprovals, type RecoveredApprovalDependencies } from "./recovered-approvals";
+import { answerRecoveredApprovals, type RecoveredApprovalDependencies } from "./recovered-approvals";
 import {
   COMPACT_TIMED_OUT_WAITING_SUMMARY,
   compactRecoveryDeadlineMs,
@@ -581,10 +581,18 @@ export async function runDueReconciles(
       continue;
     }
     eventsRecovered += recovered;
-    // The old process's observer that answered a read-only run's own requests is gone.
-    if (run.permissionMode === "read-only" && binding && recoveredEvents?.length) {
-      await refuseRecoveredApprovals(
-        { runId: run.id, threadId: run.threadId, sessionId: binding.nativeSessionId, expectedSandbox, events: recoveredEvents },
+    // The old process's observer that answered control-plane permission policy
+    // requests is gone.
+    if ((run.permissionMode === "read-only" || run.permissionMode === "safe-operations") && binding && recoveredEvents?.length) {
+      await answerRecoveredApprovals(
+        {
+          runId: run.id,
+          threadId: run.threadId,
+          sessionId: binding.nativeSessionId,
+          expectedSandbox,
+          events: recoveredEvents,
+          permissionMode: run.permissionMode,
+        },
         approvals,
       );
     }

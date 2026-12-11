@@ -1,28 +1,49 @@
 ---
-title: Safe operations matcher
-description: The first slice of an approval preset for destructive commands.
+title: Safe operations
+description: Ask before commands that can change important system state.
 ---
 
-# Safe operations matcher
+# Safe operations
 
-This first slice adds the command matcher and its readable rule list. Turning it
-on as an approval preset in workspace settings is the next step. When wired,
-the agent will show the exact matching command and a member can approve or deny
-it before execution.
+Choose **Safe operations** from a run's Permissions menu to let ordinary work
+continue while important system commands wait for a member. The control plane
+automatically accepts file reads and plain shell commands that do not match the
+rules below. It records each automatic acceptance in the run log.
+
+Everything uncertain remains pending for a member. This includes matching or
+unreadable commands, JSON and other non-plain command details, details cut at
+the runtime limit, interpreter and task-runner execution, SSH sessions and
+remote commands, every awk-family program, unknown request kinds, and
+every file change. File-change prompts are free-form and cannot reliably
+name every path or change kind, so they are never accepted automatically. A
+label such as `Bash: ` or `Run command: ` is removed and the remainder is
+classified too. **Always allow** is not offered for Safe operations runs because
+a session-wide grant would bypass checks on later requests.
+
+The preset applies to one run. Saving extra rules in workspace settings is a
+later step. The matcher already accepts validated extension rules internally,
+but this release does not persist or load them from workspace settings.
 
 The matcher scans command lists, pipes, nested shell commands, common wrappers,
-shell command strings, and opaque script entry points. Workspaces can extend
-the list with plain program names and argument-token sequences. Extensions are
-data, not regular expressions.
+shell command strings, and opaque script entry points. Its API can extend the
+list with plain program names and argument-token sequences. Extensions are
+data, not regular expressions. Later workspace extensions can cover local
+policy such as `git push --force`, `aws s3 rm`, `rsync --delete`, SQLite
+`DROP`, `curl -X DELETE`, or moving a path to `/dev/null`.
 
 The source of truth is `backend/src/engines/safe-ops.ts`; its test checks every
 rule below so this page cannot silently drift.
 
-Limits: the matcher reads shell syntax only; commands hidden in other
-interpreters (for example `python3 -c`) or built at run time from variables are
-not matched, except that a program word that is itself an expansion fails
-closed. Plain `cp` and `mv` are not matched unless they touch a credential path;
-a workspace can add them as extra rules.
+Limits: the matcher reads shell syntax only. Commands built at run time from
+variables remain pending when the executable cannot be read. Interpreters that
+run code or script files, including code supplied through standard input, remain
+pending. Every invocation of a known package manager or task runner remains
+pending too, except a lone metadata flag such as `--version` or `--help`, because
+the control plane does not inspect its effects. Every `awk`, `gawk`, `mawk`, or
+`nawk` program remains pending for the
+same reason, including programs loaded with `-f` or `--file`. Plain `cp` and
+`mv` commands do not remain pending unless they touch a credential path.
+Workspace-saved extension rules are a later step.
 
 | Rule | Category | Programs or syntax | What it matches |
 | --- | --- | --- | --- |
@@ -52,6 +73,10 @@ a workspace can add them as extra rules.
 | `delete.kubernetes` | Delete or overwrite | `kubectl` | Deletes Kubernetes resources. |
 | `delete.terraform` | Delete or overwrite | `terraform` | Destroys infrastructure through Terraform destroy or apply -destroy. |
 | `delete.database` | Delete or overwrite | `psql`, `mysql` | Runs DROP or TRUNCATE SQL through psql or mysql command text. |
+| `execute.remote-command` | Delete or overwrite | `ssh` | Opens an SSH session or runs a remote command whose effects cannot be inspected. |
+| `execute.task-runner` | Delete or overwrite | `npm`, `pnpm`, `yarn`, `bun`, `cargo`, `go`, `make`, `just`, `npx`, `bunx`, `deno`, `pip`, `poetry`, `uv`, `gradle`, `gradlew`, `mvn`, `rake`, `composer` | Runs a package manager or task runner; every invocation except one lone metadata flag remains pending. |
+| `execute.interpreter` | Delete or overwrite | `python`, `python3`, `pypy`, `pypy3`, `node`, `nodejs`, `perl`, `ruby`, `php`, `deno` | Runs inline code or a script through a general-purpose interpreter whose effects cannot be inspected. |
+| `execute.awk` | Delete or overwrite | `awk`, `gawk`, `mawk`, `nawk` | Runs an awk program whose effects the control plane cannot inspect. |
 | `delete.script` | Delete or overwrite | `sh`, `bash`, `zsh`, `dash`, `ksh`, `mksh`, `fish`, and script syntax | Runs a script whose contents the control plane cannot inspect. |
 | `delete.shell-stream` | Delete or overwrite | `sh`, `bash`, `zsh`, `dash`, `ksh`, `mksh`, `fish` | Runs shell commands supplied through a pipe or heredoc. |
 | `delete.unreadable` | Delete or overwrite | unreadable shell syntax | Cannot safely read a command because it is too large, malformed, or nested too deeply. |

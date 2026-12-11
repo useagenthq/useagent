@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   assertRuntimeApprovalPending,
+  replyToRuntimeApproval,
   resolveRuntimeApprovalSandbox,
   RuntimeApprovalError,
   validateRuntimeApprovalDecision,
@@ -76,6 +77,27 @@ describe("T3 native approvals", () => {
   test("accepts only T3's native decisions", () => {
     expect(validateRuntimeApprovalDecision("acceptForSession")).toBe("acceptForSession");
     expect(() => validateRuntimeApprovalDecision("always")).toThrow(RuntimeApprovalError);
+  });
+
+  test("refuses a Safe operations session grant before contacting the runtime", async () => {
+    let resolved = false;
+    await expect(replyToRuntimeApproval({
+      runId: "run-1",
+      threadId: "thread-1",
+      sessionId: "session-1",
+      requestId: "approval-1",
+      decision: "acceptForSession",
+      signal: new AbortController().signal,
+      expectedSandbox: null,
+      permissionMode: "safe-operations",
+    }, {
+      eventExists: async () => false,
+      resolveSandbox: async () => {
+        resolved = true;
+        return {} as never;
+      },
+    })).rejects.toMatchObject({ code: "approval_session_grant_forbidden", status: 403 });
+    expect(resolved).toBe(false);
   });
 
   test("returns the pending request and fails closed once resolved", () => {

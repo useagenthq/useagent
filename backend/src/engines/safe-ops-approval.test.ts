@@ -1,0 +1,237 @@
+import { describe, expect, test } from "bun:test";
+import type { RuntimeApprovalReply, RuntimeApprovalRequest } from "./runtime-approval";
+import { answerSafeOpsRequest, safeOpsApprovalDecision } from "./safe-ops-approval";
+import { RUNTIME_DETAIL_LIMIT } from "./runtime-v2-view";
+
+const request = (
+  id: string,
+  requestKind: RuntimeApprovalRequest["requestKind"],
+  detail?: string,
+): RuntimeApprovalRequest => ({
+  id,
+  sessionID: "session-1",
+  requestKind,
+  ...(detail === undefined ? {} : { detail }),
+});
+
+describe("Safe operations approval policy", () => {
+  test("accepts a harmless command", () => {
+    expect(safeOpsApprovalDecision(request("1", "command", "git status"))).toBe("accept");
+  });
+
+  test("leaves every file change pending even when the prompt names a usable path", () => {
+    expect(safeOpsApprovalDecision(request("1", "file-change", "write build/out"))).toBeNull();
+    expect(safeOpsApprovalDecision(request("2", "file-change", "src/a.ts -> src/b.ts"))).toBeNull();
+  });
+
+  test("accepts file reads but leaves unknown request kinds pending", () => {
+    expect(safeOpsApprovalDecision(request("1", "file-read"))).toBe("accept");
+    expect(safeOpsApprovalDecision(request("2", "other", "runtime question"))).toBeNull();
+  });
+
+  test.each([
+    "write ~/.ssh/config",
+    "Write: {\"file_path\":\"/root/.aws/credentials\"}",
+    "edit services/api/.env.production",
+    "patch /etc/sudoers.d/deploy",
+  ])("leaves a credential file change pending: %s", (detail) => {
+    expect(safeOpsApprovalDecision(request("1", "file-change", detail))).toBeNull();
+  });
+
+  test("leaves a file change without a usable path pending", () => {
+    expect(safeOpsApprovalDecision(request("1", "file-change"))).toBeNull();
+    expect(safeOpsApprovalDecision(request("2", "file-change", "change some files"))).toBeNull();
+  });
+
+  test("leaves a destructive command pending", () => {
+    expect(safeOpsApprovalDecision(request("1", "command", "rm -rf /srv/old"))).toBeNull();
+  });
+
+  test("leaves a sudo-wrapped destructive command pending", () => {
+    expect(safeOpsApprovalDecision(request("1", "command", "sudo rm -rf /srv/old"))).toBeNull();
+  });
+
+  test("leaves a sh command string pending", () => {
+    expect(safeOpsApprovalDecision(request("1", "command", 'sh -c "rm -rf /srv/old"'))).toBeNull();
+  });
+
+  test("leaves a bash login command string pending", () => {
+    expect(safeOpsApprovalDecision(request("1", "command", 'bash -lc "rm -rf /srv/old"'))).toBeNull();
+  });
+
+  test("leaves an opaque script file pending", () => {
+    expect(safeOpsApprovalDecision(request("1", "command", "sh cleanup.sh"))).toBeNull();
+  });
+
+  test.each([
+    "ssh host uptime",
+    "sudo ssh host uptime",
+    "sh -c 'ssh host uptime'",
+  ])("leaves a direct or wrapped SSH remote command pending: %s", (detail) => {
+    expect(safeOpsApprovalDecision(request("1", "command", detail))).toBeNull();
+  });
+
+  test.each([
+    "pip uninstall -y pkg",
+    "pip3 uninstall pkg",
+    "poetry remove pkg",
+    "poetry install",
+    "uv sync",
+    "uv pip uninstall pkg",
+  ])("leaves package-manager invocation pending when direct, sudo, or sh -c: %s", (command) => {
+    const quoted = `'${command.replaceAll("'", "'\\''")}'`;
+    for (const detail of [command, `sudo ${command}`, `sh -c ${quoted}`]) {
+      expect(safeOpsApprovalDecision(request("1", "command", detail))).toBeNull();
+    }
+  });
+
+  test("accepts a lone task-runner metadata flag", () => {
+    expect(safeOpsApprovalDecision(request("1", "command", "npm --version"))).toBe("accept");
+  });
+
+  test.each([
+    `awk 'BEGIN { print "x">"/tmp/out" }'`,
+    `sudo awk 'BEGIN { print "x">"/tmp/out" }'`,
+    `sh -c 'awk '\''BEGIN { print "x">"/tmp/out" }'\'''`,
+    `awk 'BEGIN { system ("rm -rf /srv/old") }'`,
+    `sudo awk 'BEGIN { system ("rm -rf /srv/old") }'`,
+    `sh -c 'awk '\''BEGIN { system ("rm -rf /srv/old") }'\'''`,
+    `awk 'BEGIN { print "x" > out }'`,
+    `sudo awk 'BEGIN { print "x" > out }'`,
+    `sh -c 'awk '\''BEGIN { print "x" > out }'\'''`,
+    `awk 'BEGIN { target="/tmp/out"; print "x" > target }'`,
+    `sudo awk 'BEGIN { target="/tmp/out"; print "x" > target }'`,
+    `sh -c 'awk '\''BEGIN { target="/tmp/out"; print "x" > target }'\'''`,
+    "awk -f cleanup.awk",
+    "sudo awk -f cleanup.awk",
+    `sh -c 'awk -f cleanup.awk'`,
+    "awk --file cleanup.awk",
+    "sudo awk --file cleanup.awk",
+    `sh -c 'awk --file cleanup.awk'`,
+  ])("leaves every direct or wrapped awk program pending: %s", (detail) => {
+    expect(safeOpsApprovalDecision(request("1", "command", detail))).toBeNull();
+  });
+
+  test("leaves a command with missing detail pending", () => {
+    expect(safeOpsApprovalDecision(request("1", "command"))).toBeNull();
+  });
+
+  test("leaves a command with empty detail pending", () => {
+    expect(safeOpsApprovalDecision(request("1", "command", "  \n"))).toBeNull();
+  });
+
+  test("classifies engine-labelled command details", () => {
+    expect(safeOpsApprovalDecision(request("1", "command", "Bash: rm -rf /srv/old"))).toBeNull();
+    expect(safeOpsApprovalDecision(request("2", "command", "Run command: rm -rf x"))).toBeNull();
+    expect(safeOpsApprovalDecision(request("3", "command", "Bash: git status"))).toBe("accept");
+  });
+
+  test.each([
+    '["bash","-lc","rm -rf /root/work"]',
+    '{"command":"rm -rf x"}',
+    "Bash: [\"bash\",\"-lc\",\"git status\"]",
+  ])("leaves a non-plain command detail pending: %s", (detail) => {
+    expect(safeOpsApprovalDecision(request("1", "command", detail))).toBeNull();
+  });
+
+  test("leaves a runtime-cut command pending", () => {
+    const original = `echo ${"x".repeat(4_100)} && rm -rf ~/project`;
+    const cut = `${original.slice(0, RUNTIME_DETAIL_LIMIT - 1)}…`;
+    expect(cut).toHaveLength(RUNTIME_DETAIL_LIMIT);
+    expect(safeOpsApprovalDecision(request("1", "command", cut))).toBeNull();
+    expect(safeOpsApprovalDecision(request("2", "command", "x".repeat(RUNTIME_DETAIL_LIMIT - 1)))).toBeNull();
+  });
+
+  test("handles leading whitespace without hiding a destructive command", () => {
+    expect(safeOpsApprovalDecision(request("1", "command", "   rm -rf /srv/old"))).toBeNull();
+  });
+
+  test("handles a multi-line command list without hiding a destructive command", () => {
+    expect(safeOpsApprovalDecision(request("1", "command", "git status\nrm -rf /srv/old"))).toBeNull();
+  });
+
+  test("handles env assignments before a destructive command", () => {
+    expect(safeOpsApprovalDecision(request("1", "command", "env X=1 rm -rf /srv/old"))).toBeNull();
+  });
+
+  test("handles xargs before a destructive command", () => {
+    expect(safeOpsApprovalDecision(request("1", "command", "printf '%s\\n' old | xargs rm -rf"))).toBeNull();
+  });
+
+  test("handles find delete", () => {
+    expect(safeOpsApprovalDecision(request("1", "command", "find /srv/old -delete"))).toBeNull();
+  });
+
+  test("leaves an unclassifiable program expansion pending", () => {
+    expect(safeOpsApprovalDecision(request("1", "command", "$COMMAND /srv/old"))).toBeNull();
+  });
+
+  test("answers one observed request once with accept, never acceptForSession", async () => {
+    const answered = new Set<string>();
+    const replies: Array<Parameters<RuntimeApprovalReply>[0]> = [];
+    const input = {
+      runId: "run-1",
+      threadId: "thread-1",
+      sessionId: "session-1",
+      request: request("approval-1", "command", "git status"),
+      signal: new AbortController().signal,
+      expectedSandbox: null,
+    };
+    const reply: RuntimeApprovalReply = async (value) => {
+      replies.push(value);
+      return { alreadyAnswered: false };
+    };
+
+    await answerSafeOpsRequest(input, answered, reply);
+    await answerSafeOpsRequest(input, answered, reply);
+
+    expect(replies).toHaveLength(1);
+    expect(replies[0]?.decision).toBe("accept");
+    expect(replies[0]?.decision).not.toBe("acceptForSession");
+    expect(replies[0]?.permissionMode).toBe("safe-operations");
+  });
+
+  test("marks a request answered only after the reply succeeds", async () => {
+    const answered = new Set<string>();
+    const input = {
+      runId: "run-1",
+      threadId: "thread-1",
+      sessionId: "session-1",
+      request: request("approval-1", "command", "git status"),
+      signal: new AbortController().signal,
+      expectedSandbox: null,
+    };
+    let calls = 0;
+    const reply: RuntimeApprovalReply = async () => {
+      calls += 1;
+      if (calls === 1) throw new Error("temporary failure");
+      return { alreadyAnswered: false };
+    };
+
+    await expect(answerSafeOpsRequest(input, answered, reply)).rejects.toThrow("temporary failure");
+    expect(answered.has("approval-1")).toBe(false);
+    const allowed = await answerSafeOpsRequest(input, answered, reply);
+    expect(answered.has("approval-1")).toBe(true);
+    expect(allowed?.step).toEqual({
+      kind: "task",
+      label: "Allowed by Safe operations: run a command",
+      chip: "safe-operations",
+    });
+  });
+
+  test("never copies a secret-bearing request detail into the audit step", async () => {
+    const secret = "Authorization: Bearer sk-test-123";
+    const allowed = await answerSafeOpsRequest({
+      runId: "run-1",
+      threadId: "thread-1",
+      sessionId: "session-1",
+      request: request("approval-1", "command", `printf '${secret}'`),
+      signal: new AbortController().signal,
+      expectedSandbox: null,
+    }, new Set(), async () => ({ alreadyAnswered: false }));
+
+    expect(allowed?.step.label).toBe("Allowed by Safe operations: run a command");
+    expect(allowed?.step.label).not.toContain(secret);
+    expect(JSON.stringify(allowed?.step)).not.toContain("sk-test-123");
+  });
+});

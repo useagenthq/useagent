@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
   PermissionModeChip,
@@ -13,9 +14,10 @@ const BYPASS_ONLY =
   "This agent cannot stop to ask you first, so it always works without asking.";
 
 describe("permission mode faces", () => {
-  test("every stored mode wears one of the panel's four faces", () => {
+  test("every stored mode wears one of the panel's five faces", () => {
     expect(permissionModeLabel("read-only")).toBe("Plan mode");
     expect(permissionModeLabel("approval-required")).toBe("Manual");
+    expect(permissionModeLabel("safe-operations")).toBe("Safe operations");
     expect(permissionModeLabel("auto-accept-edits")).toBe("Auto");
     expect(permissionModeLabel("full-access")).toBe("Bypass all");
     expect(permissionModeLabel("auto")).toBe("Auto");
@@ -26,6 +28,7 @@ describe("permission mode faces", () => {
     expect(rows.map((row) => [row.id, row.label, row.description])).toEqual([
       ["auto", "Auto", "Edits run, commands ask"],
       ["manual", "Manual", "Asks to run or edit"],
+      ["safe", "Safe operations", "Risky runs, edits ask"],
       ["plan", "Plan mode", "Reads, edits nothing"],
       ["bypass", "Bypass all", "Runs, edits unasked"],
     ]);
@@ -33,6 +36,7 @@ describe("permission mode faces", () => {
     expect(rows.map((row) => row.title)).toEqual([
       "File edits go through without asking; commands still ask.",
       "Asks before running a command or changing a file.",
+      "Runs safe commands and reads files; asks before file changes and when uncertain.",
       "Reads and answers; never runs commands or changes files.",
       "Runs commands and changes files without asking.",
     ]);
@@ -49,7 +53,7 @@ describe("permission mode faces", () => {
   test("the rows follow the add menu's grammar: one line, the label then the muted description, a check on the selected row", () => {
     const html = renderToStaticMarkup(<PermissionModePanel mode="auto-accept-edits" onChange={() => {}} engine="codex" />);
     const rows = html.match(/<button[^>]*role="radio"[^>]*>/g) ?? [];
-    expect(rows).toHaveLength(4);
+    expect(rows).toHaveLength(5);
     // The add menu's row: px-2.5 py-1, one line, regular 13px, the hover surface.
     for (const row of rows) expect(row).toContain("gap-2.5 rounded-2lg px-2.5 py-1 text-left text-body-2-regular text-text-primary");
     const auto = rows[0] ?? "";
@@ -57,6 +61,7 @@ describe("permission mode faces", () => {
     expect(auto).toContain('title="File edits, and commands that stay inside the workspace, go through without asking."');
     // Every row carries its full sentence on its title.
     expect(rows[1]).toContain('title="Asks before running a command or changing a file."');
+    expect(rows[2]).toContain('title="Runs safe commands and reads files; asks before file changes and when uncertain."');
     // The selected surface as its own token, not the hover variant every row carries.
     expect(auto).toMatch(/[\s"]bg-background-primary-hover[\s"]/);
     expect(rows[1]).not.toMatch(/[\s"]bg-background-primary-hover[\s"]/);
@@ -84,13 +89,25 @@ describe("permission mode faces", () => {
 });
 
 describe("permission mode panel", () => {
-  test("offers the four rows and marks the current one", () => {
+  test("offers the five rows and marks the current one", () => {
     const html = renderToStaticMarkup(<PermissionModePanel mode="approval-required" onChange={() => {}} />);
-    expect(html.match(/role="radio"/g)).toHaveLength(4);
+    expect(html.match(/role="radio"/g)).toHaveLength(5);
     expect(html.match(/aria-checked="true"/g)).toHaveLength(1);
     const checked = html.slice(html.indexOf('aria-checked="true"'));
     expect(checked.indexOf("Manual")).toBeLessThan(checked.indexOf('aria-checked="false"'));
     expect(html).not.toContain(BYPASS_ONLY);
+  });
+
+  test("selecting Safe operations emits its stored wire value", () => {
+    const selected: string[] = [];
+    const panel = PermissionModePanel({
+      mode: "approval-required",
+      onChange: (mode) => selected.push(mode),
+    });
+    const children = (panel.props as { children: unknown[] }).children;
+    const rows = children[0] as ReactElement<{ onSelect: (face: "safe") => void }>;
+    rows.props.onSelect("safe");
+    expect(selected).toEqual(["safe-operations"]);
   });
 
   test("a stored operator posture reads as Auto, and Auto sends edits applied without asking", () => {
@@ -107,7 +124,7 @@ describe("permission mode panel", () => {
     // One line under its row, the full sentence on the title, behind the add menu's divider.
     expect(html).toContain(`class="truncate px-2.5 py-1 text-caption-1-regular text-text-tertiary" title="${BYPASS_ONLY}"`);
     expect(html).toContain("my-1 border-t border-border-button-default");
-    for (const hidden of ["Manual", "Plan mode", ">Auto<"]) expect(html).not.toContain(hidden);
+    for (const hidden of ["Manual", "Safe operations", "Plan mode", ">Auto<"]) expect(html).not.toContain(hidden);
   });
 });
 
@@ -119,6 +136,8 @@ describe("permission mode chip and tag", () => {
     const held = renderToStaticMarkup(<PermissionModeChip mode="read-only" onChange={() => {}} disabled />);
     expect(held).toContain('aria-label="Permission: Plan mode"');
     expect(held).toContain('disabled=""');
+    const safe = renderToStaticMarkup(<PermissionModeChip mode="safe-operations" onChange={() => {}} />);
+    expect(safe).toContain('aria-label="Permission: Safe operations"');
     // The chip is the model chip's box (h-8) and size (13px), not the panel's 30px and 14px,
     // and the popover's header is 13px too (read from the source: nothing renders closed).
     expect(live).toContain("h-8 ");
@@ -138,7 +157,15 @@ describe("permission mode chip and tag", () => {
     expect(tag).toContain("Auto");
     expect(renderToStaticMarkup(<PermissionModeTag mode="full-access" />)).toContain("Bypass all");
     expect(renderToStaticMarkup(<PermissionModeTag mode="read-only" />)).toContain("Plan mode");
+    expect(renderToStaticMarkup(<PermissionModeTag mode="safe-operations" />)).toContain("Safe operations");
     expect(renderToStaticMarkup(<PermissionModeTag mode={undefined} />)).toBe("");
+  });
+
+  test("an unknown stored mode uses a stable fallback label and tag", () => {
+    expect(permissionModeLabel("future-mode")).toBe("Unknown mode");
+    const tag = renderToStaticMarkup(<PermissionModeTag mode="future-mode" />);
+    expect(tag).toContain('title="Permission: Unknown mode"');
+    expect(tag).toContain("Unknown mode");
   });
 
   test("the new-task composer sends the pick only when the selected engine can honour it, from its footer", () => {

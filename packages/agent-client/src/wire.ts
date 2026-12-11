@@ -262,8 +262,12 @@ export interface ApiRun {
   /** Which team-memory pool this run reads/writes (default "org"). */
   memory_scope: MemoryScope;
   /** The permission policy this run was started with. Absent only on rows from
-   *  a backend that predates the field; the server always reports it. */
+   *  a backend that predates the field. The decoder restores Safe operations
+   *  here when `permission_preset` carries that policy. */
   permission_mode?: PermissionMode;
+  /** A control-plane policy layered over the runtime permission mode. Safe
+   *  operations runs use Guard on the wire so released clients can decode them. */
+  permission_preset?: "safe-operations";
   /** Where the thread was asked to run ("local" is the person's machine). Null
    *  on rows from before the choice existed; absent from an older backend. */
   run_location?: RunLocation | null;

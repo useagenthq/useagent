@@ -5,7 +5,12 @@ import { matchSafeOps, SAFE_OPS_RULES, type SafeOpsRule } from "./safe-ops";
 import { scanSafeOpsCommand } from "./safe-ops-scanner";
 
 const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
-const directSudoBash = (command: string) => [command, `sudo ${command}`, `bash -c ${quote(command)}`];
+const directSudoBash = (command: string) => [
+  command,
+  `sudo ${command}`,
+  `sh -c ${quote(command)}`,
+  `bash -c ${quote(command)}`,
+];
 
 const expectedRuleRows = [
   ["delete.rm", "Delete or overwrite", "`rm`", "Removes files or directories with rm."],
@@ -34,6 +39,10 @@ const expectedRuleRows = [
   ["delete.kubernetes", "Delete or overwrite", "`kubectl`", "Deletes Kubernetes resources."],
   ["delete.terraform", "Delete or overwrite", "`terraform`", "Destroys infrastructure through Terraform destroy or apply -destroy."],
   ["delete.database", "Delete or overwrite", "`psql`, `mysql`", "Runs DROP or TRUNCATE SQL through psql or mysql command text."],
+  ["execute.remote-command", "Delete or overwrite", "`ssh`", "Opens an SSH session or runs a remote command whose effects cannot be inspected."],
+  ["execute.task-runner", "Delete or overwrite", "`npm`, `pnpm`, `yarn`, `bun`, `cargo`, `go`, `make`, `just`, `npx`, `bunx`, `deno`, `pip`, `poetry`, `uv`, `gradle`, `gradlew`, `mvn`, `rake`, `composer`", "Runs a package manager or task runner; every invocation except one lone metadata flag remains pending."],
+  ["execute.interpreter", "Delete or overwrite", "`python`, `python3`, `pypy`, `pypy3`, `node`, `nodejs`, `perl`, `ruby`, `php`, `deno`", "Runs inline code or a script through a general-purpose interpreter whose effects cannot be inspected."],
+  ["execute.awk", "Delete or overwrite", "`awk`, `gawk`, `mawk`, `nawk`", "Runs an awk program whose effects the control plane cannot inspect."],
   ["delete.script", "Delete or overwrite", "`sh`, `bash`, `zsh`, `dash`, `ksh`, `mksh`, `fish`, and script syntax", "Runs a script whose contents the control plane cannot inspect."],
   ["delete.shell-stream", "Delete or overwrite", "`sh`, `bash`, `zsh`, `dash`, `ksh`, `mksh`, `fish`", "Runs shell commands supplied through a pipe or heredoc."],
   ["delete.unreadable", "Delete or overwrite", "unreadable shell syntax", "Cannot safely read a command because it is too large, malformed, or nested too deeply."],
@@ -139,6 +148,147 @@ describe("matchSafeOps", () => {
     "sh -c -- 'printf ready'",
   ])("does not match a safe shell string after -- in %s", (command) => {
     expect(matchSafeOps(command)).toBeNull();
+  });
+
+  test.each([
+    "python3 -c 'import shutil; shutil.rmtree(\"build\")'",
+    "node -e 'process.exit()'",
+    "perl -e 'unlink(\"x\")'",
+    "php -r 'unlink(\"x\");'",
+    "python3 cleanup.py",
+    "node x.js",
+  ])("keeps opaque interpreter execution pending through every wrapper: %s", (command) => {
+    for (const wrapped of directSudoBash(command)) {
+      expect(matchSafeOps(wrapped)?.rule.id).toBe("execute.interpreter");
+    }
+  });
+
+  test.each([
+    "python3 - <<'EOF'\nprint('ready')\nEOF",
+    "python3 <<EOF\nprint('ready')\nEOF",
+    "cat x.py | python3",
+    "node < x.js",
+    "python3",
+  ])("keeps stdin-fed or operand-free interpreters pending through every wrapper: %s", (command) => {
+    for (const wrapped of directSudoBash(command)) {
+      expect(matchSafeOps(wrapped)?.rule.id).toBe("execute.interpreter");
+    }
+  });
+
+  test.each([
+    "python3.11 -c 'print(1)'",
+    "pypy3 x.py",
+    "nodejs -e 'console.log(1)'",
+    "ruby3.2 x.rb",
+    "php8.2 x.php",
+    "perl5.36 x.pl",
+  ])("recognizes versioned and alias interpreter names through every wrapper: %s", (command) => {
+    for (const wrapped of directSudoBash(command)) {
+      expect(matchSafeOps(wrapped)?.rule.id).toBe("execute.interpreter");
+    }
+  });
+
+  test.each([
+    "node --eval=CODE",
+    "node --print=CODE",
+    "node --require=x",
+    "node --import=x",
+  ])("keeps inline interpreter flags with values pending through every wrapper: %s", (command) => {
+    for (const wrapped of directSudoBash(command)) {
+      expect(matchSafeOps(wrapped)?.rule.id).toBe("execute.interpreter");
+    }
+  });
+
+  test.each([
+    "ssh host uptime",
+    "ssh host",
+  ])("keeps SSH sessions and remote commands pending through every wrapper: %s", (command) => {
+    for (const wrapped of directSudoBash(command)) {
+      expect(matchSafeOps(wrapped)?.rule.id).toBe("execute.remote-command");
+    }
+  });
+
+  test.each([
+    `awk '{ print $1 }' input.txt`,
+    `gawk 'BEGIN { print "ready" }'`,
+    `mawk 'BEGIN { print "ready" }'`,
+    `nawk 'BEGIN { print "ready" }'`,
+    `awk 'BEGIN { print "x">"/tmp/out" }'`,
+    `awk 'BEGIN { system ("rm -rf /srv/old") }'`,
+    `awk 'BEGIN { print "x" > out }'`,
+    `awk 'BEGIN { target="/tmp/out"; print "x" > target }'`,
+    "awk -f cleanup.awk",
+    "awk --file cleanup.awk",
+  ])("keeps every awk-family program pending through every wrapper: %s", (command) => {
+    for (const wrapped of directSudoBash(command)) {
+      expect(matchSafeOps(wrapped)?.rule.id).toBe("execute.awk");
+    }
+  });
+
+  test.each([
+    "git push --force origin topic",
+    "aws s3 rm s3://bucket/key",
+    "rsync --delete src/ dst/",
+    `sqlite3 app.db 'DROP TABLE users'`,
+    "curl -X DELETE https://example.invalid/item",
+    "mv obsolete /dev/null",
+  ])("leaves later workspace-extension example outside the built-in matcher: %s", (command) => {
+    expect(matchSafeOps(command)).toBeNull();
+  });
+
+  test.each([
+    "make deploy",
+    "npm run clean",
+    "bun run reset",
+    "yarn deploy",
+    "pnpm clean",
+    "npx rimraf build",
+    "bunx rimraf build",
+    "just clean",
+    "cargo run --bin cleanup",
+    "go run cleanup.go",
+  ])("keeps task runners pending through every wrapper: %s", (command) => {
+    for (const wrapped of directSudoBash(command)) {
+      expect(matchSafeOps(wrapped)?.rule.id).toBe("execute.task-runner");
+    }
+  });
+
+  test.each([
+    "npm test", "npm start", "npm exec tool", "npm install",
+    "pnpm test", "yarn test", "bun test", "cargo test", "cargo build",
+    "go test ./...", "go generate ./...", "make", "just", "npx tool", "bunx tool",
+    "deno task test", "deno eval 'Deno.removeSync(\"x\")'",
+    "pip install .", "poetry run pytest", "uv run pytest",
+    "gradle test", "./gradlew test", "mvn test", "rake test", "composer install",
+  ])("keeps every task-runner invocation pending through every wrapper: %s", (command) => {
+    for (const wrapped of directSudoBash(command)) {
+      expect(matchSafeOps(wrapped)?.rule.id).toBe("execute.task-runner");
+    }
+  });
+
+  test.each([
+    "pip uninstall -y pkg",
+    "pip3 uninstall pkg",
+    "poetry remove pkg",
+    "poetry install",
+    "uv sync",
+    "uv pip uninstall pkg",
+  ])("keeps package-manager invocation pending when direct, sudo, or sh -c: %s", (command) => {
+    for (const wrapped of [command, `sudo ${command}`, `sh -c ${quote(command)}`]) {
+      expect(matchSafeOps(wrapped)?.rule.id).toBe("execute.task-runner");
+    }
+  });
+
+  test("accepts a lone task-runner metadata flag", () => {
+    expect(matchSafeOps("npm --version")).toBeNull();
+  });
+
+  test("does not classify a sole interpreter or task-runner version or help flag as execution", () => {
+    for (const program of ["python3", "python3.11", "pypy3", "node", "nodejs", "npm", "cargo", "gradlew"]) {
+      for (const flag of ["--version", "-V", "-v", "--help", "-h"]) {
+        expect(matchSafeOps(`${program} ${flag}`)).toBeNull();
+      }
+    }
   });
 
   test.each([
@@ -583,7 +733,6 @@ describe("matchSafeOps", () => {
   test.each([
     "echo value >> output.txt",
     "echo value &>> output.txt",
-    "npm test 2>&1",
     "echo value >&2",
     "echo value 1>&2",
     "echo value > /dev/null",
@@ -695,7 +844,6 @@ describe("matchSafeOps", () => {
   });
 
   test.each([
-    "npm test 2>&1",
     "echo $((1+2))",
     "case $x in a) echo a;; esac",
     "iptables -L",
@@ -848,7 +996,6 @@ describe("matchSafeOps", () => {
     "tee /dev/stderr",
     "sed s/old/new/ config",
     "sed -n s/old/new/ config",
-    "perl -pe s/old/new/ config",
     "cp a b",
     "mv a b",
   ])("does not match scoped-out overwrite form %s", (command) => {
@@ -1043,7 +1190,6 @@ describe("matchSafeOps", () => {
     "git status",
     'echo "rm -rf /"',
     "grep rm process.log",
-    "npm test",
     "systemctl status nginx",
     "ip addr show",
     "echo ignored > /dev/null",
