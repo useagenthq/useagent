@@ -35,7 +35,7 @@ import { Loader } from "@/components/prompt-kit/loader";
 import { PromptInput, PromptInputTextarea } from "@/components/prompt-kit/prompt-input";
 import { BackgroundStatusPill } from "@/components/session-ui/background-status-pill";
 import { engineDisplayLabel, ProviderStatusBanner } from "@/components/session-ui/provider-status-banner";
-import { ThreadErrorBanner, type ThreadErrorResend } from "@/components/session-ui/thread-error-banner";
+import { ThreadErrorBanner, type ThreadErrorContinueEngine, type ThreadErrorResend } from "@/components/session-ui/thread-error-banner";
 import { ComposerAttachmentRow, ComposerUploadNotice } from "@/components/pro/composer-attachments";
 import { ComposerAddButton } from "@/components/pro/composer-panel/composer-panel";
 import { composerPlaceholder, getComposerAction } from "@/components/chat/composer-model";
@@ -143,7 +143,7 @@ export type ComposerProps = {
   /** Records the session-scoped dismissal at the call site; absent hides the X. */
   onDismissThreadError?: () => void;
   /** Resend for the failed run behind `threadError`; absent hides the button. */
-  threadErrorResend?: ThreadErrorResend;
+  threadErrorResend?: ThreadErrorResend; threadErrorContinueEngine?: ThreadErrorContinueEngine;
   /** A notice about the LAST accepted send (e.g. a mentioned bot that did not
    *  get the message). Rendered in the failure slot; the draft is NOT restored
    *  because the message itself went through. Editing dismisses it. */
@@ -212,7 +212,7 @@ export function Composer({
   runStartedAt,
   threadError,
   onDismissThreadError,
-  threadErrorResend,
+  threadErrorResend, threadErrorContinueEngine,
   notice,
   onDismissNotice,
   engineUnavailable = false,
@@ -251,12 +251,12 @@ export function Composer({
       textarea.setSelectionRange(next.length, next.length);
     }
   }, [prefill, value]);
-  // Single fixed engine here; there is no setter (this composer serves replies -
-  // a thread is pinned to one engine - and the no-sandbox Chat surface). Engine
-  // SELECTION for a new task lives in NewTaskComposer. Kept as state so `engineProp`
-  // can still override it without changing the call sites.
+  // Replies follow the thread engine; new tasks select independently.
   const [engineState] = useState<EngineId>(defaultEngine);
   const [model, setModel] = useState(defaultModel);
+  useEffect(() => {
+    setModel(defaultModel);
+  }, [defaultModel]);
   const [reasoningEffort, setReasoningEffort] = useState<string | null>(defaultReasoningEffort);
   const [modelAvailable, setModelAvailable] = useState(true);
   const [command, setCommand] = useState<Agent | null>(null);
@@ -547,7 +547,7 @@ export function Composer({
       {(threadError || (engineUnavailable && !providerBannerDismissed) || (running && onStop)) && (
         <div className="mb-1.5 flex flex-col gap-1.5">
           {threadError && (
-            <ThreadErrorBanner error={threadError} onDismiss={onDismissThreadError} resend={threadErrorResend} />
+            <ThreadErrorBanner error={threadError} onDismiss={onDismissThreadError} resend={threadErrorResend} continueEngine={threadErrorContinueEngine} />
           )}
           {engineUnavailable && !providerBannerDismissed && (
             <ProviderStatusBanner

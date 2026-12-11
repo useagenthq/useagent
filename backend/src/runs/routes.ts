@@ -92,6 +92,10 @@ export async function handleRunCreate(
     /** The bot whose home thread this root run opens (stamped with the run, see
      *  RunCommandInput.botHome); a lost race answers 409 with no run created. */
     readonly botHome?: { readonly botId: string };
+    /** Allow switching engines from the parent run's engine (e.g. usage-limit fallback). */
+    readonly allowEngineSwitch?: boolean;
+    /** Require `parent_run_id` to still be the thread's newest run under the thread lifecycle lock. */
+    readonly requireCurrentHead?: boolean;
   } = {},
 ): Promise<Response> {
   let body: RunCreateBody;
@@ -300,20 +304,27 @@ export async function handleRunCreate(
   // Mutable authorization/readiness checks apply only to first acceptance.
   const machine = location.runLocation === "local" ? await machineUnavailable({ orgId: c.get("orgId"), userId: c.get("userId") }) : null;
   if (machine) return c.json(machine.body, machine.status);
-  if (parentEngine && requestedEngine && requestedEngine !== parentEngine) return c.json({ error: "reply_engine_mismatch", engine: parentEngine }, 400);
+  const allowEngineSwitch = options.allowEngineSwitch === true || body.switch_engine === true;
+  if (!allowEngineSwitch && parentEngine && requestedEngine && requestedEngine !== parentEngine) {
+    return c.json({ error: "reply_engine_mismatch", engine: parentEngine }, 400);
+  }
   const runLocation = location.runLocation ?? parentRunLocation;
-  const resolvedEngine = await resolveEngineForUser({ orgId: c.get("orgId"), userId: c.get("userId"), runLocation }, parentEngine ?? requestedEngine);
+  const targetEngine = allowEngineSwitch ? (requestedEngine ?? parentEngine) : (parentEngine ?? requestedEngine);
+  const resolvedEngine = await resolveEngineForUser({ orgId: c.get("orgId"), userId: c.get("userId"), runLocation }, targetEngine);
   if (!resolvedEngine.ok) return c.json(engineResolutionErrorBody(resolvedEngine), resolvedEngine.status);
   const engine = resolvedEngine.engine;
+  const switchedEngine = parentEngine !== null && engine !== parentEngine;
+  const effectiveParentModel = switchedEngine ? null : parentModel;
+  const effectiveParentEffort = switchedEngine ? null : parentReasoningEffort;
   const inheritedModel =
-    parentModel && isReplyModelAllowedForEngine(engine, parentModel, parentModel)
-      ? parentModel
+    effectiveParentModel && isReplyModelAllowedForEngine(engine, effectiveParentModel, effectiveParentModel)
+      ? effectiveParentModel
       : defaultModelForEngine(engine);
   const model = requestedModel ?? inheritedModel;
-  const refusal = await replyModelRefusalFor(engine, model, parentModel, c.get("userId"));
+  const refusal = await replyModelRefusalFor(engine, model, effectiveParentModel, c.get("userId"));
   if (refusal) return c.json(refusal, 400);
   const actor = c.get("userId") ? { orgId: c.get("orgId"), userId: c.get("userId") as string } : null;
-  const effort = resolveReasoningEffort(body.reasoning_effort, await reasoningEffortSupportForRun(engine, model, actor), parentReasoningEffort);
+  const effort = resolveReasoningEffort(body.reasoning_effort, await reasoningEffortSupportForRun(engine, model, actor), effectiveParentEffort);
   if (!effort.ok) return c.json({ error: effort.error, engine, efforts: effort.efforts }, 400);
   if (!modelProviderReadyForEngine(engine, model) && !(await sandboxLoginOffered({ orgId: c.get("orgId"), userId: c.get("userId"), runLocation }, engine))) {
     return c.json(modelProviderReadinessErrorBody(engine, model), 403);
@@ -394,7 +405,13 @@ export async function handleRunCreate(
       ...(options.botHome && !parentRunId ? { botHome: options.botHome } : {}),
     };
     accepted = parentRunId
-      ? await acceptExistingThreadFollowup(c.get("orgId"), parentRunId, commandInput)
+      ? await acceptExistingThreadFollowup(
+          c.get("orgId"),
+          parentRunId,
+          commandInput,
+          undefined,
+          { requireCurrentHead: options.requireCurrentHead === true },
+        )
       : options.origin
         ? await acceptInternalRunCommand({ ...commandInput, origin: options.origin })
         : await acceptRunCommand(commandInput);

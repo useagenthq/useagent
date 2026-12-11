@@ -92,13 +92,14 @@ export async function acceptExistingThreadFollowup(
   parentRunId: string,
   command: RunCommandInput,
   origin?: UnattendedRunOrigin,
+  options: { readonly requireCurrentHead?: boolean } = {},
 ): Promise<RunCommandOutcome> {
   const outcome = await acceptResolvedThreadFollowup({
     orgId,
     expectedParentRunId: parentRunId,
     command,
     requireRelationship: false,
-    requireCurrentHead: false,
+    requireCurrentHead: options.requireCurrentHead === true,
     origin,
   });
   if (outcome.status === "not_found") throw new ThreadFollowupTargetError("parent_run_not_found", 404);

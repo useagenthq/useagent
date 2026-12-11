@@ -22,6 +22,8 @@ export interface RunCreateBody {
   /** A reasoning level the engine offers (see reasoning-effort.ts); absent inherits. */
   reasoning_effort?: unknown;
   engine?: unknown;
+  /** Explicit opt-in to switch engines on a reply (e.g. continuing after a usage limit or switching back). */
+  switch_engine?: unknown;
   parent_run_id?: unknown;
   repo?: unknown;
   repos?: unknown;

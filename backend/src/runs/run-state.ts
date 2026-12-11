@@ -1,3 +1,4 @@
+import type { RunFailureInfo } from "@useagent/agent-client/wire";
 import { and, eq, inArray, isNull, ne, or } from "drizzle-orm";
 import { db, type Executor } from "../db/client";
 import { runs, type RunStatus } from "../db/schema";
@@ -83,12 +84,20 @@ export async function completeRun(
   summary: string,
   durationMs: number,
   exec: Executor = db,
+  failureMeta: RunFailureInfo | null = null,
 ): Promise<boolean> {
   // The first finalizer wins; losing races must not enqueue terminal side effects.
   const terminalAt = new Date();
   const [row] = await exec
     .update(runs)
-    .set({ status, summary, durationMs, settledAt: terminalAt, updatedAt: terminalAt })
+    .set({
+      status,
+      summary,
+      failureMeta: status === "failed" ? failureMeta : null,
+      durationMs,
+      settledAt: terminalAt,
+      updatedAt: terminalAt,
+    })
     .where(and(eq(runs.id, id), inArray(runs.status, ["queued", "running"])))
     .returning({ id: runs.id });
   return Boolean(row);
