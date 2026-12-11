@@ -1,0 +1,22 @@
+name: UseAgent PR review
+
+on:
+  pull_request:
+    types: [opened, synchronize]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  review:
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      !github.event.pull_request.head.repo.fork
+    runs-on: ubuntu-latest
+    steps:
+      - name: Run UseAgent high-severity PR review
+        uses: useagenthq/useagent/integrations/github-action@main
+        with:
+          api-key: ${{ secrets.USEAGENT_API_KEY }}
+          pr-review: "true"
