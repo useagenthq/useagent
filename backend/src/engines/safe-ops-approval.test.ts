@@ -29,11 +29,12 @@ describe("Safe operations approval policy", () => {
     "ls .",
     "grep -rn foo .",
     "find . -name x",
+    "find . -name '*.ts'",
+    "grep -rn 'a*' .",
     "git diff -- source",
     "echo eval",
     "git log --grep=eval",
     "echo a#b",
-    "ls *.txt",
     "ls -la",
     "cat file",
     "mkdir -p out",
@@ -119,6 +120,13 @@ describe("Safe operations approval policy", () => {
     "mvn --version",
     "mvn -v",
     "python3 --version",
+    "find . -de*",
+    "find . -name a -exe* rm -rf {} +",
+    "git log --out*",
+    "git diff *",
+    "ls *.txt",
+    "cat ?.txt",
+    "ls [ab].txt",
   ])("leaves commands outside the closed understood forms pending: %s", (detail) => {
     expect(commandIsFullyUnderstood(detail)).toBe(false);
     expect(safeOpsApprovalDecision(request("pending", "command", detail))).toBeNull();

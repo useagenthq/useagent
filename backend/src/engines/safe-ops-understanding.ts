@@ -111,7 +111,8 @@ function understood(command: string, depth: number): boolean {
   if (parsed.malformed || parsed.unsupported) return false;
   if (parsed.nested.some((nested) => !understood(nested, depth + 1))) return false;
   for (const segment of parsed.commands) {
-    if (segment.expansionWords.some(Boolean) || ASSIGNMENT.test(segment.words[0] ?? "")) return false;
+    if (segment.expansionWords.some(Boolean) || segment.unsafeWords.some(Boolean) ||
+      ASSIGNMENT.test(segment.words[0] ?? "")) return false;
     if (!redirectsAreUnderstood(segment.words, segment.operatorWords)) return false;
     if (segment.words.length === 1 && segment.words[0] === "env" && segment.plainWords[0]) continue;
     const { unwrapped, literal, shell } = safeOpsCommandShape(segment);

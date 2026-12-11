@@ -18,7 +18,7 @@ program, unknown request kinds, and every file change. Command substitution,
 parameter and brace expansion,
 assignments, `eval`, shell functions, aliases, here-input, line continuations,
 command launchers, rebinding builtins, `xargs`, `env -S`, Git execution hooks,
-and sed scripts also remain pending.
+sed scripts, and unquoted filename globs (`*`, `?`, and `[...]`) also remain pending.
 File-change prompts are free-form and cannot reliably
 name every path or change kind, so they are never accepted automatically. A
 label such as `Bash: ` or `Run command: ` is removed and the remainder is
@@ -42,13 +42,14 @@ The accepted program allowlist is: `ls`, `pwd`, `cat`, `head`, `tail`,
 options, including `file`, `cp`, `mv`, `ln`, `sort`, `uniq`, `tree`, `rg`, `date`,
 `tee`, `sed`, `cut`, and `tr`, are not on the list.
 
-Arguments are checked too. `printf -v`, diff output options, and find actions
-that execute commands, delete, or write files remain pending. Git accepts only
+Arguments are checked too. `printf -v`, diff output options, and the find actions
+`-delete`, `-exec`, `-execdir`, `-ok`, `-okdir`, `-fls`, and `-fprint*` remain pending. Git accepts only
 `status`, `log`, `diff`, `show`, branch listing, `rev-parse`, `ls-files`,
 `blame`, `describe`, `shortlog`, `remote -v`, tag listing, and `stash list`,
-with only `--no-pager` as a global option. Output and
-execution-capable long options, including their Git abbreviations, remain
-pending. `git add`, `git commit`, and `git grep` remain pending.
+with only `--no-pager` as a global option. The Git long options `--output`,
+`--ext-diff`, `--textconv`, `--open-files-in-pager`, `--exec`, and
+`--upload-pack`, including their abbreviations, remain pending. `git add`,
+`git commit`, and `git grep` remain pending.
 
 Any write redirect remains pending unless its target is exactly `/dev/null`.
 This includes `>`, `>>`, `>|`, `&>`, `&>>`, file-targeted `>&`, and `<>`.
