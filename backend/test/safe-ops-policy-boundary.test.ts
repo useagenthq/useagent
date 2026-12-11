@@ -1,0 +1,160 @@
+import { expect, test } from "bun:test";
+import { eq } from "drizzle-orm";
+import { db } from "../src/db/client";
+import { providerEvents, runs } from "../src/db/schema";
+import { createTurnProjector } from "../src/engines/turn-projector";
+import type { EngineRunContext, HarnessInterimEvent } from "../src/engines/types";
+import { runtimeThreadView } from "../src/engines/runtime-v2-view";
+import { v2Item, v2Projection, v2Run, v2Snapshot } from "../src/engines/runtime-v2.test-support";
+import { drainProviderEvents } from "../src/runs/provider-events";
+import { createSecretRedactor } from "../src/secrets/redact";
+import { acceptRunCancel } from "../src/commands/cancel";
+import { canAnswerRecoveredApproval } from "../src/runs/recovered-approval-ownership";
+import { claimDueReconciles, deleteReconcile, enqueueReconcile } from "../src/runs/reconcile-queue";
+import { ingestReconciliationEvents } from "../src/runs/recovery-event-capture";
+import { answerRecoveredApprovals } from "../src/runs/recovered-approvals";
+import { selectPendingApproval } from "../../frontend/components/chat/approval-state";
+import type { NativeFrame } from "@useagent/agent-client/wire";
+
+function approvalSnapshot(runId: string) {
+  const threadId = `useagent-thread-${runId}`;
+  const view = runtimeThreadView(v2Snapshot(1, v2Projection({
+    thread: { id: threadId, runtimeMode: "approval-required", activeProviderThreadId: null },
+    runs: [v2Run({ id: runId, status: "running", completedAt: null, threadId })],
+    turnItems: [v2Item({
+      id: "approval-item", type: "approval_request", runId, threadId, status: "waiting",
+      requestId: "approval-1", requestKind: "command", prompt: "git status",
+    })],
+    runtimeRequests: [{ id: "approval-1", kind: "command", status: "pending" }],
+    providerSessions: [],
+    providerThreads: [],
+  }, threadId)));
+  return {
+    snapshotSequence: 1,
+    thread: {
+      id: view.thread.id,
+      latestTurn: { turnId: runId, state: "running" as const, assistantMessageId: null },
+      messages: [],
+      activities: view.thread.activities,
+      session: null,
+    },
+  };
+}
+
+async function projectedPayload(answerSent: boolean): Promise<Record<string, unknown>> {
+  const runId = `safe-policy-${crypto.randomUUID()}`;
+  await db.insert(runs).values({
+    id: runId, orgId: `org-${runId}`, userId: "user-1", prompt: "status", model: "model-1",
+    engine: "opencode", status: "running", threadId: runId, permissionMode: "safe-operations",
+  });
+  const ctx = {
+    runId,
+    threadId: runId,
+    signal: new AbortController().signal,
+    emit: async () => undefined,
+  } as unknown as EngineRunContext;
+  const projector = createTurnProjector({
+    ctx, redact: createSecretRedactor([]), engine: "opencode", seen: new Map(),
+  });
+  await projector.apply(approvalSnapshot(runId), () => ({
+    policyAnswered: true,
+    afterRecord: async () => answerSent,
+  }));
+  await drainProviderEvents(runId);
+  const [row] = await db.select({ payload: providerEvents.payload }).from(providerEvents)
+    .where(eq(providerEvents.runId, runId));
+  return JSON.parse(row!.payload!);
+}
+
+test("the real turn projector marks an approval only after the policy answer is sent", async () => {
+  const { sessionID, ...payload } = await projectedPayload(true);
+  expect(typeof sessionID).toBe("string");
+  expect(payload).toEqual({
+    id: "approval-1",
+    requestKind: "command",
+    detail: "git status",
+    answered_by: "safe-operations",
+  });
+});
+
+test("the real turn projector restores an unmarked approval when the policy answer is not sent", async () => {
+  const { sessionID, ...payload } = await projectedPayload(false);
+  expect(typeof sessionID).toBe("string");
+  expect(payload).toEqual({
+    id: "approval-1",
+    requestKind: "command",
+    detail: "git status",
+  });
+});
+
+async function claimedRecovery() {
+  const runId = `safe-recovery-${crypto.randomUUID()}`;
+  const orgId = `org-${runId}`;
+  await db.insert(runs).values({
+    id: runId, orgId, userId: "user-1", prompt: "status", model: "model-1",
+    engine: "opencode", status: "running", threadId: runId, permissionMode: "safe-operations",
+  });
+  await enqueueReconcile({
+    runId, threadId: runId, sandboxId: "sandbox-1", sessionId: "session-1",
+    sinceAt: new Date(0), nextAttemptAt: new Date(Date.now() - 1_000),
+    deadline: new Date(Date.now() + 60_000),
+  });
+  const [claim] = await claimDueReconciles(1);
+  if (!claim) throw new Error("expected one reconcile claim");
+  return { runId, orgId, claim };
+}
+
+test("a real Stop intent fences the recovered approval immediately before reply", async () => {
+  const { runId, orgId, claim } = await claimedRecovery();
+  await acceptRunCancel({ orgId, actorId: null, runId });
+  const deadline = new AbortController();
+
+  expect(await canAnswerRecoveredApproval({ orgId, runId, leaseUntil: claim.leaseUntil }, deadline)).toBe(false);
+  expect(deadline.signal.aborted).toBe(true);
+});
+
+test("a lost real reconcile claim fences the recovered approval immediately before reply", async () => {
+  const { runId, orgId, claim } = await claimedRecovery();
+  expect(await deleteReconcile(runId, claim.leaseUntil)).toBe(true);
+  const deadline = new AbortController();
+
+  expect(await canAnswerRecoveredApproval({ orgId, runId, leaseUntil: claim.leaseUntil }, deadline)).toBe(false);
+  expect(deadline.signal.aborted).toBe(true);
+});
+
+test("a failed recovered reply leaves the stored request unmarked and pending", async () => {
+  const runId = `safe-failed-reply-${crypto.randomUUID()}`;
+  await db.insert(runs).values({
+    id: runId, orgId: `org-${runId}`, userId: "user-1", prompt: "status", model: "model-1",
+    engine: "opencode", status: "running", threadId: runId, permissionMode: "safe-operations",
+  });
+  const event: HarnessInterimEvent = {
+    id: "recovered-approval", provider: "t3", eventType: "approval.requested", sessionId: "session-1",
+    payload: { id: "approval-1", sessionID: "session-1", requestKind: "command", detail: "git status" },
+  };
+  await ingestReconciliationEvents({ runId, threadId: runId }, createSecretRedactor([]), [event], true);
+  const answered = await answerRecoveredApprovals({
+    runId, threadId: runId, sessionId: "session-1", expectedSandbox: null,
+    events: [event], permissionMode: "safe-operations", signal: new AbortController().signal,
+    canAnswer: () => true,
+  }, {
+    eventExists: async () => false,
+    resolveSandbox: async () => { throw new Error("runtime unavailable"); },
+  });
+  expect([...answered]).toEqual([]);
+
+  const [stored] = await db.select().from(providerEvents).where(eq(providerEvents.runId, runId));
+  const payload = JSON.parse(stored!.payload!);
+  expect(payload).toEqual({
+    id: "approval-1", sessionID: "session-1", requestKind: "command", detail: "git status",
+  });
+  const frame: NativeFrame = {
+    schemaVersion: 1, eventId: stored!.id, seq: stored!.seq, provider: "t3",
+    eventType: "approval.requested",
+    native: { sessionId: "session-1", parentSessionId: null, messageId: null, partId: null, callId: null },
+    payload,
+  };
+  expect(selectPendingApproval([frame])).toEqual({
+    id: "approval-1", sessionId: "session-1", requestKind: "command", detail: "git status",
+  });
+});

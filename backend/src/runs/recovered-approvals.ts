@@ -6,7 +6,7 @@ import {
   replyToRuntimeApproval,
   type RuntimeApprovalReplyDependencies,
 } from "../engines/runtime-approval";
-import { answerSafeOpsRequest } from "../engines/safe-ops-approval";
+import { answerSafeOpsRequest, safeOpsApprovalDecision } from "../engines/safe-ops-approval";
 import type { ExpectedSandboxBinding } from "../sandboxes/expected-binding";
 import { bus, channel, type BusEvent } from "../worker-events";
 import { appendStep } from "./repo";
@@ -18,6 +18,19 @@ export type RecoveredApprovalDependencies = Partial<RuntimeApprovalReplyDependen
 function resolvedRequestId(payload: unknown): string | null {
   const requestId = (payload as { requestId?: unknown } | null | undefined)?.requestId;
   return typeof requestId === "string" ? requestId : null;
+}
+
+/** Keep policy-owned requests in the durable log while hiding them from pending UI. */
+export function markPolicyAnsweredApprovals(
+  events: readonly HarnessInterimEvent[],
+  policyAnswered: ReadonlySet<string>,
+): readonly HarnessInterimEvent[] {
+  return events.map((event) => {
+    if (event.eventType !== "approval.requested") return event;
+    const requestId = (event.payload as { id?: unknown } | null | undefined)?.id;
+    if (typeof requestId !== "string" || !policyAnswered.has(requestId) || !event.payload || typeof event.payload !== "object") return event;
+    return { ...event, payload: { ...event.payload, answered_by: "safe-operations" } };
+  });
 }
 
 /** After a restart the live policy observer is gone, so the parked run's
@@ -32,20 +45,25 @@ export async function answerRecoveredApprovals(
     readonly expectedSandbox: ExpectedSandboxBinding | null;
     readonly events: readonly HarnessInterimEvent[];
     readonly permissionMode: Extract<PermissionMode, "read-only" | "safe-operations">;
+    readonly signal: AbortSignal;
+    /** Existing run-cancel and reconcile-claim checks, evaluated immediately before a reply. */
+    readonly canAnswer: () => boolean | Promise<boolean>;
   },
   approvals: RecoveredApprovalDependencies = {},
-): Promise<void> {
+): Promise<ReadonlySet<string>> {
   const resolved = new Set(
     input.events
       .filter((event) => event.eventType === "approval.resolved")
       .map((event) => resolvedRequestId(event.payload)),
   );
   const answered = new Set<string>();
+  const policyAnswered = new Set<string>();
   for (const event of input.events) {
     if (event.eventType !== "approval.requested") continue;
     const request = recordedApprovalRequest(event.payload, input.sessionId);
     if (!request || resolved.has(request.id)) continue;
     try {
+      if (input.signal.aborted || !(await input.canAnswer())) return policyAnswered;
       if (input.permissionMode === "safe-operations") {
         const allowed = await answerSafeOpsRequest(
           {
@@ -53,12 +71,14 @@ export async function answerRecoveredApprovals(
             threadId: input.threadId,
             sessionId: input.sessionId,
             request,
-            signal: new AbortController().signal,
+            signal: input.signal,
             expectedSandbox: input.expectedSandbox,
+            canReply: input.canAnswer,
           },
           answered,
           (reply) => replyToRuntimeApproval(reply, approvals),
         );
+        if (allowed) policyAnswered.add(request.id);
         if (allowed && !allowed.alreadyAnswered) {
           const step = await appendStep(input.runId, {
             kind: allowed.step.kind,
@@ -76,11 +96,12 @@ export async function answerRecoveredApprovals(
           threadId: input.threadId,
           sessionId: input.sessionId,
           request,
-          signal: new AbortController().signal,
+          signal: input.signal,
           expectedSandbox: input.expectedSandbox,
         },
         (reply) => replyToRuntimeApproval(reply, approvals),
       );
+      if (refused) policyAnswered.add(request.id);
       if (!refused || refused.alreadyAnswered) continue;
       const step = await appendStep(input.runId, {
         kind: refused.step.kind,
@@ -96,4 +117,5 @@ export async function answerRecoveredApprovals(
       );
     }
   }
+  return policyAnswered;
 }

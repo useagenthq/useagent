@@ -6,15 +6,20 @@ description: Ask before commands that can change important system state.
 # Safe operations
 
 Choose **Safe operations** from a run's Permissions menu to let ordinary work
-continue while important system commands wait for a member. The control plane
-automatically accepts file reads and plain shell commands that do not match the
-rules below. It records each automatic acceptance in the run log.
+continue while listed commands and every edit ask. Other commands run without
+asking. The control plane automatically accepts file reads and plain shell
+commands that it fully understands and that do not match the rules below. It
+records each automatic acceptance in the run log.
 
 Everything uncertain remains pending for a member. This includes matching or
 unreadable commands, JSON and other non-plain command details, details cut at
 the runtime limit, interpreter and task-runner execution, SSH sessions and
 remote commands, every awk-family program, unknown request kinds, and
-every file change. File-change prompts are free-form and cannot reliably
+every file change. Command substitution, parameter and brace expansion,
+assignments, `eval`, shell functions, aliases, here-input, line continuations,
+command launchers, rebinding builtins, `xargs`, `env -S`, Git execution hooks,
+and sed scripts also remain pending.
+File-change prompts are free-form and cannot reliably
 name every path or change kind, so they are never accepted automatically. A
 label such as `Bash: ` or `Run command: ` is removed and the remainder is
 classified too. **Always allow** is not offered for Safe operations runs because
@@ -35,15 +40,17 @@ The source of truth is `backend/src/engines/safe-ops.ts`; its test checks every
 rule below so this page cannot silently drift.
 
 Limits: the matcher reads shell syntax only. Commands built at run time from
-variables remain pending when the executable cannot be read. Interpreters that
+variables remain pending in every command word. Interpreters that
 run code or script files, including code supplied through standard input, remain
 pending. Every invocation of a known package manager or task runner remains
-pending too, except a lone metadata flag such as `--version` or `--help`, because
+pending too, except a lone metadata flag that exits for that program, because
 the control plane does not inspect its effects. Every `awk`, `gawk`, `mawk`, or
 `nawk` program remains pending for the
 same reason, including programs loaded with `-f` or `--file`. Plain `cp` and
 `mv` commands do not remain pending unless they touch a credential path.
-Workspace-saved extension rules are a later step.
+Workspace-saved extension rules are a later step. Fully understood commands
+outside the built-in list still run without asking, including `git push
+--force`, `aws s3 rm`, `rsync --delete`, and SQLite `DROP` commands.
 
 | Rule | Category | Programs or syntax | What it matches |
 | --- | --- | --- | --- |

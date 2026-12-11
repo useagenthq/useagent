@@ -446,6 +446,7 @@ export const Conversation = memo(function Conversation({
   questionError,
   onAnswerQuestion,
   pendingApproval,
+  approvalSessionGrantAllowed = true,
   answeringApproval,
   approvalError,
   onAnswerApproval,
@@ -502,6 +503,8 @@ export const Conversation = memo(function Conversation({
   /** A native provider permission request blocks the active T3 turn until the
    * user chooses one of T3's four approval decisions. */
   pendingApproval?: PendingApproval | null;
+  /** Whether the run that owns the approval permits a provider-session grant. */
+  approvalSessionGrantAllowed?: boolean;
   answeringApproval?: boolean;
   approvalError?: string | null;
   onAnswerApproval?: (decision: ApprovalDecision) => void | Promise<void>;
@@ -740,7 +743,7 @@ export const Conversation = memo(function Conversation({
               request={pendingApproval}
               submitting={answeringApproval === true}
               error={approvalError ?? null}
-              sessionGrantAllowed={turns.at(-1)?.run.permission_mode !== "safe-operations"}
+              sessionGrantAllowed={approvalSessionGrantAllowed}
               onRespond={onAnswerApproval}
             />
           )}

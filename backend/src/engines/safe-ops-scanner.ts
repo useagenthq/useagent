@@ -6,6 +6,10 @@ export interface ParsedCommand {
   readonly text: string;
   readonly words: readonly string[];
   readonly unsafeWords: readonly boolean[];
+  /** True when the original word contains dollar or brace expansion syntax. */
+  readonly expansionWords: readonly boolean[];
+  /** True only when the word contains no quote, escape, expansion, or glob syntax. */
+  readonly plainWords: readonly boolean[];
   readonly operatorWords: readonly boolean[];
   readonly separatorBefore: string | null;
 }
@@ -14,8 +18,11 @@ export interface ScanResult {
   readonly commands: readonly ParsedCommand[];
   readonly nested: readonly string[];
   readonly malformed: boolean;
+  /** Shell syntax this bounded scanner deliberately does not model. */
+  readonly unsupported: boolean;
 }
 
+const RAW_UNSUPPORTED_SYNTAX = /(?:\$\(|`|\\\r?\n)/;
 function hasBraceExpansion(value: string): boolean {
   let braceDepth = 0;
   let hasTopLevelSeparator = false;
@@ -80,10 +87,14 @@ export function scanSafeOpsCommand(command: string): ScanResult {
   const nested: string[] = [];
   let words: string[] = [];
   let unsafeWords: boolean[] = [];
+  let expansionWords: boolean[] = [];
+  let plainWords: boolean[] = [];
   let operatorWords: boolean[] = [];
   let word = "";
   let wordStarted = false;
   let wordHasUnsafeExpansion = false;
+  let wordHasExpansion = false;
+  let wordHasSyntax = false;
   let wordTruncatedAtNul = false;
   let unquotedWord = "";
   let start = 0;
@@ -91,13 +102,17 @@ export function scanSafeOpsCommand(command: string): ScanResult {
   let quote: "'" | '"' | null = null;
   let escaped = false;
   let malformed = false;
+  let unsupported = RAW_UNSUPPORTED_SYNTAX.test(command);
   let caseMode = false;
 
   const finishWord = () => {
     if (wordStarted) {
       const isTestDelimiter = ["[", "[[", "]", "]]"].includes(word);
+      const braceExpansion = hasBraceExpansion(unquotedWord);
       words.push(word);
-      unsafeWords.push((wordHasUnsafeExpansion && !isTestDelimiter) || hasBraceExpansion(unquotedWord));
+      unsafeWords.push((wordHasUnsafeExpansion && !isTestDelimiter) || braceExpansion);
+      expansionWords.push((wordHasExpansion && !isTestDelimiter) || braceExpansion);
+      plainWords.push(!wordHasSyntax && !wordHasUnsafeExpansion && !braceExpansion);
       operatorWords.push(false);
       if (word === "case") caseMode = true;
       else if (word === "esac") caseMode = false;
@@ -105,14 +120,18 @@ export function scanSafeOpsCommand(command: string): ScanResult {
     word = "";
     wordStarted = false;
     wordHasUnsafeExpansion = false;
+    wordHasExpansion = false;
+    wordHasSyntax = false;
     wordTruncatedAtNul = false;
     unquotedWord = "";
   };
   const finishCommand = (end: number, separator: string | null) => {
     finishWord();
-    if (words.length) commands.push({ text: command.slice(start, end).trim(), words, unsafeWords, operatorWords, separatorBefore });
+    if (words.length) commands.push({ text: command.slice(start, end).trim(), words, unsafeWords, expansionWords, plainWords, operatorWords, separatorBefore });
     words = [];
     unsafeWords = [];
+    expansionWords = [];
+    plainWords = [];
     operatorWords = [];
     start = end + (separator?.length ?? 0);
     separatorBefore = separator;
@@ -122,11 +141,14 @@ export function scanSafeOpsCommand(command: string): ScanResult {
       word = "";
       wordStarted = false;
       wordHasUnsafeExpansion = false;
+      wordHasExpansion = false;
+      wordHasSyntax = false;
       wordTruncatedAtNul = false;
       unquotedWord = "";
     } else finishWord();
     words.push(operator);
     unsafeWords.push(false);
+    expansionWords.push(false);
     operatorWords.push(true);
   };
   const takeNested = (at: number, close: ")" | "`"): number => {
@@ -152,22 +174,27 @@ export function scanSafeOpsCommand(command: string): ScanResult {
 
   for (let index = 0; index < command.length; index += 1) {
     const char = command[index]!;
-    if (escaped) { if (!wordTruncatedAtNul) word += char; wordStarted = true; escaped = false; continue; }
+    if (escaped) { if (!wordTruncatedAtNul) word += char; wordStarted = true; wordHasSyntax = true; escaped = false; continue; }
     if (char === "\\" && quote !== "'") {
-      if (command[index + 1] === "\n") { index += 1; continue; }
+      if (command[index + 1] === "\n") { unsupported = true; index += 1; continue; }
       escaped = true;
       wordStarted = true;
+      wordHasSyntax = true;
       continue;
     }
     if (quote) {
       if (char === quote) quote = null;
       else if (quote === '"' && char === "$" && command[index + 1] === "(") {
+        unsupported = true;
         wordHasUnsafeExpansion = true;
+        wordHasExpansion = true;
         index = takeNested(index + 2, ")");
       } else if (quote === '"' && char === "$") {
         wordHasUnsafeExpansion = true;
+        wordHasExpansion = true;
         word += char;
       } else if (quote === '"' && char === "`") {
+        unsupported = true;
         wordHasUnsafeExpansion = true;
         index = takeNested(index + 1, "`");
       } else if (!wordTruncatedAtNul) word += char;
@@ -176,6 +203,8 @@ export function scanSafeOpsCommand(command: string): ScanResult {
     }
     if (char === "$" && command[index + 1] === "'") {
       wordStarted = true;
+      wordHasSyntax = true;
+      wordHasExpansion = true;
       index += 2;
       for (; index < command.length && command[index] !== "'"; index += 1) {
         if (command[index] !== "\\") {
@@ -194,16 +223,21 @@ export function scanSafeOpsCommand(command: string): ScanResult {
       if (command[index] !== "'") malformed = true;
       continue;
     }
-    if (char === "$" && command[index + 1] === '"') { quote = '"'; wordStarted = true; index += 1; continue; }
-    if (char === "'" || char === '"') { quote = char; wordStarted = true; continue; }
+    if (char === "$" && command[index + 1] === '"') {
+      quote = '"'; wordStarted = true; wordHasSyntax = true; wordHasExpansion = true; index += 1; continue;
+    }
+    if (char === "'" || char === '"') { quote = char; wordStarted = true; wordHasSyntax = true; continue; }
     if (char === "$" && command[index + 1] === "(") {
+      unsupported = true;
       wordHasUnsafeExpansion = true;
+      wordHasExpansion = true;
       index = takeNested(index + 2, ")");
       wordStarted = true;
       continue;
     }
-    if (char === "$") wordHasUnsafeExpansion = true;
+    if (char === "$") { wordHasUnsafeExpansion = true; wordHasExpansion = true; wordHasSyntax = true; }
     if (char === "`") {
+      unsupported = true;
       wordHasUnsafeExpansion = true;
       index = takeNested(index + 1, "`");
       wordStarted = true;
@@ -214,19 +248,26 @@ export function scanSafeOpsCommand(command: string): ScanResult {
       /^[A-Za-z_][A-Za-z0-9_]*$/.test(functionName ?? "")) {
       let functionBodyAt = index + 2;
       while (/\s/.test(command[functionBodyAt] ?? "")) functionBodyAt += 1;
-      if (command[functionBodyAt] === "{") {
+      if (command[functionBodyAt] === "{" || command[functionBodyAt] === "(") {
+        unsupported = true;
         words = [];
         unsafeWords = [];
+        expansionWords = [];
+        plainWords = [];
         operatorWords = [];
         word = "";
         wordStarted = false;
         wordHasUnsafeExpansion = false;
+        wordHasExpansion = false;
+        wordHasSyntax = false;
         wordTruncatedAtNul = false;
         unquotedWord = "";
         index += 1;
         continue;
       }
     }
+    if (char === "#" && !wordStarted) unsupported = true;
+    if ((char === "<" || char === ">") && command[index + 1] === "(") unsupported = true;
     if (char === "(") { index = takeNested(index + 1, ")"); continue; }
     if (char === ")") {
       if (caseMode) finishCommand(index, ")");
@@ -250,6 +291,7 @@ export function scanSafeOpsCommand(command: string): ScanResult {
       index += 1;
       continue;
     }
+    if (pair === "<<") unsupported = true;
     if (["<<", ">>", ">|", "&>", ">&"].includes(pair)) {
       finishRedirect(pair);
       index += 1;
@@ -263,9 +305,9 @@ export function scanSafeOpsCommand(command: string): ScanResult {
     if (!wordTruncatedAtNul) word += char;
     wordStarted = true;
     unquotedWord += char;
-    if (char === "*" || char === "?" || char === "[") wordHasUnsafeExpansion = true;
+    if (char === "*" || char === "?" || char === "[") { wordHasUnsafeExpansion = true; wordHasSyntax = true; }
   }
   if (quote || escaped) malformed = true;
   finishCommand(command.length, null);
-  return { commands, nested, malformed };
+  return { commands, nested, malformed, unsupported };
 }

@@ -86,7 +86,7 @@ function approvalTurn(sequence: number) {
   }, threadId));
 }
 
-function approvalProjector(settleAfter = 2): TurnProjector {
+function approvalProjector(settleAfter = 2, policyAnswers?: boolean[], records?: unknown[]): TurnProjector {
   let applies = 0;
   return {
     publishedText: "done",
@@ -95,7 +95,13 @@ function approvalProjector(settleAfter = 2): TurnProjector {
     steps: () => new Map(),
     apply: async (snapshot, observe) => {
       applies += 1;
-      for (const activity of snapshot.thread.activities) await observe?.(activity);
+      for (const activity of snapshot.thread.activities) {
+        const observation = await observe?.(activity);
+        if (observation?.policyAnswered) records?.push({ ...activity, answered_by: "safe-operations" });
+        const answered = await observation?.afterRecord?.();
+        if (observation?.policyAnswered && answered === false) records?.push(activity);
+        policyAnswers?.push(observation?.policyAnswered === true && answered !== false);
+      }
       return { settled: applies >= settleAfter, error: null, toolInFlight: false, delta: null };
     },
   };
@@ -220,10 +226,6 @@ describe("T3 run adapter gate", () => {
     expect(reloadSource).not.toContain("/config");
     expect(reloadSource).not.toContain("global/dispose");
     expect(source).toContain("? { runtimeMode, createdAt, ...controlMetadata }");
-    // Native activity projection lives with the turn projector the adapter drives.
-    const projectorSource = readFileSync(new URL("./turn-projector.ts", import.meta.url), "utf8");
-    expect(projectorSource).toContain("activityStep(recordedRuntimeActivity(activity, redact), threadId, engine)");
-    expect(projectorSource).toContain("ctx.publishDelta?.(projection.delta)");
     // The observer feeds the watchdog every activity and, for a read-only run, answers its write requests.
     expect(waitSource).toContain("projector.apply(snapshot, observe)");
     expect(waitSource).toContain("watchdog.observeActivity(activity);");
@@ -1014,6 +1016,8 @@ describe("T3 run adapter gate", () => {
     const replies: string[] = [];
     const retryDelays: number[] = [];
     const steps: Array<{ kind: string; label: string; chip?: string | null }> = [];
+    const policyAnswers: boolean[] = [];
+    const records: unknown[] = [];
     const logged = spyOn(console, "error").mockImplementation(() => {});
     try {
       const { follow } = scriptedFollow([approvalTurn(11)]);
@@ -1030,6 +1034,7 @@ describe("T3 run adapter gate", () => {
           followRuntimeThread: follow,
           readThreadSnapshot: noRead,
           guardForeignRuns: noGuard,
+          safeOpsCanAnswer: async () => true,
           replyToRuntimeApproval: async () => {
             replies.push("reply");
             if (replies.length === 1) throw new RuntimeApprovalError("approval_reply_failed", 503, "try again");
@@ -1038,11 +1043,13 @@ describe("T3 run adapter gate", () => {
           safeOpsRetryDelay: async (delayMs) => { retryDelays.push(delayMs); },
         },
         null,
-        approvalProjector(1),
+        approvalProjector(1, policyAnswers, records),
       )).resolves.toBe("done");
       expect(replies).toHaveLength(2);
       expect(retryDelays).toEqual([1_000]);
       expect(steps).toEqual([{ label: "Allowed by Safe operations: run a command", chip: "safe-operations", kind: "task" }]);
+      expect(policyAnswers).toEqual([true]);
+      expect(JSON.stringify(records)).toContain("git status");
       expect(logged).toHaveBeenCalledTimes(1);
     } finally {
       logged.mockRestore();
@@ -1051,6 +1058,7 @@ describe("T3 run adapter gate", () => {
 
   test("Safe operations stops after three timed retries and leaves the request pending", async () => {
     const retryDelays: number[] = [];
+    const policyAnswers: boolean[] = [];
     let replies = 0;
     const logged = spyOn(console, "error").mockImplementation(() => {});
     try {
@@ -1065,6 +1073,7 @@ describe("T3 run adapter gate", () => {
           followRuntimeThread: follow,
           readThreadSnapshot: noRead,
           guardForeignRuns: noGuard,
+          safeOpsCanAnswer: async () => true,
           replyToRuntimeApproval: async () => {
             replies += 1;
             throw new RuntimeApprovalError("approval_reply_failed", 503, "try again");
@@ -1072,15 +1081,44 @@ describe("T3 run adapter gate", () => {
           safeOpsRetryDelay: async (delayMs) => { retryDelays.push(delayMs); },
         },
         null,
-        approvalProjector(1),
+        approvalProjector(1, policyAnswers),
       )).resolves.toBe("done");
       expect(replies).toBe(4);
       expect(retryDelays).toEqual([1_000, 2_000, 4_000]);
+      expect(policyAnswers).toEqual([false]);
       expect(logged).toHaveBeenCalledTimes(4);
       expect(String(logged.mock.calls.at(-1)?.[0])).toContain("leaving it pending for a member");
     } finally {
       logged.mockRestore();
     }
+  });
+
+  test.each(["settled", "stopped"])("a %s run sends no in-flight Safe operations accept", async (state) => {
+    const controller = new AbortController();
+    if (state === "stopped") controller.abort(new Error("Stopped by user"));
+    let replies = 0;
+    const { follow } = scriptedFollow([approvalTurn(11)]);
+
+    const run = waitForRuntimeTurn(
+      turnContext(`run-safe-${state}`, { permissionMode: "safe-operations", signal: controller.signal }),
+      {} as SandboxHandle,
+      new Map(),
+      runtimeThreadView(v2Turn({ sequence: 10, runId: "turn-prior", status: "completed", text: "old" })),
+      createSecretRedactor([]),
+      {
+        followRuntimeThread: follow,
+        readThreadSnapshot: noRead,
+        guardForeignRuns: noGuard,
+        safeOpsCanAnswer: async () => false,
+        replyToRuntimeApproval: async () => { replies += 1; return { alreadyAnswered: false }; },
+      },
+      null,
+      approvalProjector(1),
+    );
+
+    if (state === "stopped") await expect(run).rejects.toThrow("Stopped by user");
+    else await expect(run).resolves.toBe("done");
+    expect(replies).toBe(0);
   });
 
   test("a Safe operations retry wait stops with the turn signal", async () => {
@@ -1102,6 +1140,7 @@ describe("T3 run adapter gate", () => {
           followRuntimeThread: follow,
           readThreadSnapshot: noRead,
           guardForeignRuns: noGuard,
+          safeOpsCanAnswer: async () => true,
           replyToRuntimeApproval: async () => {
             throw new RuntimeApprovalError("approval_reply_failed", 503, "try again");
           },
@@ -1133,6 +1172,7 @@ describe("T3 run adapter gate", () => {
           followRuntimeThread: follow,
           readThreadSnapshot: noRead,
           guardForeignRuns: noGuard,
+          safeOpsCanAnswer: async () => true,
           replyToRuntimeApproval: async () => {
             replies += 1;
             throw new RuntimeApprovalError("approval_not_pending", 409, "member answered first");

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { matchSafeOps, SAFE_OPS_RULES, type SafeOpsRule } from "./safe-ops";
+import { commandIsFullyUnderstood } from "./safe-ops-understanding";
 import { scanSafeOpsCommand } from "./safe-ops-scanner";
 
 const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
@@ -107,6 +108,46 @@ const destructiveCases = [
 ] as const;
 
 describe("matchSafeOps", () => {
+  test.each([
+    [`eval "$(printf 'rm -rf /srv/old')"`, null],
+    [`bash -c "r$(printf m) -rf build"`, null],
+    [String.raw`env -S 'rm\_-rf\_build'`, null],
+    [String.raw`exec env -S 'rm\_-rf\_build'`, null],
+    [String.raw`time env -S 'rm\_-rf\_build'`, null],
+    [String.raw`nice -n 1 env -S 'rm\_-rf\_build'`, null],
+    [String.raw`nohup env -S 'rm\_-rf\_build'`, null],
+    [String.raw`timeout 5 env -S 'rm\_-rf\_build'`, null],
+    [String.raw`env --split-string='rm\_-rf\_build'`, null],
+    [String.raw`exec env --split-string='rm\_-rf\_build'`, null],
+    [String.raw`time env --split-string='rm\_-rf\_build'`, null],
+    [String.raw`nice -n 1 env --split-string='rm\_-rf\_build'`, null],
+    [String.raw`nohup env --split-string='rm\_-rf\_build'`, null],
+    [String.raw`timeout 5 env --split-string='rm\_-rf\_build'`, null],
+    [`printf '%s\n' --hard | xargs git reset`, null],
+    [`f() { git "$@"; }; f reset --hard`, null],
+    [`alias g=git; g reset --hard`, null],
+    ["printf ready # keep reading \\\ngit status", null],
+    ["cat <<'EOF'\n'\nEOF", "delete.unreadable"],
+  ] as const)("fails closed for unsupported shell syntax %s", (command, expectedRule) => {
+    expect(commandIsFullyUnderstood(command)).toBe(false);
+    expect(matchSafeOps(command)?.rule.id ?? null).toBe(expectedRule);
+  });
+
+  test.each([
+    `sh -c "eval 'git status'"`,
+    `sudo sh -c 'alias g=git; g reset --hard'`,
+  ])("fails closed for unsupported shell syntax through wrappers: %s", (command) => {
+    expect(commandIsFullyUnderstood(command)).toBe(false);
+    expect(matchSafeOps(command)?.rule.id ?? null).toBeNull();
+  });
+
+  test.each([
+    `printf 'import shutil; shutil.rmtree("/srv/old")\n' | python3 -v`,
+    "python3 -v < cleanup.py",
+  ])("keeps Python verbose mode pending: %s", (command) => {
+    expect(matchSafeOps(command)?.rule.id).toBe("execute.interpreter");
+  });
+
   test.each([
     "{ rm -rf /srv/old; }",
     "if true; then rm -rf /srv/old; fi",
@@ -283,12 +324,28 @@ describe("matchSafeOps", () => {
     expect(matchSafeOps("npm --version")).toBeNull();
   });
 
-  test("does not classify a sole interpreter or task-runner version or help flag as execution", () => {
-    for (const program of ["python3", "python3.11", "pypy3", "node", "nodejs", "npm", "cargo", "gradlew"]) {
-      for (const flag of ["--version", "-V", "-v", "--help", "-h"]) {
-        expect(matchSafeOps(`${program} ${flag}`)).toBeNull();
-      }
-    }
+  test.each([
+    ["python3 --version", null],
+    ["python3 -V", null],
+    ["python3 --help", null],
+    ["python3 -h", null],
+    ["python3 -v", "execute.interpreter"],
+    ["python3.11 -v", "execute.interpreter"],
+    ["pypy3 -v", "execute.interpreter"],
+    ["node -v", null],
+    ["node -V", "execute.interpreter"],
+    ["nodejs -v", null],
+    ["perl -V", null],
+    ["ruby -v", null],
+    ["php -v", null],
+    ["deno -V", null],
+    ["npm --version", null],
+    ["cargo -V", null],
+    ["gradlew --help", null],
+    ["just -v", "execute.task-runner"],
+    ["rake -v", "execute.task-runner"],
+  ] as const)("uses per-program metadata flags for %s", (command, expectedRule) => {
+    expect(matchSafeOps(command)?.rule.id ?? null).toBe(expectedRule);
   });
 
   test.each([

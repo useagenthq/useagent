@@ -53,7 +53,8 @@ import {
   parseExpectedSandboxBinding,
   type ExpectedSandboxBinding,
 } from "../sandboxes/expected-binding";
-import { answerRecoveredApprovals, type RecoveredApprovalDependencies } from "./recovered-approvals";
+import { answerRecoveredApprovals, markPolicyAnsweredApprovals, type RecoveredApprovalDependencies } from "./recovered-approvals";
+import { canAnswerRecoveredApproval } from "./recovered-approval-ownership";
 import {
   COMPACT_TIMED_OUT_WAITING_SUMMARY,
   compactRecoveryDeadlineMs,
@@ -64,7 +65,6 @@ export const INCOMPATIBLE_PROVIDER_SESSION_SUMMARY =
 
 export const UNRECOVERABLE_SUMMARY =
   "Interrupted - this run could not be recovered after the backend restarted. Reply to continue in this thread.";
-
 // ---------------------------------------------------------------------------
 // Restart recovery of the durable command lane (north star Phase 3 "Restart
 // recovery" + Crash Recovery Matrix). On boot the in-memory workers are gone,
@@ -581,20 +581,42 @@ export async function runDueReconciles(
       continue;
     }
     eventsRecovered += recovered;
-    // The old process's observer that answered control-plane permission policy
-    // requests is gone.
+    // The event is durable before the old process's permission-policy observer is replaced.
     if ((run.permissionMode === "read-only" || run.permissionMode === "safe-operations") && binding && recoveredEvents?.length) {
-      await answerRecoveredApprovals(
-        {
-          runId: run.id,
-          threadId: run.threadId,
-          sessionId: binding.nativeSessionId,
-          expectedSandbox,
-          events: recoveredEvents,
-          permissionMode: run.permissionMode,
-        },
-        approvals,
-      );
+      const recoveryAnswerDeadline = new AbortController();
+      const recoveryAnswerTimer = setTimeout(() => recoveryAnswerDeadline.abort(), RECONCILE_BUDGET_MS);
+      recoveryAnswerTimer.unref?.();
+      try {
+        // The claim/cancel re-check is immediately before the network reply because runtime I/O cannot run in a DB transaction.
+        const policyAnswered = await answerRecoveredApprovals(
+          {
+            runId: run.id,
+            threadId: run.threadId,
+            sessionId: binding.nativeSessionId,
+            expectedSandbox,
+            events: recoveredEvents,
+            permissionMode: run.permissionMode,
+            signal: recoveryAnswerDeadline.signal,
+            canAnswer: () => canAnswerRecoveredApproval({
+              orgId: run.orgId,
+              runId: entry.runId,
+              leaseUntil: entry.leaseUntil,
+            }, recoveryAnswerDeadline),
+          },
+          approvals,
+        );
+        if (run.permissionMode === "safe-operations" && policyAnswered.size > 0) {
+          await ingestReconciliationEvents(
+            entry,
+            redact,
+            markPolicyAnsweredApprovals(recoveredEvents, policyAnswered),
+            true,
+            claimFence(entry),
+          );
+        }
+      } finally {
+        clearTimeout(recoveryAnswerTimer);
+      }
     }
     if (result.status === "failed") {
       const durable = await finalizeOwned(entry, "failed", result.summary);

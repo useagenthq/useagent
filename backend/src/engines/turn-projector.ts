@@ -22,9 +22,16 @@ export interface AppliedSnapshot {
   readonly delta: string | null;
 }
 
+export interface RuntimeActivityObservation {
+  /** Mark the durable request so clients know a control-plane policy owns its answer. */
+  readonly policyAnswered?: boolean;
+  /** Work that must run only after the activity is durably recorded. */
+  readonly afterRecord?: () => boolean | void | Promise<boolean | void>;
+}
+
 export interface TurnProjector {
-  /** `observe` sees each newly recorded activity revision before it is projected; it may answer it (awaited). */
-  apply(snapshot: RuntimeThreadSnapshot, observe?: (activity: RuntimeActivity) => void | Promise<void>): Promise<AppliedSnapshot>;
+  /** `observe` sees each new revision before publication and may suppress or follow its durable record. */
+  apply(snapshot: RuntimeThreadSnapshot, observe?: (activity: RuntimeActivity) => RuntimeActivityObservation | void | Promise<RuntimeActivityObservation | void>): Promise<AppliedSnapshot>;
   /** Activity revisions applied so far, or handed in as already seen. */
   seen(): ReadonlyMap<string, string>;
   /** The step each activity key was recorded under, so a later revision updates it instead of adding another. */
@@ -103,11 +110,16 @@ export function createTurnProjector(input: {
         if (revisions.get(activity.id) === revision) continue;
         revisions.set(activity.id, revision);
         if (!input.seen.has(activity.id) && priorUsage.has(runtimeUsageSignature(activity) ?? "")) continue;
+        const observation = await observe?.(activity);
+        const providerEvent = runtimeActivityProviderEvent(ctx, threadId, activity, redact);
+        const markedEvent = observation?.policyAnswered && providerEvent.payload && typeof providerEvent.payload === "object"
+          ? { ...providerEvent, payload: { ...providerEvent.payload, answered_by: "safe-operations" } }
+          : providerEvent;
         try {
           // Fenced by the settlement seal: once the run is settled (whichever
           // path settled it), a capture still in flight writes nothing, so the
           // charge stays what was persisted before settlement.
-          await recordProviderEvent(runtimeActivityProviderEvent(ctx, threadId, activity, redact), {
+          await recordProviderEvent(markedEvent, {
             critical: activity.kind === "user-input.requested" || activity.kind === "approval.requested",
             fence: runSettlementFence(ctx.runId),
           });
@@ -118,7 +130,17 @@ export function createTurnProjector(input: {
           console.info(`[turn-projector] run ${ctx.runId} is settled; projection stopped`);
           break;
         }
-        await observe?.(activity);
+        const answered = await observation?.afterRecord?.();
+        if (observation?.policyAnswered && answered === false) {
+          try {
+            await recordProviderEvent(providerEvent, { critical: true, fence: runSettlementFence(ctx.runId) });
+          } catch (error) {
+            if (!(error instanceof CaptureFenceError)) throw error;
+            revisions.delete(activity.id);
+            sealed = true;
+            break;
+          }
+        }
         if (!shouldProjectRuntimeActivity(activity, snapshot.thread.activities)) continue;
         const step = redact.unknown(activityStep(recordedRuntimeActivity(activity, redact), threadId, engine));
         const key = runtimeActivityStepKey(activity);

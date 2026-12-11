@@ -17,6 +17,118 @@ const request = (
 describe("Safe operations approval policy", () => {
   test("accepts a harmless command", () => {
     expect(safeOpsApprovalDecision(request("1", "command", "git status"))).toBe("accept");
+    expect(safeOpsApprovalDecision(request("2", "command", "pwd"))).toBe("accept");
+    expect(safeOpsApprovalDecision(request("3", "command", "ls"))).toBe("accept");
+    expect(safeOpsApprovalDecision(request("4", "command", "cat file"))).toBe("accept");
+    expect(safeOpsApprovalDecision(request("5", "command", "echo hi"))).toBe("accept");
+  });
+
+  test.each([
+    "ls .",
+    "grep -rn foo .",
+    "git add .",
+    "find . -name x",
+    "cd . && ls",
+    "git diff -- source",
+    "echo eval",
+    "git log --grep=eval",
+    "git commit -m 'fix alias'",
+    "echo a#b",
+    "ls *.txt",
+    "sed --version",
+  ])("accepts a fully understood plain command without a listed operation: %s", (detail) => {
+    expect(safeOpsApprovalDecision(request("plain", "command", detail))).toBe("accept");
+  });
+
+  test.each([
+    "F=--hard; git reset $F",
+    "git ${CMD:-reset} --hard",
+    "X='reset --hard'; git $X",
+    'set -- --hard; git reset "$@"',
+    "git reset --{hard,}",
+    "watch rm -rf build",
+    "flock /tmp/l rm -rf build",
+    "script -qc 'rm -rf build' /dev/null",
+    "tcsh -c 'rm -rf build'",
+    "toybox rm -rf build",
+    "gdb -batch -ex 'shell rm -rf build'",
+    "git -c core.pager='rm -rf build' log",
+    "git -c core.fsmonitor='rm -rf build' status",
+    "git rebase --exec 'rm -rf build' HEAD~1",
+    "git bisect run rm -rf build",
+    "git submodule foreach 'rm -rf build'",
+    "git --attr-source HEAD reset --hard",
+    "sed 's/a/rm -rf build/e' file",
+    "sed -n '1e rm -rf build' file",
+    "sed 'w /etc/passwd' file",
+    "GIT_PAGER='rm -rf build' git log",
+    "BASH_ENV=./cleanup.sh bash -c ls",
+    "LD_PRELOAD=./evil.so ls",
+    "PATH=/tmp ls",
+    "export PROMPT_COMMAND='rm -rf build'",
+    "env FOO=1 ls",
+    "hash -p /bin/rm ls; ls -rf build",
+    "trap 'rm -rf build' EXIT",
+    "trap 'rm -rf build' EXIT; ls",
+    "enable -f x.so y",
+    "fc -s",
+  ])("leaves code injection, rebinding, and deferred execution pending: %s", (detail) => {
+    expect(safeOpsApprovalDecision(request("pending", "command", detail))).toBeNull();
+  });
+
+  test.each([
+    `eval "$(printf 'rm -rf /srv/old')"`,
+    `bash -c "r$(printf m) -rf build"`,
+    String.raw`env -S 'rm\_-rf\_build'`,
+    String.raw`exec env -S 'rm\_-rf\_build'`,
+    String.raw`time env -S 'rm\_-rf\_build'`,
+    String.raw`nice -n 1 env -S 'rm\_-rf\_build'`,
+    String.raw`nohup env -S 'rm\_-rf\_build'`,
+    String.raw`timeout 5 env -S 'rm\_-rf\_build'`,
+    String.raw`env --split-string='rm\_-rf\_build'`,
+    String.raw`exec env --split-string='rm\_-rf\_build'`,
+    String.raw`time env --split-string='rm\_-rf\_build'`,
+    String.raw`nice -n 1 env --split-string='rm\_-rf\_build'`,
+    String.raw`nohup env --split-string='rm\_-rf\_build'`,
+    String.raw`timeout 5 env --split-string='rm\_-rf\_build'`,
+    `printf '%s\n' --hard | xargs git reset`,
+    `printf '%s\n' --hard | x'args' git reset`,
+    String.raw`printf '%s\n' --hard | $'x\x61rgs' git reset`,
+    String.raw`e'nv' -S 'rm\_-rf\_build'`,
+    `ali'as' g=git; g reset --hard`,
+    String.raw`env -u FOO -S 'rm\_-rf\_build'`,
+    String.raw`env -C /tmp -S 'rm\_-rf\_build'`,
+    String.raw`env -i FOO=1 -S 'x'`,
+    `f() { git "$@"; }; f reset --hard`,
+    `function f { git "$@"; }; f reset --hard`,
+    `f() ( git "$@" ); f reset --hard`,
+    `alias g=git; g reset --hard`,
+    "ls # '\ngit reset --hard # '",
+    String.raw`bash -c $'ls # \x27\ngit reset --hard # \x27'`,
+    "(cat <<EOF\n'\nEOF\ngit reset --hard\necho \"'\" # \"\n)",
+    String.raw`bash -c $'(cat <<EOF\n\x27\nEOF\ngit reset --hard\necho "\x27" # "\n)'`,
+    String.raw`find . -exec git reset --hard \;`,
+    `parallel git reset ::: --hard`,
+    `just -v`,
+    `rake -v`,
+    "printf ready # keep reading \\\ngit status",
+    "cat <<'EOF'\n'\nEOF",
+  ])("leaves shell syntax the matcher cannot fully model pending: %s", (detail) => {
+    expect(safeOpsApprovalDecision(request("1", "command", detail))).toBeNull();
+  });
+
+  test.each([
+    `sh -c "eval 'git status'"`,
+    `sudo sh -c 'alias g=git; g reset --hard'`,
+  ])("leaves unsupported syntax pending through shell and sudo wrappers: %s", (detail) => {
+    expect(safeOpsApprovalDecision(request("1", "command", detail))).toBeNull();
+  });
+
+  test.each([
+    `printf 'import shutil; shutil.rmtree("/srv/old")\n' | python3 -v`,
+    "python3 -v < cleanup.py",
+  ])("does not treat Python verbose mode as version output: %s", (detail) => {
+    expect(safeOpsApprovalDecision(request("1", "command", detail))).toBeNull();
   });
 
   test("leaves every file change pending even when the prompt names a usable path", () => {

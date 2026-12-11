@@ -56,7 +56,7 @@ export function permissionModeOptions(engine: string | undefined): PermissionMen
   const titles: Record<ComposerPermission, string> = {
     auto: autoApplyEditsHint(engine),
     manual: "Asks before running a command or changing a file.",
-    safe: "Runs safe commands and reads files; asks before file changes and when uncertain.",
+    safe: "Listed commands and every edit ask; other commands run.",
     plan: "Reads and answers; never runs commands or changes files.",
     bypass: "Runs commands and changes files without asking.",
   };

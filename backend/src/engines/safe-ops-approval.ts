@@ -1,5 +1,6 @@
 import type { ExpectedSandboxBinding } from "../sandboxes/expected-binding";
 import { matchSafeOps } from "./safe-ops";
+import { commandIsFullyUnderstood } from "./safe-ops-understanding";
 import type { RuntimeApprovalReply, RuntimeApprovalRequest } from "./runtime-approval";
 import { RUNTIME_DETAIL_LIMIT } from "./runtime-v2-view";
 import type { EmitStep } from "./types";
@@ -18,7 +19,7 @@ function commandIsPlainAndOutsidePolicy(detail: string): boolean {
   if (candidates.some((candidate) => !candidate || candidate.startsWith("{") || candidate.startsWith("["))) {
     return false;
   }
-  return candidates.every((candidate) => matchSafeOps(candidate) === null);
+  return candidates.every((candidate) => commandIsFullyUnderstood(candidate) && matchSafeOps(candidate) === null);
 }
 
 /** The automatic answer for one request in Safe operations mode. Commands
@@ -43,6 +44,8 @@ export async function answerSafeOpsRequest(
     readonly request: RuntimeApprovalRequest;
     readonly signal: AbortSignal;
     readonly expectedSandbox: ExpectedSandboxBinding | null;
+    /** Re-check lifecycle ownership immediately before the runtime reply. */
+    readonly canReply?: () => boolean | Promise<boolean>;
   },
   answeredRequests: Set<string>,
   reply: RuntimeApprovalReply,
@@ -50,6 +53,9 @@ export async function answerSafeOpsRequest(
   if (answeredRequests.has(input.request.id)) return null;
   const decision = safeOpsApprovalDecision(input.request);
   if (!decision) return null;
+  input.signal.throwIfAborted();
+  if (input.canReply && !(await input.canReply())) return null;
+  input.signal.throwIfAborted();
   const result = await reply({
     runId: input.runId,
     threadId: input.threadId,
