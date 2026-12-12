@@ -2,14 +2,15 @@
 
 // The Details surface of the session rail: what the reference window keeps in
 // its right panel. Environment (the project, the runtime, the branch), the
-// task plan (the thread's latest todo list, or "No plan yet") and usage tiles
-// (input tokens, output tokens, tool calls). Every value is read from the run
-// rows and the frames the thread already holds; a number the engine never
+// task plan (the thread's latest todo list, or "No plan yet"), usage tiles and
+// the outside domains named by loaded tool calls. Every value is read from the
+// run rows and frames the thread already holds; a number the engine never
 // reported reads "not reported" rather than a guess.
 
 import { type ReactNode, useMemo } from "react";
 import { PlanChecklist } from "@/components/agent-ui/plan-checklist";
 import { modelLabel } from "@/components/chat/model-catalog";
+import { MAX_THREAD_OUTBOUND_HOSTS, threadOutbound } from "@/components/chat/thread-outbound";
 import { latestThreadPlan, type PlanTurn } from "@/components/chat/thread-plan";
 import { threadUsage, type UsageTurn } from "@/components/chat/thread-usage";
 import type { ApiRun } from "@/components/chat/types";
@@ -28,11 +29,30 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function Row({ label, children }: { label: string; children: ReactNode }) {
+function Row({
+  label,
+  children,
+  longLabel = false,
+}: {
+  label: string;
+  children: ReactNode;
+  longLabel?: boolean;
+}) {
   return (
     <div className="flex items-baseline justify-between gap-3 text-body-2-regular">
-      <dt className="shrink-0 text-text-tertiary">{label}</dt>
-      <dd className="min-w-0 truncate text-right text-text-primary">{children}</dd>
+      <dt
+        className={cx(longLabel ? "min-w-0 flex-1 break-words" : "shrink-0", "text-text-tertiary")}
+      >
+        {label}
+      </dt>
+      <dd
+        className={cx(
+          "min-w-0 text-right text-text-primary",
+          longLabel ? "shrink-0 tabular-nums" : "truncate",
+        )}
+      >
+        {children}
+      </dd>
     </div>
   );
 }
@@ -78,11 +98,13 @@ export function SessionDetailsRail({
   const branch = refs.flatMap((ref) => (ref.branch ? [ref.branch] : [])).join(", ");
   const plan = useMemo(() => latestThreadPlan(turns), [turns]);
   const usage = useMemo(() => threadUsage(turns), [turns]);
+  const outbound = useMemo(() => threadOutbound(turns), [turns]);
   return (
     <div data-testid="session-details" className="flex h-full flex-col gap-6 overflow-y-auto p-4">
       {partial && (
         <p data-testid="details-partial" className="text-caption-1-regular text-text-tertiary">
-          Older turns are still loading; the plan and the totals cover the loaded ones.
+          Older turns are still loading; the plan, usage totals, and network list cover the loaded
+          ones.
         </p>
       )}
       <Section title="Environment">
@@ -131,6 +153,35 @@ export function SessionDetailsRail({
           />
           <Tile label="Tool calls" value={String(usage.toolCalls)} testId="usage-tool-calls" />
         </div>
+      </Section>
+      <Section title="Network">
+        <p className="text-caption-1-regular text-text-tertiary">
+          Domains the agent&apos;s tool calls named. Requests a program makes on its own are not
+          seen here.
+        </p>
+        {outbound.hosts.length > 0 ? (
+          <>
+            <dl
+              data-testid="details-network-list"
+              className="flex flex-col gap-1.5 rounded-2xl bg-background-secondary-default px-3 py-2.5"
+            >
+              {outbound.hosts.map(({ host, count }) => (
+                <Row key={host} label={host} longLabel>
+                  {count}
+                </Row>
+              ))}
+            </dl>
+            {outbound.truncated && (
+              <p className="text-caption-1-regular text-text-tertiary">
+                Showing the {MAX_THREAD_OUTBOUND_HOSTS} most-named domains.
+              </p>
+            )}
+          </>
+        ) : (
+          <p data-testid="details-network-empty" className="text-body-2-regular text-text-tertiary">
+            No outside domains named by tool calls
+          </p>
+        )}
       </Section>
     </div>
   );
