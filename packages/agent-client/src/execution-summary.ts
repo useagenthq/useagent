@@ -101,10 +101,31 @@ interface MutableChild {
 }
 
 const PREVIEW_LIMIT = 160;
+let graphemes: Intl.Segmenter | undefined;
+// Previews count user-visible characters; without Intl.Segmenter, code points.
+function graphemeSegmenter(): Intl.Segmenter | null {
+  if (typeof Intl.Segmenter !== "function") return null;
+  return graphemes ??= new Intl.Segmenter(undefined, { granularity: "grapheme" });
+}
 
 function preview(value: string | undefined): string | null {
   if (!value) return null;
-  return value.length <= PREVIEW_LIMIT ? value : value.slice(0, PREVIEW_LIMIT);
+  const segmenter = graphemeSegmenter();
+  let characters = 0;
+  if (segmenter) {
+    for (const { index } of segmenter.segment(value)) {
+      if (characters === PREVIEW_LIMIT) return value.slice(0, index);
+      characters += 1;
+    }
+    return value;
+  }
+  let index = 0;
+  for (const codePoint of value) {
+    if (characters === PREVIEW_LIMIT) return value.slice(0, index);
+    index += codePoint.length;
+    characters += 1;
+  }
+  return value;
 }
 
 function supersedes(
