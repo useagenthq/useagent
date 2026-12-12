@@ -26,7 +26,10 @@ const PREVIEW_LIMIT = 160;
 
 function preview(value: string | undefined): string | null {
   if (!value) return null;
-  return value.length <= PREVIEW_LIMIT ? value : value.slice(0, PREVIEW_LIMIT);
+  return Array.from(
+    new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(value),
+    ({ segment }) => segment,
+  ).slice(0, PREVIEW_LIMIT).join("");
 }
 
 function supersedes(
