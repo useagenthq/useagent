@@ -57,6 +57,9 @@ try {
   result = {
     checkoutDir: cloned.dir,
     paths: cloned.paths,
+    treePaths: cloned.treePaths,
+    skillBoundaryPaths: cloned.skillBoundaryPaths,
+    treeTruncated: cloned.treeTruncated,
     truncated: cloned.truncated,
     files,
     materialized,

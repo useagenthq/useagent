@@ -1,4 +1,5 @@
 import type { SkillSections } from "../db/schema";
+import type { GithubRepositoryAccess } from "../github/auth";
 import {
   DiscoveryError,
   discoverSkillFiles,
@@ -7,7 +8,7 @@ import {
   MAX_CANDIDATES,
   resolveRepoHeadSha,
 } from "../github/discovery";
-import type { GithubRepositoryAccess } from "../github/auth";
+import { isSkillPath } from "../github/skill-path";
 import { trimTrailingChars } from "../util/trim-trailing";
 import type { SkillContent } from "./format";
 import { importSkillFromSource, listImportedPaths } from "./import-repo";
@@ -36,6 +37,10 @@ export interface SkillCandidate {
   allowedTools: string[] | null;
   /** More than 50 distinct tools were listed. */
   allowedToolsTruncated: boolean;
+  /** Regular files inside the skill folder, relative to that folder. */
+  files: string[];
+  /** The file list was capped or the repository tree listing was truncated. */
+  filesTruncated: boolean;
   /** A skill with this repository identity and source_path exists in the org. */
   alreadyImported: boolean;
   /** Lines of SKILL.md that link or send data outside. See outbound.ts. */
@@ -54,7 +59,7 @@ export interface ScanResult {
   candidates: SkillCandidate[];
   /** SKILL.md files skipped for exceeding the size cap (surfaced, never silent). */
   skipped: SkippedFile[];
-  /** The repo tree or candidate set was cut off; the list may be incomplete. */
+  /** The candidate set was cut off; the skill list may be incomplete. */
   truncated: boolean;
 }
 
@@ -94,6 +99,7 @@ const SCAN_DEADLINE_MS = IMPORT_DEADLINE_MS;
 const FRONTMATTER_FENCE = "---";
 const MAX_ALLOWED_TOOLS = 50;
 const MAX_ALLOWED_TOOL_LENGTH = 200;
+const MAX_SKILL_FILES = 20;
 const ALLOWED_TOOLS_KEY_LINE = /^["']?allowed-tools["']?[ \t]*:/m;
 const CANONICAL_SECTIONS = ["overview", "procedure", "verify"] as const;
 type SectionKey = (typeof CANONICAL_SECTIONS)[number];
@@ -359,11 +365,86 @@ export function deriveFallbackName(path: string, repo: string): string {
   return repo.split("/")[1] ?? repo;
 }
 
+export interface SkillFolderFiles {
+  files: string[];
+  filesTruncated: boolean;
+}
+
+/** Group a bounded repository tree by its nearest skill folder. Files
+ * owned by a nested skill are excluded from every ancestor skill. */
+export function indexSkillFolderFiles(
+  skillPaths: readonly string[],
+  treePaths: readonly string[],
+  treeTruncated: boolean,
+  skillBoundaryPaths: readonly string[] = [],
+): Map<string, SkillFolderFiles> {
+  const groups = new Map<
+    string,
+    { files: string[]; pathCount: number; seenPaths: Set<string> }
+  >();
+  const allSkillPaths = [
+    ...new Set([...treePaths.filter(isSkillPath), ...skillBoundaryPaths, ...skillPaths]),
+  ];
+  for (const skillPath of allSkillPaths) {
+    const separator = skillPath.lastIndexOf("/");
+    const folder = separator === -1 ? "" : skillPath.slice(0, separator);
+    if (!groups.has(folder)) groups.set(folder, { files: [], pathCount: 0, seenPaths: new Set() });
+  }
+
+  const addPath = (path: string, force = false): void => {
+    let separator = path.lastIndexOf("/");
+    let folder = separator === -1 ? "" : path.slice(0, separator);
+    while (!groups.has(folder)) {
+      if (!folder) break;
+      separator = folder.lastIndexOf("/");
+      folder = separator === -1 ? "" : folder.slice(0, separator);
+    }
+    const group = groups.get(folder);
+    if (!group) return;
+    const prefix = folder ? `${folder}/` : "";
+    const relativePath = path.slice(prefix.length);
+    const alreadySeen = group.seenPaths.has(relativePath);
+    if (!alreadySeen) {
+      group.seenPaths.add(relativePath);
+      group.pathCount += 1;
+    }
+    if (group.files.includes(relativePath)) return;
+    if (group.files.length < MAX_SKILL_FILES) {
+      group.files.push(relativePath);
+      group.files.sort((a, b) => a.localeCompare(b));
+    } else if (force) {
+      group.files[MAX_SKILL_FILES - 1] = relativePath;
+      group.files.sort((a, b) => a.localeCompare(b));
+    }
+  };
+
+  for (const path of treePaths) addPath(path);
+  // A discovered skill may fall beyond the bounded tree index. Its own file
+  // is nevertheless known and must always appear in its preview.
+  for (const skillPath of skillPaths) addPath(skillPath, true);
+
+  const indexed = new Map<string, SkillFolderFiles>();
+  for (const skillPath of skillPaths) {
+    const separator = skillPath.lastIndexOf("/");
+    const folder = separator === -1 ? "" : skillPath.slice(0, separator);
+    const group = groups.get(folder);
+    indexed.set(skillPath, {
+      files: group?.files ?? [skillPath.slice(separator + 1)],
+      filesTruncated: treeTruncated || (group?.pathCount ?? 1) > MAX_SKILL_FILES,
+    });
+  }
+  return indexed;
+}
+
 /** Build the scan response for one readable SKILL.md file. */
 export function buildSkillCandidate(
   file: { path: string; text: string; sizeBytes: number },
   repo: string,
   importedPaths: ReadonlySet<string>,
+  folderFiles: SkillFolderFiles = {
+    files: [file.path.split("/").at(-1) ?? "SKILL.md"],
+    filesTruncated: false,
+  },
 ): SkillCandidate {
   const parsed = parseSkillDocument(file.text, deriveFallbackName(file.path, repo));
   return {
@@ -373,6 +454,7 @@ export function buildSkillCandidate(
     sizeBytes: file.sizeBytes,
     allowedTools: parsed.allowedTools,
     allowedToolsTruncated: parsed.allowedToolsTruncated,
+    ...folderFiles,
     alreadyImported: importedPaths.has(file.path),
     outbound: findOutboundSends(file.text),
   };
@@ -409,6 +491,12 @@ export async function scanSkillCandidates(
 
   const candidates: SkillCandidate[] = [];
   const skipped: SkippedFile[] = [];
+  const folderFilesBySkillPath = indexSkillFolderFiles(
+    discovered.files.map((file) => file.path),
+    discovered.treePaths,
+    discovered.treeTruncated,
+    discovered.skillBoundaryPaths,
+  );
   for (const file of discovered.files) {
     if (file.text === null) {
       skipped.push({ path: file.path, sizeBytes: file.sizeBytes, reason: "too_large" });
@@ -419,7 +507,14 @@ export async function scanSkillCandidates(
     await new Promise<void>((resolve) => setImmediate(resolve));
     // That turn is also when a closed tab reaches the signal.
     stopIfDone();
-    candidates.push(buildSkillCandidate({ ...file, text: file.text }, repo, importedPaths));
+    candidates.push(
+      buildSkillCandidate(
+        { ...file, text: file.text },
+        repo,
+        importedPaths,
+        folderFilesBySkillPath.get(file.path),
+      ),
+    );
   }
   return {
     repo,

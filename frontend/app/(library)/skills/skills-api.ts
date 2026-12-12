@@ -144,6 +144,10 @@ export interface SkillImportCandidate {
   allowedTools?: string[] | null;
   /** True when allowedTools was capped by the backend; absent on older backends. */
   allowedToolsTruncated?: boolean;
+  /** Files in the skill folder, relative to that folder; absent on older backends. */
+  files?: string[];
+  /** True when this file list or the repository tree index was capped; absent on older backends. */
+  filesTruncated?: boolean;
   /** This org already imported this (repo, path). */
   alreadyImported: boolean;
   /** Outbound references found during scanning; absent on older backends. */

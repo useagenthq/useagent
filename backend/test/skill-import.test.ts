@@ -234,6 +234,9 @@ function installCloneMock(): void {
         defaultBranch: fixture.defaultBranch,
         commitSha: fixture.commitSha,
         paths: fixture.scanPaths,
+        treePaths: Object.keys(fixture.files).sort(),
+        skillBoundaryPaths: [],
+        treeTruncated: false,
         truncated: false,
         cleanup: async () => {
           await rm(dir, { recursive: true, force: true });

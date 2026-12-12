@@ -5,13 +5,16 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-import { cloneSkillFilesAtHead, gitAuthEnv } from "../wiki-gen/clone";
+import { canKeepTreePath, cloneSkillFilesAtHead, gitAuthEnv } from "../wiki-gen/clone";
 
 const exec = promisify(execFile);
 
 interface CloneResult {
   checkoutDir: string;
   paths: string[];
+  treePaths: string[];
+  skillBoundaryPaths: string[];
+  treeTruncated: boolean;
   truncated: boolean;
   files: Array<{ path: string; sizeBytes: number; text: string }>;
   materialized: {
@@ -72,7 +75,9 @@ describe("cloneSkillFilesAtHead", () => {
       await mkdir(join(source, "linked"), { recursive: true });
       await symlink("../target.md", join(source, "linked", "SKILL.md"));
       expect(await exists(source)).toBe(true);
-      expect(await exists(join(source, "big.bin"))).toBe(true);
+      for (const path of [...Object.keys(files), "linked/SKILL.md"]) {
+        expect(await exists(join(source, path))).toBe(true);
+      }
 
       await exec("git", ["init", "-q", "-b", "main", source]);
       await exec("git", ["-C", source, "config", "user.name", "Test User"]);
@@ -100,6 +105,20 @@ describe("cloneSkillFilesAtHead", () => {
       };
       const cloned = runRealClone(pathToFileURL(bare).href, 1000, join(source, "target.md"));
       expect(cloned.paths).toEqual(expectedPaths);
+      expect(new Set(cloned.treePaths)).toEqual(
+        new Set([
+          ".claude/skills/a/SKILL.md",
+          ":!evil/SKILL.md",
+          "big.bin",
+          "docs/notSKILL.md",
+          "lower/skill.md",
+          "SKILL.md",
+          "target.md",
+          "x/y/SKILL.md",
+        ]),
+      );
+      expect(cloned.treeTruncated).toBe(false);
+      expect(cloned.skillBoundaryPaths).toEqual(["linked/SKILL.md"]);
       expect(cloned.truncated).toBe(false);
       expect(cloned.files).toEqual(
         expectedPaths.map((path) => ({
@@ -120,6 +139,7 @@ describe("cloneSkillFilesAtHead", () => {
 
       const limited = runRealClone(pathToFileURL(bare).href, 2, join(source, "target.md"));
       expect(limited.paths).toEqual(expectedPaths.slice(0, 2));
+      expect(limited.treeTruncated).toBe(true);
       expect(limited.truncated).toBe(true);
       expect(limited.cleanedUp).toBe(true);
       expect(await exists(limited.checkoutDir)).toBe(false);
@@ -205,7 +225,7 @@ describe("cloneSkillFilesAtHead", () => {
     }
   });
 
-  test("stops listing a tree that repeats one subtree once the path cap is reached", async () => {
+  test("keeps finding skills after the tree path count cap is reached", async () => {
     const root = await mkdtemp(join(tmpdir(), "skill-tree-repeat-test-"));
     const source = join(root, "source");
     const bare = join(root, "remote.git");
@@ -213,7 +233,7 @@ describe("cloneSkillFilesAtHead", () => {
       await exec("git", ["init", "-q", "-b", "main", source]);
       await exec("git", ["-C", source, "config", "user.name", "Test User"]);
       await exec("git", ["-C", source, "config", "user.email", "test@example.com"]);
-      await writeFile(join(root, "SKILL.md"), "# Repeated skill\n");
+      await writeFile(join(root, "SKILL.md"), "# Late skill\n");
       const blob = (
         await exec("git", ["-C", source, "hash-object", "-w", join(root, "SKILL.md")])
       ).stdout.trim();
@@ -224,11 +244,13 @@ describe("cloneSkillFilesAtHead", () => {
         if (made.exitCode !== 0) throw new Error(made.stderr.toString());
         return made.stdout.toString().trim();
       };
-      // Each level lists the level below twice: 2^24 SKILL.md paths from 25 trees.
-      let tree = mktree(`100644 blob ${blob}\tSKILL.md\n`);
-      for (let level = 0; level < 24; level += 1) {
+      // The repeated ordinary file fills the path index before z/SKILL.md.
+      let tree = mktree(`100644 blob ${blob}\tfile.md\n`);
+      for (let level = 0; level < 17; level += 1) {
         tree = mktree(`040000 tree ${tree}\ta\n040000 tree ${tree}\tb\n`);
       }
+      const skillTree = mktree(`100644 blob ${blob}\tSKILL.md\n`);
+      tree = mktree(`040000 tree ${tree}\ta\n040000 tree ${skillTree}\tz\n`);
       const commit = (
         await exec("git", ["-C", source, "commit-tree", tree, "-m", "fixture"])
       ).stdout.trim();
@@ -245,17 +267,74 @@ describe("cloneSkillFilesAtHead", () => {
         10_000,
       );
       try {
-        expect(cloned.paths).toEqual([
-          `${"a/".repeat(24)}SKILL.md`,
-          `${"a/".repeat(23)}b/SKILL.md`,
-        ]);
-        expect(cloned.truncated).toBe(true);
+        expect(cloned.paths).toEqual(["z/SKILL.md"]);
+        expect(cloned.treePaths).toHaveLength(100_000);
+        expect(cloned.skillBoundaryPaths).toEqual([]);
+        expect(cloned.treeTruncated).toBe(true);
+        expect(cloned.truncated).toBe(false);
       } finally {
         await cloned.cleanup();
       }
     } finally {
       await rm(root, { recursive: true, force: true });
     }
+  });
+
+  test("stops a tree with 2^24 repeated SKILL.md paths at the skill limit", async () => {
+    const root = await mkdtemp(join(tmpdir(), "skill-tree-repeat-kill-test-"));
+    const source = join(root, "source");
+    const bare = join(root, "remote.git");
+    try {
+      await mkdir(source);
+      await exec("git", ["init", "-q", "-b", "main", source]);
+      await exec("git", ["-C", source, "config", "user.name", "Test User"]);
+      await exec("git", ["-C", source, "config", "user.email", "test@example.com"]);
+      await writeFile(join(root, "SKILL.md"), "# Repeated skill\n");
+      const blob = (
+        await exec("git", ["-C", source, "hash-object", "-w", join(root, "SKILL.md")])
+      ).stdout.trim();
+      const mktree = (input: string): string => {
+        const made = Bun.spawnSync(["git", "-C", source, "mktree"], {
+          stdin: Buffer.from(input),
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+        if (made.exitCode !== 0) throw new Error(made.stderr.toString());
+        return made.stdout.toString().trim();
+      };
+      let tree = mktree(`100644 blob ${blob}\tSKILL.md\n`);
+      for (let level = 0; level < 24; level += 1) {
+        tree = mktree(`040000 tree ${tree}\ta\n040000 tree ${tree}\tb\n`);
+      }
+      const commit = (
+        await exec("git", ["-C", source, "commit-tree", tree, "-m", "fixture"])
+      ).stdout.trim();
+      await exec("git", ["-C", source, "update-ref", "refs/heads/main", commit]);
+      await exec("git", ["clone", "--bare", "-q", source, bare]);
+
+      const cloned = await cloneSkillFilesAtHead(
+        "local/fixture",
+        { orgId: "org-test", token: null, owner: "local", source: "pat", connectionId: null },
+        1,
+        pathToFileURL(bare).href,
+        10_000,
+      );
+      try {
+        expect(cloned.paths).toEqual([`${"a/".repeat(24)}SKILL.md`]);
+        expect(cloned.truncated).toBe(true);
+        expect(cloned.treeTruncated).toBe(true);
+      } finally {
+        await cloned.cleanup();
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test("bounds retained tree paths by both count and total characters", () => {
+    expect(canKeepTreePath(1, 4, "ab", 2, 6)).toBe(true);
+    expect(canKeepTreePath(2, 4, "ab", 2, 100)).toBe(false);
+    expect(canKeepTreePath(1, 4, "abc", 2, 6)).toBe(false);
   });
 
   test("git applies the credential header to github.com URLs only", async () => {
