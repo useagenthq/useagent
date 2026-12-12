@@ -109,7 +109,9 @@ function toRun(
     repo_specs: specs,
     resolved_resources: r.resolvedResources ?? [],
     memory_scope: r.memoryScope,
-    permission_mode: r.permissionMode,
+    ...(r.permissionMode === "safe-operations"
+      ? { permission_mode: "approval-required", permission_preset: "safe-operations" }
+      : { permission_mode: r.permissionMode }),
     run_location: r.runLocation ?? null,
     skill_id: r.skillId,
     skill_version: r.skillVersion,

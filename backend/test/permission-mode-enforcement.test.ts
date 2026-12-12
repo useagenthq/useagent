@@ -22,8 +22,8 @@ import { SANDBOX_NAME_PREFIX } from "../src/sandboxes/sandbox-names";
 // Enforcement per permission mode at the runtime adapter boundary, against a
 // real accepted run so the projector's provider-event record lands. The
 // runtime's own approval requests arrive in the thread's state; a read-only run
-// must decline every command and file change itself, a Guard run must leave
-// them waiting for a person, and reads pass in both.
+// declines writes, a Safe operations run accepts only policy nonmatches, and a
+// Guard run leaves requests waiting for a person.
 
 async function acceptedRun(permissionMode: PermissionMode) {
   const { status, body } = await json<{ id: string }>("/api/runs", {
@@ -31,8 +31,19 @@ async function acceptedRun(permissionMode: PermissionMode) {
     body: { prompt: "look around", permission_mode: permissionMode },
   });
   expect(status).toBe(201);
-  const { body: run } = await json<{ thread_id: string; permission_mode: string }>(`/api/runs/${body.id}`);
-  expect(run.permission_mode).toBe(permissionMode);
+  const { body: run } = await json<{
+    thread_id: string;
+    permission_mode: string;
+    permission_preset?: string;
+  }>(`/api/runs/${body.id}`);
+  if (permissionMode === "safe-operations") {
+    expect(run).toMatchObject({
+      permission_mode: "approval-required",
+      permission_preset: "safe-operations",
+    });
+  } else {
+    expect(run.permission_mode).toBe(permissionMode);
+  }
   return { runId: body.id, threadId: run.thread_id };
 }
 
@@ -42,7 +53,7 @@ function thread(
   sequence: number,
   runId: string,
   status: "running" | "completed",
-  request: { readonly kind: string; readonly status: "pending" | "resolved" } | null,
+  request: { readonly kind: string; readonly status: "pending" | "resolved"; readonly detail?: string } | null,
 ): V2ThreadSnapshot {
   const threadId = runtimeThreadId(ctx);
   return {
@@ -52,7 +63,7 @@ function thread(
       runs: [{ id: runId, ordinal: runId === "turn-prior" ? 1 : 2, userMessageId: `${SANDBOX_NAME_PREFIX}-message-${runId}`, status, providerThreadId: null, requestedAt: "2026-10-03T00:00:00.000Z", startedAt: null, completedAt: null }],
       messages: [{ id: "assistant-1", runId, role: "assistant", text: "Looked around.", streaming: status === "running", createdAt: "2026-10-03T00:00:01.000Z" }],
       turnItems: request
-        ? [{ id: "item-approval-1", threadId, runId, type: "approval_request", status: request.status === "pending" ? "waiting" : "completed", title: null, updatedAt: "x", ordinal: 1, requestId: "approval-1", requestKind: request.kind, prompt: "rm -rf build" }]
+        ? [{ id: "item-approval-1", threadId, runId, type: "approval_request", status: request.status === "pending" ? "waiting" : "completed", title: null, updatedAt: "x", ordinal: 1, requestId: "approval-1", requestKind: request.kind, prompt: request.detail ?? "rm -rf build" }]
         : [],
       providerSessions: [],
       providerThreads: [],
@@ -62,7 +73,7 @@ function thread(
   };
 }
 
-async function driveTurn(permissionMode: PermissionMode, requestKind: string) {
+async function driveTurn(permissionMode: PermissionMode, requestKind: string, detail = "rm -rf build") {
   const run = await acceptedRun(permissionMode);
   const steps: EmitStep[] = [];
   const replies: unknown[] = [];
@@ -81,8 +92,8 @@ async function driveTurn(permissionMode: PermissionMode, requestKind: string) {
   const prior = runtimeThreadView(thread(ctx, 10, "turn-prior", "completed", null));
   const follow = async (input: FollowRuntimeThreadInput) => {
     for (const state of [
-      thread(ctx, 11, "turn-1", "running", { kind: requestKind, status: "pending" }),
-      thread(ctx, 12, "turn-1", "completed", { kind: requestKind, status: "resolved" }),
+      thread(ctx, 11, "turn-1", "running", { kind: requestKind, status: "pending", detail }),
+      thread(ctx, 12, "turn-1", "completed", { kind: requestKind, status: "resolved", detail }),
     ]) {
       if (!(await input.applySnapshot(runtimeThreadView(state), state))) return;
     }
@@ -145,6 +156,40 @@ describe("permission mode enforcement in the runtime adapter", () => {
     expect(steps.some((step) => step.chip === "read-only")).toBe(false);
   });
 
+  test("a Safe operations run accepts a harmless command once through the native reply path", async () => {
+    const { ctx, replies, steps } = await driveTurn("safe-operations", "command", "git status");
+    expect(replies).toEqual([{
+      runId: ctx.runId,
+      threadId: ctx.threadId,
+      sessionId: runtimeThreadId(ctx),
+      requestId: "approval-1",
+      decision: "accept",
+      signal: ctx.signal,
+      expectedSandbox: null,
+      permissionMode: "safe-operations",
+    }]);
+    expect(steps.filter((step) => step.chip === "safe-operations")).toEqual([{
+      kind: "task",
+      label: "Allowed by Safe operations: run a command",
+      chip: "safe-operations",
+    }]);
+  });
+
+  test("a Safe operations run leaves a destructive command pending for the member", async () => {
+    const { replies } = await driveTurn("safe-operations", "command", "rm -rf build");
+    expect(replies).toEqual([]);
+  });
+
+  test("a Safe operations run leaves every file change pending", async () => {
+    const { replies } = await driveTurn("safe-operations", "file-change", "write build/out");
+    expect(replies).toEqual([]);
+  });
+
+  test("a Safe operations run leaves credential file changes and unknown request kinds pending", async () => {
+    expect((await driveTurn("safe-operations", "file-change", "write ~/.ssh/config")).replies).toEqual([]);
+    expect((await driveTurn("safe-operations", "other", "tool call")).replies).toEqual([]);
+  });
+
   /** The reply path against a fake runtime holding one pending command request,
    *  with the ledger writes routed through `recordEvent`. */
   function grantHarness(run: { runId: string; threadId: string }, options: { readonly loseReceipt: boolean }) {
@@ -186,6 +231,8 @@ describe("permission mode enforcement in the runtime adapter", () => {
     expect(await threadHasSessionGrant(run.threadId)).toBe(true);
     await expect(assertReadOnlyTurnAllowed({ threadId: run.threadId, permissionMode: "read-only", threadExists: true }))
       .rejects.toThrow("remembers approvals");
+    await expect(assertReadOnlyTurnAllowed({ threadId: run.threadId, permissionMode: "safe-operations", threadExists: true }))
+      .rejects.toThrow("Safe operations cannot be enforced");
     // Other modes, and a thread the runtime has not created yet, are not held back by it.
     await assertReadOnlyTurnAllowed({ threadId: run.threadId, permissionMode: "approval-required", threadExists: true });
     await assertReadOnlyTurnAllowed({ threadId: run.threadId, permissionMode: "read-only", threadExists: false });
@@ -198,6 +245,8 @@ describe("permission mode enforcement in the runtime adapter", () => {
     expect(grant.log).toEqual(["record:approval.responding", "dispatch:acceptForSession", "record:approval.responded"]);
     await expect(assertReadOnlyTurnAllowed({ threadId: granted.threadId, permissionMode: "read-only", threadExists: true }))
       .rejects.toThrow("remembers approvals");
+    await expect(assertReadOnlyTurnAllowed({ threadId: granted.threadId, permissionMode: "safe-operations", threadExists: true }))
+      .rejects.toThrow("remembers approvals");
 
     const plain = await acceptedRun("approval-required");
     const once = grantHarness(plain, { loseReceipt: false });
@@ -205,5 +254,34 @@ describe("permission mode enforcement in the runtime adapter", () => {
     expect(once.log).toEqual(["dispatch:accept", "record:approval.responded"]);
     expect(await threadHasSessionGrant(plain.threadId)).toBe(false);
     await assertReadOnlyTurnAllowed({ threadId: plain.threadId, permissionMode: "read-only", threadExists: true });
+    await assertReadOnlyTurnAllowed({ threadId: plain.threadId, permissionMode: "safe-operations", threadExists: true });
+  });
+
+  test("a member decline for Safe operations uses the existing native reply route", async () => {
+    const run = await acceptedRun("safe-operations");
+    const sessionId = runtimeThreadId({ runId: run.runId, threadId: run.threadId });
+    const log: string[] = [];
+    await replyToRuntimeApproval({
+      runId: run.runId,
+      threadId: run.threadId,
+      sessionId,
+      requestId: "approval-1",
+      decision: "decline",
+      signal: new AbortController().signal,
+      expectedSandbox: null,
+      permissionMode: "safe-operations",
+    }, {
+      resolveSandbox: async () => ({} as SandboxHandle),
+      request: (async () => thread(run, 3, "turn-1", "running", { kind: "command", status: "pending", detail: "rm -rf build" })) as unknown as RuntimeApprovalReplyDependencies["request"],
+      dispatch: async (_sandbox, command) => {
+        log.push(`dispatch:${String(command.decision)}`);
+        return { sequence: 4 };
+      },
+      recordEvent: (async (input, options) => {
+        log.push(`record:${input.eventType}`);
+        return recordProviderEvent(input, options);
+      }) as RuntimeApprovalReplyDependencies["recordEvent"],
+    });
+    expect(log).toEqual(["dispatch:decline", "record:approval.responded"]);
   });
 });

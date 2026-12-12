@@ -12,10 +12,12 @@ const { act } = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { ConversationAnnouncer } = await import("./conversation-announcer");
 const { useGatewayApprovals } = await import("./use-gateway-approvals");
+const { selectPendingApproval } = await import("./approval-state");
 
 import type { GatewayApproval } from "@/lib/gateway-approvals";
 import type { Turn } from "./conversation";
 import type { ApiRun, RunStatus } from "./types";
+import type { NativeFrame } from "./native-events";
 
 // The announcer reads only status, summary and the root run id, so the rest of
 // the Turn shape is irrelevant here.
@@ -146,6 +148,29 @@ describe("ConversationAnnouncer mapping", () => {
     mount(RUNNING);
     rerender({ ...RUNNING, gatewayApprovals: [gateway("g1", "pending")] });
     expect(text()).toBe("The agent needs your approval.");
+  });
+
+  test("a recorded Safe operations acceptance does not announce approval", () => {
+    const frame: NativeFrame = {
+      schemaVersion: 1,
+      eventId: "approval-1",
+      seq: 1,
+      provider: "t3",
+      eventType: "approval.requested",
+      native: { sessionId: "session-1", parentSessionId: null, messageId: null, partId: null, callId: null },
+      payload: {
+        id: "approval-1",
+        sessionID: "session-1",
+        requestKind: "command",
+        detail: "git status",
+        answered_by: "safe-operations",
+      },
+    };
+    mount(RUNNING);
+    rerender({ ...RUNNING, pendingApproval: selectPendingApproval([frame]) });
+
+    expect(JSON.stringify(frame.payload)).toContain("git status");
+    expect(text()).toBe("The agent is working.");
   });
 
   test("two turns that finish back to back are two replies", () => {

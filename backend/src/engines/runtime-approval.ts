@@ -166,6 +166,13 @@ export async function replyToRuntimeApproval(input: {
   if (await eventExists(respondedEventId)) return { alreadyAnswered: true };
 
   const decision = validateRuntimeApprovalDecision(input.decision);
+  if (input.permissionMode === "safe-operations" && decision === "acceptForSession") {
+    throw new RuntimeApprovalError(
+      "approval_session_grant_forbidden",
+      403,
+      "Safe operations cannot always allow a request for the provider session",
+    );
+  }
   const sandbox = await resolveSandbox(input.threadId, input.expectedSandbox);
   const signal = AbortSignal.any([input.signal, AbortSignal.timeout(RUNTIME_APPROVAL_TIMEOUT_MS)]);
   const snapshot = await readRuntimeThreadView(sandbox, input.sessionId, signal, request);

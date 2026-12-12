@@ -28,7 +28,7 @@ import { v2RunSettled, type V2Projection, type V2Run, type V2ThreadSnapshot, typ
 type Rec = Readonly<Record<string, unknown>>;
 type Turn = NonNullable<RuntimeThreadSnapshot["thread"]["latestTurn"]>;
 
-const DETAIL_LIMIT = 4_000;
+export const RUNTIME_DETAIL_LIMIT = 4_000;
 /** The runtime's own record rides along bounded: a durable payload over its
  *  byte limit is replaced whole, which would lose the fields the plane reads. */
 const RECORD_STRING_LIMIT = 1_000;
@@ -121,11 +121,11 @@ export function recordedRuntimeActivity(activity: RuntimeActivity, redact: Redac
     ...activity,
     payload: {
       ...payload,
-      ...(typeof payload.detail === "string" ? { detail: cut(payload.detail, DETAIL_LIMIT, redact) } : {}),
-      ...(typeof payload.summary === "string" ? { summary: cut(payload.summary, DETAIL_LIMIT, redact) } : {}),
+      ...(typeof payload.detail === "string" ? { detail: cut(payload.detail, RUNTIME_DETAIL_LIMIT, redact) } : {}),
+      ...(typeof payload.summary === "string" ? { summary: cut(payload.summary, RUNTIME_DETAIL_LIMIT, redact) } : {}),
       ...(data ? {
         data: Object.fromEntries(Object.entries(data).map(([key, value]) =>
-          [key, BOUNDED_DATA_KEYS.has(key) ? boundedValue(value, 0, DETAIL_LIMIT, redact) : value])),
+          [key, BOUNDED_DATA_KEYS.has(key) ? boundedValue(value, 0, RUNTIME_DETAIL_LIMIT, redact) : value])),
       } : {}),
       ...(v2 ? { v2: boundedV2Record(withoutItemText(v2), redact) } : {}),
     },

@@ -380,8 +380,8 @@ export function decodeApiRun(value: unknown): ApiRun | null {
     !record.resolved_resources.every(isRunResource) ||
     typeof record.memory_scope !== "string" ||
     !MEMORY_SCOPE_SET.has(record.memory_scope) ||
-    !(record.permission_mode === undefined ||
-      (typeof record.permission_mode === "string" && PERMISSION_MODE_SET.has(record.permission_mode))) ||
+    !(record.permission_mode === undefined || typeof record.permission_mode === "string") ||
+    !(record.permission_preset === undefined || typeof record.permission_preset === "string") ||
     !(record.thread_seq === undefined || typeof record.thread_seq === "number") ||
     !isNullableString(record.skill_id) ||
     !(record.skill_version === null || typeof record.skill_version === "number") ||
@@ -408,10 +408,14 @@ export function decodeApiRun(value: unknown): ApiRun | null {
     ...(isNullableString(record.sandbox_provider) ? { sandbox_provider: record.sandbox_provider } : {}),
     resolved_resources: record.resolved_resources,
     memory_scope: record.memory_scope as MemoryScope,
-    // Absent only from a backend that predates the field: the chip then shows nothing.
-    ...(typeof record.permission_mode === "string"
-      ? { permission_mode: record.permission_mode as PermissionMode }
-      : {}),
+    // A Safe operations run executes under Guard. Its separate preset keeps the
+    // wire decodable by released clients while this decoder restores the policy
+    // the current UI presents. Unknown future modes are omitted, not fatal.
+    ...(record.permission_preset === "safe-operations" && record.permission_mode === "approval-required"
+      ? { permission_mode: "safe-operations" as const, permission_preset: "safe-operations" as const }
+      : typeof record.permission_mode === "string" && PERMISSION_MODE_SET.has(record.permission_mode)
+        ? { permission_mode: record.permission_mode as PermissionMode }
+        : {}),
     // An explicit null (a row from before the choice) stays distinct from an
     // older backend that omits the field; an unknown value reads as omitted.
     ...(record.run_location === null || (typeof record.run_location === "string" && RUN_LOCATION_SET.has(record.run_location))

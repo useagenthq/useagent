@@ -18,7 +18,7 @@ import { deriveThreadGatewayChildren } from "@/components/chat/gateway-children"
 import {
   type ApprovalDecision,
   type PendingApproval,
-  selectPendingApproval,
+  selectPendingApprovalOwner,
 } from "@/components/chat/approval-state";
 import { ArtifactsRail } from "@/components/chat/artifacts-rail";
 import {
@@ -219,14 +219,7 @@ export function SessionView({ initialThread, initialOutline = null, initialRelat
     activeQuestion?.request.questions.length === 1 &&
     activeQuestion.request.questions[0]?.custom === true;
 
-  const activeApproval = useMemo(() => {
-    for (const turn of turns.toReversed()) {
-      if (!isLiveStatus(turn.status)) continue;
-      const request = selectPendingApproval(turn.native?.nativeFrames ?? []);
-      if (request) return { runId: turn.run.id, request };
-    }
-    return null;
-  }, [turns]);
+  const activeApproval = useMemo(() => selectPendingApprovalOwner(turns), [turns]);
 
   // Gateway approvals (#77): the thread's durable requests, pending and resolved; undefined
   // until the first fetch answers. Turn approval signatures drive refetch (use-gateway-approvals).
@@ -710,6 +703,7 @@ export function SessionView({ initialThread, initialOutline = null, initialRelat
             questionError={questionError}
             onAnswerQuestion={handleAnswerQuestion}
             pendingApproval={activeApproval?.request ?? null}
+            approvalSessionGrantAllowed={activeApproval?.sessionGrantAllowed ?? true}
             answeringApproval={answeringApproval}
             approvalError={approvalError}
             onAnswerApproval={handleAnswerApproval}

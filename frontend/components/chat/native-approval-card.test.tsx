@@ -29,7 +29,11 @@ const requested = frame(1, "approval.requested", {
   detail: "git status",
 });
 
-const render = (props: { submitting?: boolean; error?: string | null }) => {
+const render = (props: {
+  submitting?: boolean;
+  error?: string | null;
+  sessionGrantAllowed?: boolean;
+}) => {
   const request = selectPendingApproval([requested]);
   if (!request) return "";
   return renderToStaticMarkup(
@@ -37,6 +41,9 @@ const render = (props: { submitting?: boolean; error?: string | null }) => {
       request={request}
       submitting={props.submitting ?? false}
       error={props.error ?? null}
+      {...(props.sessionGrantAllowed === undefined
+        ? {}
+        : { sessionGrantAllowed: props.sessionGrantAllowed })}
       onRespond={() => {}}
     />,
   );
@@ -63,6 +70,12 @@ describe("NativeApprovalCard", () => {
     expect(html).toContain(">Responding…<");
     expect(html).not.toContain(">Approve once<");
     expect(html.match(/disabled/g)?.length ?? 0).toBeGreaterThanOrEqual(4);
+  });
+
+  test("Safe operations does not offer an always-allow session grant", () => {
+    const html = render({ sessionGrantAllowed: false });
+    expect(html).not.toContain("Always allow this session");
+    expect(html).toContain("Approve once");
   });
 
   test("submission error renders the error line", () => {

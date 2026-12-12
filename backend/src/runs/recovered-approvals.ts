@@ -1,3 +1,4 @@
+import type { PermissionMode } from "@useagent/agent-client/wire";
 import type { HarnessInterimEvent } from "../engines/types";
 import {
   recordedApprovalRequest,
@@ -5,6 +6,7 @@ import {
   replyToRuntimeApproval,
   type RuntimeApprovalReplyDependencies,
 } from "../engines/runtime-approval";
+import { answerSafeOpsRequest, safeOpsApprovalDecision } from "../engines/safe-ops-approval";
 import type { ExpectedSandboxBinding } from "../sandboxes/expected-binding";
 import { bus, channel, type BusEvent } from "../worker-events";
 import { appendStep } from "./repo";
@@ -18,44 +20,105 @@ function resolvedRequestId(payload: unknown): string | null {
   return typeof requestId === "string" ? requestId : null;
 }
 
-/** A read-only run's live observer (runtime-adapter.ts) declines every command
- *  and file change the runtime asks about. After a restart that observer is gone
- *  and the parked run's re-probe surfaces those requests as recovered events
- *  instead, so each one still open is declined here through the same reply
- *  path, idempotent on its receipt, and the refusal is recorded as a step like
- *  the live lane's. A reply that fails is retried by the next probe; it never
- *  blocks adoption. */
-export async function refuseRecoveredApprovals(
+/** Requests recovery can mark before publishing because the policy decision is local and deterministic. */
+export function recoverablePolicyApprovalIds(
+  events: readonly HarnessInterimEvent[],
+  sessionId: string,
+  permissionMode: Extract<PermissionMode, "read-only" | "safe-operations">,
+): ReadonlySet<string> {
+  if (permissionMode !== "safe-operations") return new Set();
+  const resolved = new Set(events
+    .filter((event) => event.eventType === "approval.resolved")
+    .map((event) => resolvedRequestId(event.payload)));
+  return new Set(events.flatMap((event) => {
+    if (event.eventType !== "approval.requested") return [];
+    const request = recordedApprovalRequest(event.payload, sessionId);
+    return request && !resolved.has(request.id) && safeOpsApprovalDecision(request) ? [request.id] : [];
+  }));
+}
+
+/** Keep policy-owned requests in the durable log while hiding them from pending UI. */
+export function markPolicyAnsweredApprovals(
+  events: readonly HarnessInterimEvent[],
+  policyAnswered: ReadonlySet<string>,
+): readonly HarnessInterimEvent[] {
+  return events.map((event) => {
+    if (event.eventType !== "approval.requested") return event;
+    const requestId = (event.payload as { id?: unknown } | null | undefined)?.id;
+    if (typeof requestId !== "string" || !policyAnswered.has(requestId) || !event.payload || typeof event.payload !== "object") return event;
+    return { ...event, payload: { ...event.payload, answered_by: "safe-operations" } };
+  });
+}
+
+/** After a restart the live policy observer is gone, so the parked run's
+ * re-probe answers each still-open request here through the same reply path.
+ * Read-only refusals retain their visible step. Safe operations accepts only
+ * policy nonmatches. A failed reply is retried by the next probe. */
+export async function answerRecoveredApprovals(
   input: {
     readonly runId: string;
     readonly threadId: string;
     readonly sessionId: string;
     readonly expectedSandbox: ExpectedSandboxBinding | null;
     readonly events: readonly HarnessInterimEvent[];
+    readonly permissionMode: Extract<PermissionMode, "read-only" | "safe-operations">;
+    readonly signal: AbortSignal;
+    /** Existing run-cancel and reconcile-claim checks, evaluated immediately before a reply. */
+    readonly canAnswer: () => boolean | Promise<boolean>;
   },
   approvals: RecoveredApprovalDependencies = {},
-): Promise<void> {
+): Promise<ReadonlySet<string>> {
   const resolved = new Set(
     input.events
       .filter((event) => event.eventType === "approval.resolved")
       .map((event) => resolvedRequestId(event.payload)),
   );
+  const answered = new Set<string>();
+  const policyAnswered = new Set<string>();
   for (const event of input.events) {
     if (event.eventType !== "approval.requested") continue;
     const request = recordedApprovalRequest(event.payload, input.sessionId);
     if (!request || resolved.has(request.id)) continue;
     try {
+      if (input.signal.aborted || !(await input.canAnswer())) return policyAnswered;
+      if (input.permissionMode === "safe-operations") {
+        const allowed = await answerSafeOpsRequest(
+          {
+            runId: input.runId,
+            threadId: input.threadId,
+            sessionId: input.sessionId,
+            request,
+            signal: input.signal,
+            expectedSandbox: input.expectedSandbox,
+            canReply: input.canAnswer,
+          },
+          answered,
+          (reply) => replyToRuntimeApproval(reply, approvals),
+        );
+        if (allowed) policyAnswered.add(request.id);
+        if (allowed && !allowed.alreadyAnswered) {
+          const step = await appendStep(input.runId, {
+            kind: allowed.step.kind,
+            label: allowed.step.label,
+            chip: allowed.step.chip ?? null,
+            code: null,
+          });
+          bus.emit(channel(input.runId), { type: "step", step } satisfies BusEvent);
+        }
+        continue;
+      }
       const refused = await refuseReadOnlyRequest(
         {
           runId: input.runId,
           threadId: input.threadId,
           sessionId: input.sessionId,
           request,
-          signal: new AbortController().signal,
+          signal: input.signal,
           expectedSandbox: input.expectedSandbox,
         },
         (reply) => replyToRuntimeApproval(reply, approvals),
       );
+      if (refused) policyAnswered.add(request.id);
       if (!refused || refused.alreadyAnswered) continue;
       const step = await appendStep(input.runId, {
         kind: refused.step.kind,
@@ -66,9 +129,10 @@ export async function refuseRecoveredApprovals(
       bus.emit(channel(input.runId), { type: "step", step } satisfies BusEvent);
     } catch (error) {
       console.error(
-        `[reconcile] read-only refusal of ${request.id} for run ${input.runId} failed; the next probe retries:`,
+        `[reconcile] permission policy answer for ${request.id} on run ${input.runId} failed; the next probe retries:`,
         error,
       );
     }
   }
+  return policyAnswered;
 }

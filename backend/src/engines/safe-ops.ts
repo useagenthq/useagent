@@ -2,19 +2,11 @@
 // The repository has a shell quoting helper but no shell parser in its declared
 // dependencies. Shell is not a data format with a standard JavaScript parser,
 // so this scanner deliberately recognizes only the bounded syntax needed here.
-
-import { scanSafeOpsCommand } from "./safe-ops-scanner";
+import { scanSafeOpsCommand, type ParsedCommand } from "./safe-ops-scanner";
+import { SAFE_OPS_AWK_PROGRAMS, SAFE_OPS_INTERPRETER_PROGRAMS, SAFE_OPS_REMOTE_COMMAND_PROGRAMS, SAFE_OPS_TASK_RUNNER_PROGRAMS, safeOpsProgramMatches, safeOpsRunnerInvocationMatches, safeOpsRunnerProgramMatches } from "./safe-ops-runners";
 import { SAFE_OPS_SHELLS, shellInvocation } from "./safe-ops-wrappers";
-
-export const SAFE_OPS_CATEGORIES = [
-  "delete-or-overwrite",
-  "services",
-  "network",
-  "credentials",
-] as const;
-
+export const SAFE_OPS_CATEGORIES = ["delete-or-overwrite", "services", "network", "credentials"] as const;
 export type SafeOpsCategory = (typeof SAFE_OPS_CATEGORIES)[number];
-
 export interface SafeOpsRule {
   readonly id: string;
   readonly category: SafeOpsCategory;
@@ -26,12 +18,7 @@ export interface SafeOpsRule {
   /** Shell syntax used when the rule is not associated with an executable. */
   readonly matchedBy?: "redirect" | "script" | "unreadable";
 }
-
-export interface SafeOpsMatch {
-  readonly rule: SafeOpsRule;
-  readonly command: string;
-}
-
+export interface SafeOpsMatch { readonly rule: SafeOpsRule; readonly command: string; }
 const rule = (
   id: string,
   category: SafeOpsCategory,
@@ -47,7 +34,6 @@ const rule = (
   ...(argumentSequences ? { argumentSequences } : {}),
   ...(matchedBy ? { matchedBy } : {}),
 });
-
 export const SAFE_OPS_RULES: readonly SafeOpsRule[] = [
   rule("delete.rm", "delete-or-overwrite", "Removes files or directories with rm.", ["rm"]),
   rule("delete.file-tools", "delete-or-overwrite", "Deletes or destroys file contents with rmdir, shred, or truncate.", ["rmdir", "shred", "truncate"]),
@@ -75,17 +61,19 @@ export const SAFE_OPS_RULES: readonly SafeOpsRule[] = [
   rule("delete.kubernetes", "delete-or-overwrite", "Deletes Kubernetes resources.", ["kubectl"], [["delete"]]),
   rule("delete.terraform", "delete-or-overwrite", "Destroys infrastructure through Terraform destroy or apply -destroy.", ["terraform"], [["destroy"], ["apply", "-destroy"]]),
   rule("delete.database", "delete-or-overwrite", "Runs DROP or TRUNCATE SQL through psql or mysql command text.", ["psql", "mysql"], [["-c", "DROP"], ["-c", "TRUNCATE"]]),
+  rule("execute.remote-command", "delete-or-overwrite", "Opens an SSH session or runs a remote command whose effects cannot be inspected.", SAFE_OPS_REMOTE_COMMAND_PROGRAMS),
+  rule("execute.task-runner", "delete-or-overwrite", "Runs a package manager or task runner; every invocation remains pending.", SAFE_OPS_TASK_RUNNER_PROGRAMS),
+  rule("execute.interpreter", "delete-or-overwrite", "Runs inline code or a script through a general-purpose interpreter whose effects cannot be inspected.", SAFE_OPS_INTERPRETER_PROGRAMS),
+  rule("execute.awk", "delete-or-overwrite", "Runs an awk program whose effects the control plane cannot inspect.", SAFE_OPS_AWK_PROGRAMS),
   rule("delete.script", "delete-or-overwrite", "Runs a script whose contents the control plane cannot inspect.", ["sh", "bash", "zsh", "dash", "ksh", "mksh", "fish"], undefined, "script"),
   rule("delete.shell-stream", "delete-or-overwrite", "Runs shell commands supplied through a pipe or heredoc.", ["sh", "bash", "zsh", "dash", "ksh", "mksh", "fish"]),
   rule("delete.unreadable", "delete-or-overwrite", "Cannot safely read a command because it is too large, malformed, or nested too deeply.", [], undefined, "unreadable"),
 ] as const;
-
 const MAX_COMMAND_LENGTH = 64 * 1024;
 const MAX_DEPTH = 6;
 const IDENTIFIER = /^[A-Za-z_][A-Za-z0-9_]*\+?=/;
 const EXTRA_PROGRAM = /^[A-Za-z0-9_.+-]+$/;
 const RULE_ID = /^[a-z0-9]+(?:[.-][a-z0-9]+)*$/;
-
 function validateRules(extraRules: readonly SafeOpsRule[]): void {
   if (extraRules.length > 100) throw new Error("safe-ops rules cannot contain more than 100 workspace rules");
   for (const candidate of extraRules) {
@@ -115,24 +103,17 @@ function validateRules(extraRules: readonly SafeOpsRule[]): void {
     }
   }
 }
-
-function basename(program: string): string {
-  return program.slice(program.lastIndexOf("/") + 1);
-}
-
+function basename(program: string): string { return program.slice(program.lastIndexOf("/") + 1); }
 interface Unwrapped {
-  readonly words: readonly string[];
-  readonly unsafeWords: readonly boolean[];
-  readonly nested: readonly string[];
-  readonly unreadable?: boolean;
+  readonly words: readonly string[]; readonly unsafeWords: readonly boolean[]; readonly nested: readonly string[];
+  readonly wrappers?: readonly string[]; readonly bindings?: boolean;
+  readonly unreadable?: boolean; readonly unsupported?: boolean;
 }
 
 interface UnwrapStep {
-  readonly index: number;
-  readonly nested: readonly string[];
-  readonly unreadable?: boolean;
-  readonly empty?: boolean;
-  readonly sudoEdit?: boolean;
+  readonly index: number; readonly nested: readonly string[]; readonly unreadable?: boolean;
+  readonly wrappers?: readonly string[]; readonly bindings?: boolean;
+  readonly empty?: boolean; readonly sudoEdit?: boolean; readonly unsupported?: boolean;
 }
 
 interface WrapperOptionDefinition {
@@ -298,9 +279,13 @@ function parseWrapperOptions(
 function unwrap(words: readonly string[], start: number): UnwrapStep {
   let index = start;
   const nested: string[] = [];
-  while (IDENTIFIER.test(words[index] ?? "")) index += 1;
+  const wrappers: string[] = [];
+  let bindings = false;
+  while (IDENTIFIER.test(words[index] ?? "")) { bindings = true; index += 1; }
   for (;;) {
     const program = basename(words[index] ?? "");
+    if (program === "sudo" || program === "doas" || program === "env" || program === "nice" ||
+      program === "timeout" || Object.hasOwn(WRAPPER_OPTIONS, program)) wrappers.push(program);
     if (program === "sudo") {
       index += 1;
       const parsed = parseWrapperOptions(words, index, WRAPPER_OPTIONS.sudo!);
@@ -316,15 +301,20 @@ function unwrap(words: readonly string[], start: number): UnwrapStep {
       if (parsed.present.has("C") || parsed.present.has("L")) return { index: words.length, nested, empty: true };
     } else if (program === "env") {
       index += 1;
-      const parsed = parseWrapperOptions(words, index, WRAPPER_OPTIONS.env!);
-      if (parsed.unreadable) return { index: parsed.index, nested, unreadable: true };
-      index = parsed.index;
-      const split = parsed.values.get("S") ?? parsed.values.get("split-string");
+      let split: string | undefined;
+      for (;;) {
+        const before = index;
+        const parsed = parseWrapperOptions(words, index, WRAPPER_OPTIONS.env!);
+        if (parsed.unreadable) return { index: parsed.index, nested, unreadable: true };
+        index = parsed.index;
+        split ??= parsed.values.get("S") ?? parsed.values.get("split-string");
+        while (IDENTIFIER.test(words[index] ?? "")) { bindings = true; index += 1; }
+        if (index === before) break;
+      }
       if (split !== undefined) {
         nested.push([split, ...words.slice(index)].join(" "));
-        return { index: words.length, nested, empty: true };
+        return { index: words.length, nested, empty: true, unsupported: true };
       }
-      while (IDENTIFIER.test(words[index] ?? "")) index += 1;
     } else if (program === "nice") {
       index += 1;
       if (/^--?\d+$/.test(words[index] ?? "")) index += 1;
@@ -353,9 +343,9 @@ function unwrap(words: readonly string[], start: number): UnwrapStep {
       }
       if (program === "chroot") index += 1;
     } else break;
-    while (IDENTIFIER.test(words[index] ?? "")) index += 1;
+    while (IDENTIFIER.test(words[index] ?? "")) { bindings = true; index += 1; }
   }
-  return { index, nested };
+  return { index, nested, wrappers, bindings };
 }
 
 const RESERVED_WORDS = new Set(["{", "}", "!", "if", "then", "elif", "else", "fi", "do", "done", "while", "until", "coproc", "esac"]);
@@ -445,9 +435,9 @@ interface Redirect {
   readonly unsafeTarget: boolean;
 }
 
-const REDIRECT_OPERATORS = new Set(["<", "<<", ">", ">>", ">|", "&>", "&>>", ">&"]);
-const SAFE_REDIRECT_TARGETS = new Set(["/dev/null", "/dev/stdout", "/dev/stderr"]);
-
+const REDIRECT_OPERATORS = new Set(["<", "<<", "<>", ">", ">>", ">|", "&>", "&>>", ">&"]);
+const SAFE_REDIRECT_TARGETS = new Set(["/dev/null"]);
+const SAFE_TEE_TARGETS = new Set(["/dev/null", "/dev/stdout", "/dev/stderr"]);
 function wordsWithoutRedirects(
   words: readonly string[],
   unsafeWords: readonly boolean[],
@@ -466,12 +456,17 @@ function wordsWithoutRedirects(
 function normalizeWords(words: readonly string[], unsafeWords: readonly boolean[]): Unwrapped {
   let index = 0;
   const nested: string[] = [];
+  const wrappers: string[] = [];
+  let bindings = false;
   for (;;) {
     const before = index;
     index = skipShellKeywords(words, index);
     const unwrapped = unwrap(words, index);
     nested.push(...unwrapped.nested);
+    wrappers.push(...(unwrapped.wrappers ?? []));
+    bindings ||= unwrapped.bindings === true;
     if (unwrapped.unreadable) return { words: [], unsafeWords: [], nested, unreadable: true };
+    if (unwrapped.unsupported) return { words: [], unsafeWords: [], nested, unsupported: true };
     if (unwrapped.sudoEdit) {
       return {
         words: ["sudoedit", ...words.slice(unwrapped.index)],
@@ -482,7 +477,7 @@ function normalizeWords(words: readonly string[], unsafeWords: readonly boolean[
     index = unwrapped.index;
     if (unwrapped.empty || index === before) break;
   }
-  return { words: words.slice(index), unsafeWords: unsafeWords.slice(index), nested };
+  return { words: words.slice(index), unsafeWords: unsafeWords.slice(index), nested, wrappers, bindings };
 }
 
 function redirects(words: readonly string[], operatorWords: readonly boolean[], unsafeWords: readonly boolean[] = []): readonly Redirect[] {
@@ -495,7 +490,7 @@ function redirects(words: readonly string[], operatorWords: readonly boolean[], 
 }
 
 function overwritesFile(redirect: Redirect): boolean {
-  return [">", ">|", "&>", ">&"].includes(redirect.operator) &&
+  return ["<>", ">", ">>", ">|", "&>", "&>>", ">&"].includes(redirect.operator) &&
     !SAFE_REDIRECT_TARGETS.has(redirect.target) &&
     redirect.target !== "-" &&
     !/^\d+$/.test(redirect.target) &&
@@ -563,6 +558,7 @@ function builtInMatches(
   words: readonly string[],
   operatorWords: readonly boolean[],
 ): boolean {
+  if (safeOpsRunnerProgramMatches(candidate.id, program)) return safeOpsRunnerInvocationMatches(candidate.id, program, args);
   switch (candidate.id) {
     case "overwrite.redirect": {
       return redirects(words, operatorWords).some(overwritesFile);
@@ -575,7 +571,7 @@ function builtInMatches(
         return args.some((arg) => {
           if (!optionsEnded && arg === "--") { optionsEnded = true; return false; }
           if (!optionsEnded && arg.startsWith("-")) return false;
-          return !SAFE_REDIRECT_TARGETS.has(arg);
+          return !SAFE_TEE_TARGETS.has(arg);
         });
       }
       if (program === "sed") {
@@ -675,7 +671,7 @@ function builtInMatches(
     case "delete.git":
       for (let index = 0; index < args.length;) {
         const option = args[index]!;
-        if (["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path"].includes(option)) { index += 2; continue; }
+        if (["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path", "--attr-source", "--config-env"].includes(option)) { index += 2; continue; }
         if (option.startsWith("-")) { index += 1; continue; }
         return (option === "clean" && args.slice(index + 1).some((arg) => /^-[^-]*f/.test(arg) || arg === "--force")) ||
           (option === "reset" && args.slice(index + 1).includes("--hard"));
@@ -693,15 +689,11 @@ function builtInMatches(
   }
 }
 
-function programMatches(ruleProgram: string, program: string): boolean {
-  return ruleProgram.endsWith("*") ? program.startsWith(ruleProgram.slice(0, -1)) : ruleProgram === program;
-}
-
 function opaqueProgram(words: readonly string[], rules: readonly SafeOpsRule[]): string | null {
   const raw = words[0] ?? "";
   if (!raw.includes("/")) return null;
   const program = basename(raw);
-  const known = rules.some((candidate) => candidate.programs.some((name) => programMatches(name, program))) ||
+  const known = rules.some((candidate) => safeOpsProgramMatches(candidate.id, candidate.programs, program)) ||
     SAFE_OPS_SHELLS.has(program) || Object.hasOwn(WRAPPER_OPTIONS, program);
   return known ? null : raw;
 }
@@ -774,11 +766,22 @@ function matchAtDepth(
       if (["delete.script", "delete.shell-stream", "delete.unreadable"].includes(candidate.id)) continue;
       if (candidate.id === "credentials.path") continue;
       if (candidate.matchedBy === "redirect") continue;
-      if (!candidate.programs.some((name) => programMatches(name, program)) && !(candidate.id === "delete.filesystem" && program.startsWith("mkfs."))) continue;
+      if (!safeOpsProgramMatches(candidate.id, candidate.programs, program) &&
+        !(candidate.id === "delete.filesystem" && program.startsWith("mkfs."))) continue;
       if (builtInMatches(candidate, program, args, segment.words, segment.operatorWords)) return { rule: candidate, command: segment.text };
     }
   }
   return null;
+}
+
+export function safeOpsCommandShape(segment: ParsedCommand) {
+  const executable = wordsWithoutRedirects(segment.words, segment.unsafeWords, segment.operatorWords);
+  const notPlain = segment.plainWords.map((plain) => !plain);
+  const plain = wordsWithoutRedirects(segment.words, notPlain, segment.operatorWords);
+  const unwrapped = normalizeWords(executable.words, executable.unsafeWords);
+  const literal = normalizeWords(executable.words, plain.unsafeWords);
+  const shell = shellInvocation(unwrapped.words, redirects(segment.words, segment.operatorWords, segment.unsafeWords));
+  return { unwrapped, literal, shell };
 }
 
 /** Returns the first unsafe simple command, scanning nested shell forms too. */

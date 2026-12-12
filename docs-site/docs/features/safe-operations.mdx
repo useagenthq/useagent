@@ -1,28 +1,73 @@
 ---
-title: Safe operations matcher
-description: The first slice of an approval preset for destructive commands.
+title: Safe operations
+description: Ask before commands that can change important system state.
 ---
 
-# Safe operations matcher
+# Safe operations
 
-This first slice adds the command matcher and its readable rule list. Turning it
-on as an approval preset in workspace settings is the next step. When wired,
-the agent will show the exact matching command and a member can approve or deny
-it before execution.
+Choose **Safe operations** from a run's Permissions menu. Commands from a short
+list run; everything else, including edits, asks. The control plane automatically accepts file
+reads and only the literal, argument-checked commands listed below when they do
+not match a risky rule. It records each automatic acceptance in the run log.
 
-The matcher scans command lists, pipes, nested shell commands, common wrappers,
-shell command strings, and opaque script entry points. Workspaces can extend
-the list with plain program names and argument-token sequences. Extensions are
-data, not regular expressions.
+Everything uncertain remains pending for a member. This includes matching or
+unreadable commands, unknown programs, JSON and other non-plain command details,
+details cut at the runtime limit, every interpreter and task-runner invocation,
+SSH sessions and remote commands, every awk-family
+program, unknown request kinds, and every file change. Command substitution,
+parameter and brace expansion,
+assignments, `eval`, shell functions, aliases, here-input, line continuations,
+command launchers, rebinding builtins, `xargs`, `env -S`, Git execution hooks,
+sed scripts, and unquoted filename globs (`*`, `?`, and `[...]`) also remain pending.
+File-change prompts are free-form and cannot reliably
+name every path or change kind, so they are never accepted automatically. A
+label such as `Bash: ` or `Run command: ` is removed and the remainder is
+classified too. **Always allow** is not offered for Safe operations runs because
+a session-wide grant would bypass checks on later requests.
 
-The source of truth is `backend/src/engines/safe-ops.ts`; its test checks every
-rule below so this page cannot silently drift.
+The preset applies to one run. Saving extra rules in workspace settings is a
+later step. The matcher already accepts validated extension rules internally,
+but this release does not persist or load them from workspace settings.
 
-Limits: the matcher reads shell syntax only; commands hidden in other
-interpreters (for example `python3 -c`) or built at run time from variables are
-not matched, except that a program word that is itself an expansion fails
-closed. Plain `cp` and `mv` are not matched unless they touch a credential path;
-a workspace can add them as extra rules.
+The matcher scans command lists, pipes, redirects, and nested groups. Every
+wrapper command remains pending. Shell command strings and opaque script entry
+points remain pending.
+
+The accepted program allowlist is: `ls`, `pwd`, `cat`, `head`, `tail`,
+`wc`, `grep`, `egrep`, `fgrep`, `echo`, `printf`, `stat`, `du`, `df`,
+`which`, `uname`, `whoami`, `id`, `hostname`, `printenv`, bare `env`, `true`,
+`false`, `test`, `[`, `sleep`, `mkdir`, `touch`, `realpath`, `readlink`,
+`dirname`, `basename`, `comm`, `cmp`, `diff`, `jq`, `find`, and `git`.
+`hostname` accepts no operands. Programs with output-file or command-execution
+options, including `file`, `cp`, `mv`, `ln`, `sort`, `uniq`, `tree`, `rg`, `date`,
+`tee`, `sed`, `cut`, and `tr`, are not on the list.
+
+Arguments are checked too. `printf -v`, diff output options, and the find actions
+`-delete`, `-exec`, `-execdir`, `-ok`, `-okdir`, `-fls`, and `-fprint*` remain pending. Git accepts only
+`status`, `log`, `diff`, `show`, branch listing, `rev-parse`, `ls-files`,
+`blame`, `describe`, `shortlog`, `remote -v`, tag listing, and `stash list`,
+with only `--no-pager` as a global option. The Git long options `--output`,
+`--ext-diff`, `--textconv`, `--open-files-in-pager`, `--exec`, and
+`--upload-pack`, including their abbreviations, remain pending. `git add`,
+`git commit`, and `git grep` remain pending.
+
+Any write redirect remains pending unless its target is exactly `/dev/null`.
+This includes `>`, `>>`, `>|`, `&>`, `&>>`, file-targeted `>&`, and `<>`.
+
+The source of truth is `backend/src/engines/safe-ops-understanding.ts` for the
+allowlist and `backend/src/engines/safe-ops.ts` for risky rules.
+
+Limits: the matcher reads shell syntax only. Commands built at run time from
+variables remain pending in every command word. Interpreters that
+run code or script files, including code supplied through standard input, remain
+pending. Every invocation of a known package manager or task runner remains
+pending too because the control plane does not inspect its effects. Every
+`awk`, `gawk`, `mawk`, or
+`nawk` program remains pending for the
+same reason, including programs loaded with `-f` or `--file`. `cp`, `mv`, and
+`ln` always remain pending.
+Workspace-saved extension rules are a later step. Programs and Git subcommands
+outside the allowlist remain pending.
 
 | Rule | Category | Programs or syntax | What it matches |
 | --- | --- | --- | --- |
@@ -52,6 +97,10 @@ a workspace can add them as extra rules.
 | `delete.kubernetes` | Delete or overwrite | `kubectl` | Deletes Kubernetes resources. |
 | `delete.terraform` | Delete or overwrite | `terraform` | Destroys infrastructure through Terraform destroy or apply -destroy. |
 | `delete.database` | Delete or overwrite | `psql`, `mysql` | Runs DROP or TRUNCATE SQL through psql or mysql command text. |
+| `execute.remote-command` | Delete or overwrite | `ssh` | Opens an SSH session or runs a remote command whose effects cannot be inspected. |
+| `execute.task-runner` | Delete or overwrite | `npm`, `pnpm`, `yarn`, `bun`, `cargo`, `go`, `make`, `just`, `npx`, `bunx`, `deno`, `pip`, `poetry`, `uv`, `gradle`, `gradlew`, `mvn`, `rake`, `composer` | Runs a package manager or task runner; every invocation remains pending. |
+| `execute.interpreter` | Delete or overwrite | `python`, `python3`, `pypy`, `pypy3`, `node`, `nodejs`, `perl`, `ruby`, `php`, `deno` | Runs inline code or a script through a general-purpose interpreter whose effects cannot be inspected. |
+| `execute.awk` | Delete or overwrite | `awk`, `gawk`, `mawk`, `nawk` | Runs an awk program whose effects the control plane cannot inspect. |
 | `delete.script` | Delete or overwrite | `sh`, `bash`, `zsh`, `dash`, `ksh`, `mksh`, `fish`, and script syntax | Runs a script whose contents the control plane cannot inspect. |
 | `delete.shell-stream` | Delete or overwrite | `sh`, `bash`, `zsh`, `dash`, `ksh`, `mksh`, `fish` | Runs shell commands supplied through a pipe or heredoc. |
 | `delete.unreadable` | Delete or overwrite | unreadable shell syntax | Cannot safely read a command because it is too large, malformed, or nested too deeply. |
