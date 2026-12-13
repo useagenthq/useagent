@@ -271,6 +271,8 @@ export function scanSafeOpsCommand(command: string): ScanResult {
     }
     if (char === "#" && !wordStarted) unsupported = true;
     if ((char === "<" || char === ">") && command[index + 1] === "(") unsupported = true;
+    // `((` opens an arithmetic command, not two groups: Bash evaluates it and can assign variables.
+    if (char === "(" && command[index + 1] === "(") unsupported = true;
     if (char === "(") { index = takeNested(index + 1, ")"); continue; }
     if (char === ")") {
       if (caseMode) finishCommand(index, ")");

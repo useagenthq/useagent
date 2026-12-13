@@ -53,6 +53,8 @@ describe("Safe operations approval policy", () => {
     "cat < notes.txt~",
     "echo {fd}",
     "ls {fd} >/dev/null",
+    "( (ls) )",
+    "diff -u before.txt after.txt",
   ])("accepts a fully understood plain command without a listed operation: %s", (detail) => {
     expect(safeOpsApprovalDecision(request("plain", "command", detail))).toBe("accept");
   });
@@ -120,6 +122,29 @@ describe("Safe operations approval policy", () => {
     "ls {fd}>&-",
     "ls; ls {fd}>/dev/null",
   ])("keeps a named descriptor redirect pending: Bash assigns the descriptor to the variable: %s", (detail) => {
+    expect(commandIsFullyUnderstood(detail)).toBe(false);
+    expect(safeOpsApprovalDecision(request("pending", "command", detail))).toBeNull();
+  });
+
+  test.each([
+    "((ls))",
+    "((ls , x = 1))",
+    "(( ls , PATH = 0 ))",
+    "(((ls)))",
+    "ls; ((ls , x = 1))",
+    "ls && ((ls , x = 1))",
+  ])("keeps an arithmetic command pending: Bash evaluates it, which can assign a variable: %s", (detail) => {
+    expect(commandIsFullyUnderstood(detail)).toBe(false);
+    expect(safeOpsApprovalDecision(request("pending", "command", detail))).toBeNull();
+  });
+
+  test.each([
+    "diff -l before.txt after.txt",
+    "diff --paginate before.txt after.txt",
+    "diff --pag before.txt after.txt",
+    "diff -ul before.txt after.txt",
+    "diff -lu before.txt after.txt",
+  ])("keeps diff pagination pending: diff runs pr for it: %s", (detail) => {
     expect(commandIsFullyUnderstood(detail)).toBe(false);
     expect(safeOpsApprovalDecision(request("pending", "command", detail))).toBeNull();
   });

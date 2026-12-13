@@ -191,6 +191,9 @@ export async function replyToRuntimeApproval(input: {
   /** An automatic answer's fence, checked in the transaction the answer is
    *  written from: after the runtime read and any socket open. */
   readonly canReply?: AutomaticAnswerFence;
+  /** An automatic answer's policy, decided again on the runtime's own copy of
+   *  the request: recovery decides from the ledger's copy, which is redacted. */
+  readonly qualifies?: (request: RuntimeApprovalRequest) => boolean;
 }, dependencies: Partial<RuntimeApprovalReplyDependencies> = {}): Promise<{ alreadyAnswered: boolean }> {
   const resolveSandbox = dependencies.resolveSandbox ?? resolveRuntimeApprovalSandbox;
   const request = dependencies.request ?? requestRuntimeEnvironment;
@@ -213,6 +216,13 @@ export async function replyToRuntimeApproval(input: {
   const signal = AbortSignal.any([input.signal, AbortSignal.timeout(RUNTIME_APPROVAL_TIMEOUT_MS)]);
   const snapshot = await readRuntimeThreadView(sandbox, input.sessionId, signal, request);
   const pending = assertRuntimeApprovalPending(snapshot, input.sessionId, input.requestId);
+  if (input.qualifies && !input.qualifies(pending)) {
+    throw new RuntimeApprovalError(
+      "approval_reply_fenced",
+      409,
+      "the runtime's copy of this request does not qualify for the automatic answer",
+    );
+  }
   if (!approvalDecisionAllowed(input.permissionMode, pending, decision)) {
     throw new RuntimeApprovalError(
       "approval_refused_read_only",

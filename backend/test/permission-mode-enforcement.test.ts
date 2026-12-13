@@ -168,6 +168,7 @@ describe("permission mode enforcement in the runtime adapter", () => {
       expectedSandbox: null,
       permissionMode: "safe-operations",
       canReply: expect.any(Function),
+      qualifies: expect.any(Function),
     }]);
     expect(steps.filter((step) => step.chip === "safe-operations")).toEqual([{
       kind: "task",

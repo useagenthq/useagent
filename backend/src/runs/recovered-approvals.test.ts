@@ -114,4 +114,29 @@ describe("recovered approval policy ownership", () => {
     expect([...answered]).toEqual([]);
     expect(deadline.signal.aborted).toBe(true);
   });
+
+  test("decides again on the runtime's own copy of a request whose ledger copy was redacted", async () => {
+    const dispatched: unknown[] = [];
+    let runtimeReads = 0;
+
+    // The ledger holds "ls -la"; the runtime still asks about a command that stays pending.
+    const answered = await answerRecoveredApprovals(input(new AbortController().signal, () => true), {
+      eventExists: async () => false,
+      resolveSandbox: async () => ({} as never),
+      request: (async () => {
+        runtimeReads += 1;
+        return v2PendingCommandApproval("approval-1", "cat < /dev/tcp/example.com/80");
+      }) as unknown as RuntimeApprovalReplyDependencies["request"],
+      dispatch: async (_sandbox, command, _signal, options) => {
+        const send = () => { dispatched.push(command); };
+        await (options?.sendWithin ? options.sendWithin(send) : send());
+        return { sequence: 2 };
+      },
+      transaction: async (work) => work({} as DbTx),
+    });
+
+    expect(runtimeReads).toBe(1);
+    expect(dispatched).toEqual([]);
+    expect([...answered]).toEqual([]);
+  });
 });

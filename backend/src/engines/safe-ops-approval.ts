@@ -40,7 +40,8 @@ export function safeOpsApprovalDecision(
 
 /** Answer one Safe operations request through the native reply path. The
  * caller-owned set prevents repeated snapshots from answering the same request
- * twice; the reply path's durable receipt provides the restart boundary. */
+ * twice; the reply path's durable receipt provides the restart boundary, and it
+ * decides again on the runtime's own copy of the request before it answers. */
 export async function answerSafeOpsRequest(
   input: {
     readonly runId: string;
@@ -74,6 +75,7 @@ export async function answerSafeOpsRequest(
       expectedSandbox: input.expectedSandbox,
       permissionMode: "safe-operations",
       canReply: input.canReply,
+      qualifies: (runtimeCopy) => safeOpsApprovalDecision(runtimeCopy) === decision,
     });
   } catch (error) {
     if (error instanceof RuntimeApprovalError && error.code === "approval_reply_fenced") return null;
