@@ -1,21 +1,22 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { db } from "../src/db/client";
 import { providerEvents, reconcileQueue, runs } from "../src/db/schema";
 import { createTurnProjector } from "../src/engines/turn-projector";
 import type { EngineRunContext, HarnessInterimEvent } from "../src/engines/types";
 import { runtimeThreadView } from "../src/engines/runtime-v2-view";
-import { v2Item, v2Projection, v2Run, v2Snapshot } from "../src/engines/runtime-v2.test-support";
+import { v2Item, v2PendingCommandApproval, v2Projection, v2Run, v2Snapshot } from "../src/engines/runtime-v2.test-support";
 import { drainProviderEvents } from "../src/runs/provider-events";
 import { createSecretRedactor } from "../src/secrets/redact";
 import { acceptRunCancel } from "../src/commands/cancel";
 import { canAnswerRecoveredApproval } from "../src/runs/recovered-approval-ownership";
 import { claimDueReconciles, deleteReconcile, enqueueReconcile } from "../src/runs/reconcile-queue";
 import { runDueReconciles } from "../src/runs/recovery";
+import { stopRun } from "../src/runs/stop";
 import { providerSessionBinding } from "@useagent/agent-harness/canonical";
 import { providerProtocolIdentity } from "@useagent/agent-harness/control";
 import { t3ProviderDrivers } from "../src/engines/t3-provider-driver";
-import { approvalEventId } from "../src/engines/runtime-approval";
+import { approvalEventId, type RuntimeApprovalReplyDependencies } from "../src/engines/runtime-approval";
 
 function approvalSnapshot(runId: string) {
   const threadId = `useagent-thread-${runId}`;
@@ -24,7 +25,7 @@ function approvalSnapshot(runId: string) {
     runs: [v2Run({ id: runId, status: "running", completedAt: null, threadId })],
     turnItems: [v2Item({
       id: "approval-item", type: "approval_request", runId, threadId, status: "waiting",
-      requestId: "approval-1", requestKind: "command", prompt: "git status",
+      requestId: "approval-1", requestKind: "command", prompt: "ls -la",
     })],
     runtimeRequests: [{ id: "approval-1", kind: "command", status: "pending" }],
     providerSessions: [],
@@ -73,7 +74,7 @@ test("the real turn projector marks an approval only after the policy answer is 
   expect(payload).toEqual({
     id: "approval-1",
     requestKind: "command",
-    detail: "git status",
+    detail: "ls -la",
     answered_by: "safe-operations",
   });
 });
@@ -84,7 +85,7 @@ test("the real turn projector restores an unmarked approval when the policy answ
   expect(payload).toEqual({
     id: "approval-1",
     requestKind: "command",
-    detail: "git status",
+    detail: "ls -la",
   });
 });
 
@@ -143,7 +144,7 @@ async function parkedPolicyRun() {
   const event: HarnessInterimEvent = {
     id: approvalEventId(runId, "approval-1", "requested"), runScopedId: true,
     provider: "t3", eventType: "approval.requested", sessionId,
-    payload: { id: "approval-1", sessionID: sessionId, requestKind: "command", detail: "git status" },
+    payload: { id: "approval-1", sessionID: sessionId, requestKind: "command", detail: "ls -la" },
   };
   await enqueueReconcile({
     runId, threadId: runId, sandboxId, sessionId, sinceAt: new Date(0),
@@ -151,6 +152,33 @@ async function parkedPolicyRun() {
   });
   return { runId, event };
 }
+
+test("a real Stop that lands while the recovered reply reads the runtime sends no accept", async () => {
+  const { runId, event } = await parkedPolicyRun();
+  const dispatched: unknown[] = [];
+  const stops: unknown[] = [];
+  const logged = spyOn(console, "error").mockImplementation(() => {});
+  try {
+    await runDueReconciles(async () => ({ status: "in_progress", events: [event] }), async () => {}, {
+      eventExists: async () => false,
+      resolveSandbox: async () => ({} as never),
+      request: (async () => {
+        stops.push(await stopRun({ orgId: `org-${runId}`, actorId: null, runId }));
+        return v2PendingCommandApproval("approval-1", "ls -la");
+      }) as unknown as RuntimeApprovalReplyDependencies["request"],
+      dispatch: async (_sandbox, command) => { dispatched.push(command); return { sequence: 2 }; },
+    });
+  } finally {
+    logged.mockRestore();
+  }
+
+  expect(stops).toEqual([{ status: "cancelling", replay: false, children: 0 }]);
+  expect(dispatched).toEqual([]);
+  expect(await db.select().from(providerEvents)
+    .where(eq(providerEvents.id, approvalEventId(runId, "approval-1", "responded")))).toEqual([]);
+  const [run] = await db.select({ status: runs.status }).from(runs).where(eq(runs.id, runId));
+  expect(run?.status).toBe("failed");
+});
 
 test("a failed recovered reply leaves the stored request unmarked and pending through the real reconcile entry point", async () => {
   const { runId, event } = await parkedPolicyRun();
@@ -162,7 +190,7 @@ test("a failed recovered reply leaves the stored request unmarked and pending th
   const [stored] = await db.select().from(providerEvents).where(eq(providerEvents.runId, runId));
   const payload = JSON.parse(stored!.payload!);
   expect(payload).toEqual({
-    id: "approval-1", sessionID: "session-1", requestKind: "command", detail: "git status",
+    id: "approval-1", sessionID: "session-1", requestKind: "command", detail: "ls -la",
   });
 });
 
@@ -186,7 +214,7 @@ test("an unrecordable event cannot leave a later failed recovered reply marked",
     runs: [v2Run({ id: runId, status: "running", completedAt: null, threadId })],
     turnItems: ["approval-1", "approval-2"].map((requestId, ordinal) => v2Item({
       id: `item-${requestId}`, type: "approval_request", runId, threadId, status: "waiting",
-      requestId, requestKind: "command", prompt: "git status", ordinal,
+      requestId, requestKind: "command", prompt: "ls -la", ordinal,
     })),
     runtimeRequests: ["approval-1", "approval-2"].map((id) => ({ id, kind: "command", status: "pending" })),
     providerSessions: [],
@@ -211,7 +239,7 @@ test("an unrecordable event cannot leave a later failed recovered reply marked",
     .find((payload) => payload.id === "approval-2");
   expect(replies).toBe(2);
   expect(secondPayload).toEqual({
-    id: "approval-2", sessionID: "session-1", requestKind: "command", detail: "git status",
+    id: "approval-2", sessionID: "session-1", requestKind: "command", detail: "ls -la",
   });
 });
 
@@ -236,7 +264,7 @@ test("a tick that lost its claim cannot overwrite its replacement tick's approva
 
   const [stored] = await db.select().from(providerEvents).where(eq(providerEvents.runId, runId));
   expect(JSON.parse(stored!.payload!)).toEqual({
-    id: "approval-1", sessionID: "session-1", requestKind: "command", detail: "git status",
+    id: "approval-1", sessionID: "session-1", requestKind: "command", detail: "ls -la",
     answered_by: "safe-operations",
   });
 });

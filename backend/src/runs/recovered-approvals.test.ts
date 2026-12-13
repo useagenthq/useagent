@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import type { RuntimeApprovalReplyDependencies } from "../engines/runtime-approval";
+import { v2PendingCommandApproval } from "../engines/runtime-v2.test-support";
 import type { HarnessInterimEvent } from "../engines/types";
 import { answerRecoveredApprovals, markPolicyAnsweredApprovals, recoverablePolicyApprovalIds } from "./recovered-approvals";
 
@@ -6,7 +8,7 @@ const approval: HarnessInterimEvent = {
   id: "event-1",
   provider: "t3",
   eventType: "approval.requested",
-  payload: { id: "approval-1", requestKind: "command", detail: "git status" },
+  payload: { id: "approval-1", requestKind: "command", detail: "ls -la" },
 };
 
 const input = (signal: AbortSignal, canAnswer: () => boolean | Promise<boolean>) => ({
@@ -39,10 +41,10 @@ describe("recovered approval policy ownership", () => {
     expect(marked[0]?.payload).toEqual({
       id: "approval-1",
       requestKind: "command",
-      detail: "git status",
+      detail: "ls -la",
       answered_by: "safe-operations",
     });
-    expect(JSON.stringify(marked)).toContain("git status");
+    expect(JSON.stringify(marked)).toContain("ls -la");
   });
 
   test("a Stop after the first check but before reply sends no accept", async () => {
@@ -79,5 +81,30 @@ describe("recovered approval policy ownership", () => {
     expect(ownershipChecks).toBe(2);
     expect(runtimeReads).toBe(0);
     expect([...answered]).toEqual([]);
+  });
+
+  test("a Stop that lands while the reply reads the runtime sends no accept", async () => {
+    const deadline = new AbortController();
+    let stopped = false;
+    const dispatched: unknown[] = [];
+
+    const answered = await answerRecoveredApprovals(input(deadline.signal, () => {
+      // Like canAnswerRecoveredApproval: a Stop or lost claim also ends the recovery deadline.
+      if (stopped) deadline.abort(new Error("recovery ownership ended"));
+      return !stopped;
+    }), {
+      eventExists: async () => false,
+      resolveSandbox: async () => ({} as never),
+      request: (async () => {
+        stopped = true;
+        return v2PendingCommandApproval("approval-1", "ls -la");
+      }) as unknown as RuntimeApprovalReplyDependencies["request"],
+      dispatch: async (_sandbox, command) => { dispatched.push(command); return { sequence: 2 }; },
+    });
+
+    expect(stopped).toBe(true);
+    expect(dispatched).toEqual([]);
+    expect([...answered]).toEqual([]);
+    expect(deadline.signal.aborted).toBe(true);
   });
 });

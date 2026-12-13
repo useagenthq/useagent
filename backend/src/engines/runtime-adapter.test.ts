@@ -28,7 +28,7 @@ import { scriptedFollow, v2Projection, v2ProviderThread, v2Run, v2Session, v2Sna
 import { runtimeThreadView } from "./runtime-v2-view";
 import { createForeignRunGuard, FOREIGN_RUN_REASON } from "./runtime-foreign-runs";
 import { SANDBOX_NAME_PREFIX } from "../sandboxes/sandbox-names";
-import { RuntimeApprovalError } from "./runtime-approval";
+import { replyToRuntimeApproval, RuntimeApprovalError, type RuntimeApprovalReplyDependencies } from "./runtime-approval";
 import type { TurnProjector } from "./turn-projector";
 
 /** A runtime thread whose provider session is `sessionStatus` after its latest run `runId` in `runState`. */
@@ -77,7 +77,7 @@ function approvalTurn(sequence: number) {
       ordinal: 1,
       requestId: "approval-1",
       requestKind: "command",
-      prompt: "git status",
+      prompt: "ls -la",
     }],
     runtimeRequests: [{ id: "approval-1", kind: "command", status: "pending" }],
     providerSessions: [],
@@ -1049,7 +1049,7 @@ describe("T3 run adapter gate", () => {
       expect(retryDelays).toEqual([1_000]);
       expect(steps).toEqual([{ label: "Allowed by Safe operations: run a command", chip: "safe-operations", kind: "task" }]);
       expect(policyAnswers).toEqual([true]);
-      expect(JSON.stringify(records)).toContain("git status");
+      expect(JSON.stringify(records)).toContain("ls -la");
       expect(logged).toHaveBeenCalledTimes(1);
     } finally {
       logged.mockRestore();
@@ -1119,6 +1119,54 @@ describe("T3 run adapter gate", () => {
     if (state === "stopped") await expect(run).rejects.toThrow("Stopped by user");
     else await expect(run).resolves.toBe("done");
     expect(replies).toBe(0);
+  });
+
+  test.each(["stopped", "settled"])("a run %s while the live reply reads the runtime gets no accept", async (state) => {
+    const controller = new AbortController();
+    const stop = new Error("Stopped by user");
+    let settled = false;
+    const dispatched: unknown[] = [];
+    const policyAnswers: boolean[] = [];
+    const logged = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const { follow } = scriptedFollow([approvalTurn(11)]);
+      const run = waitForRuntimeTurn(
+        turnContext(`run-safe-read-${state}`, { permissionMode: "safe-operations", signal: controller.signal }),
+        {} as SandboxHandle,
+        new Map(),
+        runtimeThreadView(v2Turn({ sequence: 10, runId: "turn-prior", status: "completed", text: "old" })),
+        createSecretRedactor([]),
+        {
+          followRuntimeThread: follow,
+          readThreadSnapshot: noRead,
+          guardForeignRuns: noGuard,
+          safeOpsCanAnswer: async () => !settled,
+          // The real reply path, with the runtime and the ledger faked: Stop or
+          // settlement lands while the reply reads the runtime thread.
+          replyToRuntimeApproval: (reply) => replyToRuntimeApproval(reply, {
+            eventExists: async () => false,
+            resolveSandbox: async () => ({} as SandboxHandle),
+            request: (async () => {
+              if (state === "stopped") controller.abort(stop);
+              else settled = true;
+              return approvalTurn(11);
+            }) as unknown as RuntimeApprovalReplyDependencies["request"],
+            dispatch: async (_sandbox, command) => { dispatched.push(command); return { sequence: 12 }; },
+            recordEvent: (async () => {}) as unknown as RuntimeApprovalReplyDependencies["recordEvent"],
+          }),
+          safeOpsRetryDelay: async () => {},
+        },
+        null,
+        approvalProjector(1, policyAnswers),
+      );
+
+      if (state === "stopped") await expect(run).rejects.toBe(stop);
+      else await expect(run).resolves.toBe("done");
+      expect(dispatched).toEqual([]);
+      if (state === "settled") expect(policyAnswers).toEqual([false]);
+    } finally {
+      logged.mockRestore();
+    }
   });
 
   test("a Safe operations retry wait stops with the turn signal", async () => {

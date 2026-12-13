@@ -157,7 +157,7 @@ describe("permission mode enforcement in the runtime adapter", () => {
   });
 
   test("a Safe operations run accepts a harmless command once through the native reply path", async () => {
-    const { ctx, replies, steps } = await driveTurn("safe-operations", "command", "git status");
+    const { ctx, replies, steps } = await driveTurn("safe-operations", "command", "ls -la");
     expect(replies).toEqual([{
       runId: ctx.runId,
       threadId: ctx.threadId,
@@ -167,6 +167,7 @@ describe("permission mode enforcement in the runtime adapter", () => {
       signal: ctx.signal,
       expectedSandbox: null,
       permissionMode: "safe-operations",
+      canReply: expect.any(Function),
     }]);
     expect(steps.filter((step) => step.chip === "safe-operations")).toEqual([{
       kind: "task",

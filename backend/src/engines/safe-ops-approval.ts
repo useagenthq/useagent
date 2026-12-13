@@ -1,7 +1,7 @@
 import type { ExpectedSandboxBinding } from "../sandboxes/expected-binding";
 import { matchSafeOps } from "./safe-ops";
 import { commandIsFullyUnderstood } from "./safe-ops-understanding";
-import type { RuntimeApprovalReply, RuntimeApprovalRequest } from "./runtime-approval";
+import { RuntimeApprovalError, type RuntimeApprovalReply, type RuntimeApprovalRequest } from "./runtime-approval";
 import { RUNTIME_DETAIL_LIMIT } from "./runtime-v2-view";
 import type { EmitStep } from "./types";
 
@@ -44,8 +44,9 @@ export async function answerSafeOpsRequest(
     readonly request: RuntimeApprovalRequest;
     readonly signal: AbortSignal;
     readonly expectedSandbox: ExpectedSandboxBinding | null;
-    /** Re-check lifecycle ownership immediately before the runtime reply. */
-    readonly canReply?: () => boolean | Promise<boolean>;
+    /** Lifecycle ownership: checked before the reply starts and again by the
+     *  reply immediately before its dispatch. */
+    readonly canReply: () => boolean | Promise<boolean>;
   },
   answeredRequests: Set<string>,
   reply: RuntimeApprovalReply,
@@ -54,18 +55,25 @@ export async function answerSafeOpsRequest(
   const decision = safeOpsApprovalDecision(input.request);
   if (!decision) return null;
   input.signal.throwIfAborted();
-  if (input.canReply && !(await input.canReply())) return null;
+  if (!(await input.canReply())) return null;
   input.signal.throwIfAborted();
-  const result = await reply({
-    runId: input.runId,
-    threadId: input.threadId,
-    sessionId: input.sessionId,
-    requestId: input.request.id,
-    decision,
-    signal: input.signal,
-    expectedSandbox: input.expectedSandbox,
-    permissionMode: "safe-operations",
-  });
+  let result: { alreadyAnswered: boolean };
+  try {
+    result = await reply({
+      runId: input.runId,
+      threadId: input.threadId,
+      sessionId: input.sessionId,
+      requestId: input.request.id,
+      decision,
+      signal: input.signal,
+      expectedSandbox: input.expectedSandbox,
+      permissionMode: "safe-operations",
+      canReply: input.canReply,
+    });
+  } catch (error) {
+    if (error instanceof RuntimeApprovalError && error.code === "approval_reply_fenced") return null;
+    throw error;
+  }
   answeredRequests.add(input.request.id);
   const action = input.request.requestKind === "file-read" ? "read a file" : "run a command";
   return {

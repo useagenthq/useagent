@@ -156,6 +156,9 @@ export async function replyToRuntimeApproval(input: {
   readonly expectedSandbox?: ExpectedSandboxBinding | null;
   /** The run's permission policy: a read-only run never lets a command or file change through. */
   readonly permissionMode: PermissionMode;
+  /** An automatic answer's lifecycle fence (Stop, settlement, recovery ownership),
+   *  checked again after the runtime read and immediately before the dispatch. */
+  readonly canReply?: () => boolean | Promise<boolean>;
 }, dependencies: Partial<RuntimeApprovalReplyDependencies> = {}): Promise<{ alreadyAnswered: boolean }> {
   const resolveSandbox = dependencies.resolveSandbox ?? resolveRuntimeApprovalSandbox;
   const request = dependencies.request ?? requestRuntimeEnvironment;
@@ -198,6 +201,19 @@ export async function replyToRuntimeApproval(input: {
       nativeSessionId: input.sessionId,
       payload: { requestId: input.requestId, decision },
     }, { required: true });
+  }
+  if (input.canReply) {
+    // Stop or a lost owner can land while the reads above are in flight, and a
+    // live turn socket sends even on an aborted signal: drop the answer here.
+    signal.throwIfAborted();
+    if (!(await input.canReply())) {
+      throw new RuntimeApprovalError(
+        "approval_reply_fenced",
+        409,
+        "the run stopped or changed owner before this automatic answer was sent",
+      );
+    }
+    signal.throwIfAborted();
   }
   await dispatch(sandbox, {
     ...buildV2RuntimeRequestRespond({

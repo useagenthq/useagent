@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { RuntimeApprovalReply, RuntimeApprovalRequest } from "./runtime-approval";
+import { RuntimeApprovalError, type RuntimeApprovalReply, type RuntimeApprovalRequest } from "./runtime-approval";
 import { answerSafeOpsRequest, safeOpsApprovalDecision } from "./safe-ops-approval";
 import { scanSafeOpsCommand } from "./safe-ops-scanner";
 import { commandIsFullyUnderstood } from "./safe-ops-understanding";
@@ -18,7 +18,7 @@ const request = (
 
 describe("Safe operations approval policy", () => {
   test("accepts a harmless command", () => {
-    expect(safeOpsApprovalDecision(request("1", "command", "git status"))).toBe("accept");
+    expect(safeOpsApprovalDecision(request("1", "command", "wc -l README.md"))).toBe("accept");
     expect(safeOpsApprovalDecision(request("2", "command", "pwd"))).toBe("accept");
     expect(safeOpsApprovalDecision(request("3", "command", "ls"))).toBe("accept");
     expect(safeOpsApprovalDecision(request("4", "command", "cat file"))).toBe("accept");
@@ -31,35 +31,85 @@ describe("Safe operations approval policy", () => {
     "find . -name x",
     "find . -name '*.ts'",
     "grep -rn 'a*' .",
-    "git diff -- source",
     "echo eval",
-    "git log --grep=eval",
     "echo a#b",
     "ls -la",
     "cat file",
     "mkdir -p out",
+    "mkdir -p .github/workflows",
+    "touch notes.txt .gitignore",
     "env",
     "ls > /dev/null",
     "ls 2>/dev/null",
-    "git --no-pager log",
-    "git show HEAD",
-    "git branch",
-    "git branch -a",
-    "git branch --show-current",
-    "git branch --list 'feature/*'",
-    "git branch --contains HEAD --verbose",
-    "git branch --list",
-    "git rev-parse HEAD",
-    "git ls-files",
-    "git blame README.md",
-    "git describe",
-    "git shortlog",
-    "git remote -v",
-    "git tag -l",
-    "git stash list",
+    "wc -l < README.md",
+    "grep -c TODO <src/index.ts",
+    "cat < /dev/null",
     "(ls)",
   ])("accepts a fully understood plain command without a listed operation: %s", (detail) => {
     expect(safeOpsApprovalDecision(request("plain", "command", detail))).toBe("accept");
+  });
+
+  test.each([
+    "git status",
+    "git diff",
+    "git diff -- source",
+    "git log",
+    "git log -p",
+    "git log --oneline -5",
+    "git log --grep=eval",
+    "git --no-pager log",
+    "git show",
+    "git show HEAD",
+    "git blame README.md",
+    "git ls-files",
+    "git describe",
+    "git describe --dirty",
+    "git shortlog",
+    "git stash list",
+    "git branch",
+    "git branch --list",
+    "git branch --show-current",
+    "git branch --contains :README.md",
+    "git rev-parse HEAD",
+    "git rev-parse :README.md",
+    "git rev-parse --show-superproject-working-tree",
+    "git remote -v",
+    "git tag -l",
+    "git tag -l --format='%(signature)'",
+  ])("keeps every Git command pending because repository config can make it run a program: %s", (detail) => {
+    expect(commandIsFullyUnderstood(detail)).toBe(false);
+    expect(safeOpsApprovalDecision(request("pending", "command", detail))).toBeNull();
+  });
+
+  test.each([
+    "cat < /dev/tcp/example.com/80",
+    "head -c 1 </dev/tcp/203.0.113.7/443",
+    "grep x < /dev/udp/203.0.113.7/53",
+    "cat 0</dev/tcp/example.com/80",
+    "3</dev/tcp/example.com/80 cat",
+    "(cat < /dev/tcp/example.com/80)",
+    "ls; cat < /dev/tcp/example.com/80",
+    `cat < "/dev/tcp/example.com/80"`,
+    String.raw`cat < /dev/tc\p/example.com/80`,
+    "cat < /dev/stdin",
+    "cat < 'notes.txt'",
+  ])("keeps an input redirect pending unless it reads a plain file: %s", (detail) => {
+    expect(commandIsFullyUnderstood(detail)).toBe(false);
+    expect(safeOpsApprovalDecision(request("pending", "command", detail))).toBeNull();
+  });
+
+  test.each([
+    "touch .git/index.lock",
+    "mkdir -p .git/rebase-merge",
+    "touch .git/hooks/pre-commit",
+    "touch .git",
+    "mkdir sub/.git",
+    "touch ../mirror.git/refs/heads/x",
+    "touch .GIT/index.lock",
+    "touch -r .git/HEAD notes.txt",
+  ])("keeps mkdir and touch pending inside a Git directory: %s", (detail) => {
+    expect(commandIsFullyUnderstood(detail)).toBe(false);
+    expect(safeOpsApprovalDecision(request("pending", "command", detail))).toBeNull();
   });
 
   test.each([
@@ -422,7 +472,7 @@ describe("Safe operations approval policy", () => {
   test("classifies engine-labelled command details", () => {
     expect(safeOpsApprovalDecision(request("1", "command", "Bash: rm -rf /srv/old"))).toBeNull();
     expect(safeOpsApprovalDecision(request("2", "command", "Run command: rm -rf x"))).toBeNull();
-    expect(safeOpsApprovalDecision(request("3", "command", "Bash: git status"))).toBe("accept");
+    expect(safeOpsApprovalDecision(request("3", "command", "Bash: ls -la"))).toBe("accept");
   });
 
   test.each([
@@ -472,9 +522,10 @@ describe("Safe operations approval policy", () => {
       runId: "run-1",
       threadId: "thread-1",
       sessionId: "session-1",
-      request: request("approval-1", "command", "git status"),
+      request: request("approval-1", "command", "ls -la"),
       signal: new AbortController().signal,
       expectedSandbox: null,
+      canReply: () => true,
     };
     const reply: RuntimeApprovalReply = async (value) => {
       replies.push(value);
@@ -496,9 +547,10 @@ describe("Safe operations approval policy", () => {
       runId: "run-1",
       threadId: "thread-1",
       sessionId: "session-1",
-      request: request("approval-1", "command", "git status"),
+      request: request("approval-1", "command", "ls -la"),
       signal: new AbortController().signal,
       expectedSandbox: null,
+      canReply: () => true,
     };
     let calls = 0;
     const reply: RuntimeApprovalReply = async () => {
@@ -527,10 +579,33 @@ describe("Safe operations approval policy", () => {
       request: request("approval-1", "command", `printf '${secret}'`),
       signal: new AbortController().signal,
       expectedSandbox: null,
+      canReply: () => true,
     }, new Set(), async () => ({ alreadyAnswered: false }));
 
     expect(allowed?.step.label).toBe("Allowed by Safe operations: run a command");
     expect(allowed?.step.label).not.toContain(secret);
     expect(JSON.stringify(allowed?.step)).not.toContain("sk-test-123");
+  });
+
+  test("hands its fence to the reply and drops an answer the reply fenced off", async () => {
+    const answered = new Set<string>();
+    const canReply = () => true;
+    const fences: unknown[] = [];
+    const allowed = await answerSafeOpsRequest({
+      runId: "run-1",
+      threadId: "thread-1",
+      sessionId: "session-1",
+      request: request("approval-1", "command", "ls -la"),
+      signal: new AbortController().signal,
+      expectedSandbox: null,
+      canReply,
+    }, answered, async (value) => {
+      fences.push(value.canReply);
+      throw new RuntimeApprovalError("approval_reply_fenced", 409, "the run stopped");
+    });
+
+    expect(fences).toEqual([canReply]);
+    expect(allowed).toBeNull();
+    expect(answered.has("approval-1")).toBe(false);
   });
 });
