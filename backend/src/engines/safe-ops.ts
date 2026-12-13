@@ -106,10 +106,8 @@ function validateRules(extraRules: readonly SafeOpsRule[]): void {
 function basename(program: string): string { return program.slice(program.lastIndexOf("/") + 1); }
 interface Unwrapped {
   readonly words: readonly string[]; readonly unsafeWords: readonly boolean[]; readonly nested: readonly string[];
-  readonly wrappers?: readonly string[]; readonly bindings?: boolean;
+  readonly wrappers?: readonly string[]; readonly bindings?: boolean; readonly coprocess?: boolean;
   readonly unreadable?: boolean; readonly unsupported?: boolean;
-  /** The command runs as a `coproc`: in the background, binding COPROC, COPROC_PID and two pipes. */
-  readonly coprocess?: boolean;
 }
 
 interface UnwrapStep {
@@ -460,11 +458,9 @@ function normalizeWords(words: readonly string[], unsafeWords: readonly boolean[
   const nested: string[] = [];
   const wrappers: string[] = [];
   let bindings = false;
-  let coprocess = false;
   for (;;) {
     const before = index;
     index = skipShellKeywords(words, index);
-    coprocess ||= words.slice(before, index).includes("coproc");
     const unwrapped = unwrap(words, index);
     nested.push(...unwrapped.nested);
     wrappers.push(...(unwrapped.wrappers ?? []));
@@ -481,7 +477,7 @@ function normalizeWords(words: readonly string[], unsafeWords: readonly boolean[
     index = unwrapped.index;
     if (unwrapped.empty || index === before) break;
   }
-  return { words: words.slice(index), unsafeWords: unsafeWords.slice(index), nested, wrappers, bindings, coprocess };
+  return { words: words.slice(index), unsafeWords: unsafeWords.slice(index), nested, wrappers, bindings, coprocess: words.slice(0, index).includes("coproc") };
 }
 
 function redirects(words: readonly string[], operatorWords: readonly boolean[], unsafeWords: readonly boolean[] = []): readonly Redirect[] {
