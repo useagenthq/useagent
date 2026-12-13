@@ -92,15 +92,18 @@ also carries Editor, Workspace, and Details tabs:
 </CardGroup>
 
 The Details network list is built from the URL given to a web fetch or web
-search tool, and http(s) URLs in the part of a shell command that names a
-network command such as curl, wget or an HTTP client call. It counts each tool
-call once per domain, even when that call names the same domain more than once,
-and keeps only lowercased hostnames and counts, never URL paths, queries, or
-request bodies. A URL in a part that also names a network command, for example
-`echo curl https://example.com`, can appear. A heredoc body line that itself
-names a network command, such as `curl https://example.com`, can appear too. A
-URL on a heredoc or inline-script line without a network command is not seen.
-Requests made without a URL in the tool call do not appear. The list covers
+search tool, and the URL a shell command gives a network command: a curl or
+wget URL argument (curl's `--url` included), the `-Uri` or first positional
+argument of `Invoke-WebRequest` or `Invoke-RestMethod`, and the first string
+argument of an HTTP client call such as `fetch` or `requests.get`. Other option
+values, such as credentials, headers, cookies, and request bodies, are never
+read. It counts each tool call once per domain, even when that call names the
+same domain more than once, and keeps only lowercased hostnames and counts,
+never URL paths, queries, or request bodies. A network command that is only
+mentioned, for example `echo curl https://example.com`, can still appear, and
+so can one on a heredoc body line, such as `curl https://example.com`. A URL
+that no network command is given, such as a heredoc or inline-script variable,
+is not seen. Requests made without a URL in the tool call do not appear. The list covers
 only the turns currently loaded on long threads. Local, private, shared,
 reserved, and single-label hosts are left out. IP literals are classified by
 the IANA special-purpose registries' globally reachable column. Addresses

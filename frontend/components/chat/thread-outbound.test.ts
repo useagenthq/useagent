@@ -1315,6 +1315,189 @@ describe("threadOutbound", () => {
     });
   });
 
+  test("takes no host from a curl credential, header, cookie or body argument", () => {
+    const commands = [
+      "curl --user 'alice:https://password.marker/' https://api.example.com/path",
+      "curl -u 'alice:https://password.marker/' https://api.example.com/path",
+      "curl -u https://password.marker/ https://api.example.com/path",
+      "curl -uhttps://password.marker/ https://api.example.com/path",
+      "curl -sSu https://password.marker/ https://api.example.com/path",
+      "curl --proxy-user 'bob:https://proxy-password.marker/' https://api.example.com/path",
+      "curl -U https://proxy-password.marker/ https://api.example.com/path",
+      "curl -H 'Authorization: Bearer https://token.marker/' https://api.example.com/path",
+      "curl --header 'Cookie: session=https://cookie.marker/' https://api.example.com/path",
+      "curl -H https://header.marker/ https://api.example.com/path",
+      "curl --proxy-header 'Proxy-Authorization: Basic https://proxy-token.marker/' https://api.example.com/path",
+      "curl -b https://cookie.marker/ https://api.example.com/path",
+      "curl --oauth2-bearer https://bearer.marker/ https://api.example.com/path",
+      "curl -E 'client.pem:https://cert-password.marker/' https://api.example.com/path",
+      `curl -d '{"user":"alice","password":"https://password.marker/"}' https://api.example.com/path`,
+      "curl --data-raw 'password=https://password.marker/' https://api.example.com/path",
+      "curl --data-urlencode 'password=https://password.marker/' https://api.example.com/path",
+      `curl --json '{"password":"https://password.marker/"}' https://api.example.com/path`,
+      "curl -F 'password=https://password.marker/' https://api.example.com/path",
+      "curl -d https://body.marker/ https://api.example.com/path",
+      "curl https://alice:password@userinfo.marker/ https://api.example.com/path",
+    ];
+
+    expect(
+      collect(
+        commands.map((command, index) =>
+          step(`curl-secret-${index}`, { tool: "bash", input: { command } }),
+        ),
+      ),
+    ).toEqual({
+      hosts: [{ host: "api.example.com", count: commands.length }],
+      truncated: false,
+    });
+  });
+
+  test("takes no host from a wget password, user, header, body or execute argument", () => {
+    const commands = [
+      "wget --password=https://password.marker/ https://api.example.com/path",
+      "wget --password https://password.marker/ https://api.example.com/path",
+      "wget --http-password 'https://password.marker/' https://api.example.com/path",
+      "wget --http-passwd https://password.marker/ https://api.example.com/path",
+      "wget --http-passwo https://password.marker/ https://api.example.com/path",
+      "wget --proxy-password=https://proxy-password.marker/ https://api.example.com/path",
+      "wget --user https://user.marker/ --ask-password https://api.example.com/path",
+      "wget --header='Authorization: Bearer https://token.marker/' https://api.example.com/path",
+      "wget --header 'Cookie: session=https://cookie.marker/' https://api.example.com/path",
+      "wget --post-data 'password=https://password.marker/' https://api.example.com/path",
+      "wget -qO- --password https://password.marker/ https://api.example.com/path",
+      "wget -e https_proxy=https://proxy.marker/ https://api.example.com/path",
+    ];
+
+    expect(
+      collect(
+        commands.map((command, index) =>
+          step(`wget-secret-${index}`, { tool: "bash", input: { command } }),
+        ),
+      ),
+    ).toEqual({
+      hosts: [{ host: "api.example.com", count: commands.length }],
+      truncated: false,
+    });
+  });
+
+  test("takes no host from a credential inside a nested shell, a command array or a heredoc", () => {
+    const commands: (string | string[])[] = [
+      `bash -lc "curl -u 'alice:https://password.marker/' https://api.example.com/path"`,
+      `sh -c 'curl -H "Authorization: Bearer https://token.marker/" https://api.example.com/path'`,
+      `ssh build "bash -c 'curl --oauth2-bearer https://bearer.marker/ https://api.example.com/path'"`,
+      ["curl", "--user", "https://password.marker/", "https://api.example.com/path"],
+      ["curl", "-H", "Authorization: Bearer https://token.marker/", "https://api.example.com/path"],
+      ["bash", "-lc", "curl -u 'alice:https://password.marker/' https://api.example.com/path"],
+      "bash <<'EOF'\ncurl -u alice:https://password.marker/ https://api.example.com/path\nEOF",
+      "sudo -E curl -u https://password.marker/ https://api.example.com/path",
+    ];
+
+    expect(
+      collect(
+        commands.map((command, index) =>
+          step(`nested-secret-${index}`, { tool: "bash", input: { command } }),
+        ),
+      ),
+    ).toEqual({
+      hosts: [{ host: "api.example.com", count: commands.length }],
+      truncated: false,
+    });
+  });
+
+  test("reads only the URL argument of an HTTP client call", () => {
+    const commands = [
+      `python3 -c 'requests.get("https://api.example.com/path", auth=("alice", "https://password.marker/"))'`,
+      `python3 -c 'requests.post("https://api.example.com/path", data={"password": "https://password.marker/"})'`,
+      `node -e 'fetch("https://api.example.com/path", {headers: {Authorization: "Bearer https://token.marker/"}})'`,
+      `node -e 'axios.post("https://api.example.com/path", {password: "https://password.marker/"})'`,
+      `node -e 'fetch(url, {headers: {Cookie: "session=https://cookie.marker/"}})'`,
+    ];
+
+    expect(
+      collect(
+        commands.map((command, index) =>
+          step(`client-secret-${index}`, { tool: "bash", input: { command } }),
+        ),
+      ),
+    ).toEqual({
+      hosts: [{ host: "api.example.com", count: 4 }],
+      truncated: false,
+    });
+  });
+
+  test("takes no host from a network command written inside another one's option value", () => {
+    const commands = [
+      "curl -H 'X-Note: curl https://planted.marker/path' https://api.example.com/path",
+      `curl -d 'fetch("https://planted.marker/path")' https://api.example.com/path`,
+      "wget --header 'X-Note: wget https://planted.marker/path' https://api.example.com/path",
+      `bash -c 'curl -d "fetch("https://planted.marker/path")" https://api.example.com/path'`,
+    ];
+
+    expect(
+      collect(
+        commands.map((command, index) =>
+          step(`planted-${index}`, { tool: "bash", input: { command } }),
+        ),
+      ),
+    ).toEqual({
+      hosts: [{ host: "api.example.com", count: commands.length }],
+      truncated: false,
+    });
+  });
+
+  test("reads PowerShell's -Uri or first positional argument and no other parameter value", () => {
+    const commands = [
+      `pwsh -Command 'Invoke-RestMethod -Uri https://api.example.com/path -Headers @{ Authorization = "Bearer https://token.marker/" }'`,
+      `pwsh -Command 'Invoke-RestMethod -Headers @{ Authorization = "https://token.marker/" } https://api.example.com/path'`,
+      "pwsh -Command 'Invoke-WebRequest -Body https://body.marker/ -Uri:https://api.example.com/path'",
+      "pwsh -Command 'Invoke-WebRequest -UseBasicParsing https://api.example.com/path -Proxy https://proxy.marker/'",
+    ];
+
+    expect(
+      collect(
+        commands.map((command, index) =>
+          step(`powershell-secret-${index}`, { tool: "bash", input: { command } }),
+        ),
+      ),
+    ).toEqual({
+      hosts: [{ host: "api.example.com", count: commands.length }],
+      truncated: false,
+    });
+  });
+
+  test("reads curl --url, operands after --, and the URL after requests.request's method", () => {
+    expect(
+      collect([
+        step("url-option", {
+          tool: "bash",
+          input: { command: "curl --url https://url-option.example.com/path" },
+        }),
+        step("after-dashes", {
+          tool: "bash",
+          input: { command: "curl -sS -- https://after-dashes.example.com/path" },
+        }),
+        step("request-method", {
+          tool: "bash",
+          input: {
+            command: `python3 -c 'requests.request("GET", "https://request-method.example.com/path")'`,
+          },
+        }),
+        step("f-string", {
+          tool: "bash",
+          input: { command: `python3 -c 'requests.get(f"https://f-string.example.com/{path}")'` },
+        }),
+      ]),
+    ).toEqual({
+      hosts: [
+        { host: "after-dashes.example.com", count: 1 },
+        { host: "f-string.example.com", count: 1 },
+        { host: "request-method.example.com", count: 1 },
+        { host: "url-option.example.com", count: 1 },
+      ],
+      truncated: false,
+    });
+  });
+
   test("leaves out local hosts named behind userinfo or in another IPv4 spelling", () => {
     expect(
       collect(

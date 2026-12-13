@@ -1,23 +1,27 @@
 // Outside domains named by the tool calls already loaded for a thread. This
 // projection keeps only lowercased hostnames and call counts: URLs, command
 // text, request bodies, paths, queries and userinfo never enter its result.
-// Inputs are limited to URLs given to web fetch or search tools and http(s)
-// URLs in shell command parts that name a network command. A fetch tool's URL
-// with a username or password is left out. A command URL shows its host only
-// when it is plain and plainly ended, and is otherwise left out rather than
-// guessed at: no userinfo and only printable ASCII without a backslash, an
-// ASCII host or bracketed IPv6 literal with an optional port, then "/", "?" or
-// "#", or, for an unquoted shell argument, a space, tab, newline or the end.
-// A URL only mentioned by a command part can appear. A heredoc body line that
-// names a network command can therefore appear too. A URL on a heredoc or
-// inline-script line without a network command, and traffic made without a
-// visible URL, are not seen.
+// Inputs are limited to URLs given to web fetch or search tools and the URL
+// arguments of network commands in shell text (network-url-arguments.ts): a
+// curl or wget operand or curl's --url, PowerShell's -Uri or first positional
+// argument, and the first string argument of an HTTP client call. No other
+// option or argument is read, so credentials, headers, cookies and request
+// bodies never reach the result. A fetch tool's URL with a username or password
+// is left out. A command URL shows its host only when it is plain and plainly
+// ended, and is otherwise left out rather than guessed at: no userinfo and only
+// printable ASCII without a backslash, an ASCII host or bracketed IPv6 literal
+// with an optional port, then "/", "?" or "#", or, for an unquoted shell
+// argument, a space, tab, newline or the end. A network command only mentioned,
+// as in `echo curl https://example.com`, still counts, as does one on a heredoc
+// body line. A URL no network command is given, such as a heredoc or
+// inline-script variable, and traffic made without a visible URL are not seen.
 // Single-label and reserved DNS names are left out. IP literals follow the
 // IANA special-purpose registries' globally reachable column: entries marked
 // false, IPv4 multicast, and IPv6 outside global unicast are left out.
 // More-specific reachable allocations take precedence over broad exclusions.
 // IPv4-mapped IPv6 and the well-known NAT64 prefix follow the IPv4 table.
 
+import { CONTINUATION_MARK, networkUrlArgumentStarts } from "./network-url-arguments";
 import { summarizeToolStep, toolStepNames } from "./tool-summary";
 import { type ApiStep, asRecord, parseStepCode } from "./types";
 
@@ -41,15 +45,11 @@ export interface OutboundTurn {
 export const MAX_THREAD_OUTBOUND_HOSTS = 50;
 
 const URL_TOOLS = new Set(["webfetch", "web_fetch", "fetch", "websearch", "web_search"]);
-const NETWORK_COMMAND_RE =
-  /\b(?:curl|wget|Invoke-WebRequest|Invoke-RestMethod)\b|\bfetch\s*\(|\burlopen\s*\(|\b(?:requests|httpx)\.(?:get|head|post|put|patch|delete|request)\s*\(|\baxios(?:\.(?:get|head|post|put|patch|delete|request))?\s*\(|\bhttps?\.(?:get|request)\s*\(/iu;
-const COMMAND_SEGMENT_RE = /[^\n;&|]+/gu;
-const URL_SCHEME_RE = /https?:\/\//giu;
+const URL_SCHEME_RE = /https?:\/\//iuy;
 const QUOTES = new Set(['"', "'", "`"]);
 // A backslash-newline continuation joins two lines into one shell word. It is
 // kept as a NUL, so a URL it touches holds a character no plain URL has.
 const CONTINUATION_RE = /\\\r?\n/gu;
-const CONTINUATION_MARK = String.fromCharCode(0);
 // A URL token runs to an ASCII space, tab or newline, where the shell splits
 // words, or to a quote that may end its literal. Any other space, Unicode ones
 // included, stays inside the token.
@@ -333,25 +333,24 @@ function commandUrls(
   );
   const quoteStateAt = quoteStateReader(text);
   const urls: string[] = [];
-  // A URL inside an earlier URL's token is part of that word: skipping it also
-  // keeps the reading linear.
-  let tokenEnd = 0;
-  for (const segment of text.matchAll(COMMAND_SEGMENT_RE)) {
-    if (!NETWORK_COMMAND_RE.test(segment[0])) continue;
-    for (const scheme of segment[0].matchAll(URL_SCHEME_RE)) {
-      const start = segment.index + scheme.index;
-      if (start < tokenEnd) continue;
-      URL_TOKEN_RE.lastIndex = start;
-      const token = URL_TOKEN_RE.exec(text)?.[0] ?? "";
-      tokenEnd = start + token.length;
-      const before = text.charAt(start - 1);
-      if (before === CONTINUATION_MARK || !PLAIN_TOKEN_RE.test(token)) continue;
-      const { open, linePaired } = quoteStateAt(start);
-      const endsUnquotedWord =
-        WORD_ENDS.has(text.charAt(tokenEnd)) && !open && linePaired && !QUOTES.has(before);
-      const authority = plainAuthority(token.slice(scheme[0].length), endsUnquotedWord);
-      if (authority) urls.push(`https://${authority}`);
-    }
+  // Only where a network command's URL argument starts, so a URL-shaped
+  // credential, header or body value is never read.
+  for (const start of networkUrlArgumentStarts(text)) {
+    URL_SCHEME_RE.lastIndex = start;
+    const scheme = URL_SCHEME_RE.exec(text)?.[0];
+    if (!scheme) continue;
+    URL_TOKEN_RE.lastIndex = start;
+    const token = URL_TOKEN_RE.exec(text)?.[0] ?? "";
+    const before = text.charAt(start - 1);
+    if (before === CONTINUATION_MARK || !PLAIN_TOKEN_RE.test(token)) continue;
+    const { open, linePaired } = quoteStateAt(start);
+    const endsUnquotedWord =
+      WORD_ENDS.has(text.charAt(start + token.length)) &&
+      !open &&
+      linePaired &&
+      !QUOTES.has(before);
+    const authority = plainAuthority(token.slice(scheme.length), endsUnquotedWord);
+    if (authority) urls.push(`https://${authority}`);
   }
   return urls;
 }
