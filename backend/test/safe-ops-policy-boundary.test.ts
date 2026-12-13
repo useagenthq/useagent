@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { db } from "../src/db/client";
 import { providerEvents, reconcileQueue, runs } from "../src/db/schema";
 import { createTurnProjector } from "../src/engines/turn-projector";
@@ -9,6 +9,7 @@ import { v2Item, v2PendingCommandApproval, v2Projection, v2Run, v2Snapshot } fro
 import { drainProviderEvents } from "../src/runs/provider-events";
 import { createSecretRedactor } from "../src/secrets/redact";
 import { acceptRunCancel } from "../src/commands/cancel";
+import { runTakesAutomaticAnswer } from "../src/runs/automatic-answer-fence";
 import { canAnswerRecoveredApproval } from "../src/runs/recovered-approval-ownership";
 import { claimDueReconciles, deleteReconcile, enqueueReconcile } from "../src/runs/reconcile-queue";
 import { runDueReconciles } from "../src/runs/recovery";
@@ -16,7 +17,13 @@ import { stopRun } from "../src/runs/stop";
 import { providerSessionBinding } from "@useagent/agent-harness/canonical";
 import { providerProtocolIdentity } from "@useagent/agent-harness/control";
 import { t3ProviderDrivers } from "../src/engines/t3-provider-driver";
-import { approvalEventId, type RuntimeApprovalReplyDependencies } from "../src/engines/runtime-approval";
+import {
+  approvalEventId,
+  type AutomaticAnswerFence,
+  replyToRuntimeApproval,
+  type RuntimeApprovalReplyDependencies,
+} from "../src/engines/runtime-approval";
+import { SANDBOX_NAME_PREFIX } from "../src/sandboxes/sandbox-names";
 import { dispatchRuntimeCommand } from "../src/engines/runtime-dispatch";
 
 function approvalSnapshot(runId: string) {
@@ -124,6 +131,83 @@ test("a lost real reconcile claim fences the recovered approval immediately befo
 
   expect(await canAnswerRecoveredApproval({ orgId, runId, leaseUntil: claim.leaseUntil }, deadline)).toBe(false);
   expect(deadline.signal.aborted).toBe(true);
+});
+
+test("a Stop committed before its signal reaches the turn refuses a live automatic answer", async () => {
+  const runId = `safe-live-${crypto.randomUUID()}`;
+  const orgId = `org-${runId}`;
+  await db.insert(runs).values({
+    id: runId, orgId, userId: "user-1", prompt: "status", model: "model-1",
+    engine: "opencode", status: "running", threadId: runId, permissionMode: "safe-operations",
+  });
+  expect(await runTakesAutomaticAnswer(orgId, runId)).toBe(true);
+  await acceptRunCancel({ orgId, actorId: null, runId });
+
+  // A running run keeps its status until the turn hears the signal; the intent is what is durable.
+  const [run] = await db.select({ status: runs.status }).from(runs).where(eq(runs.id, runId));
+  expect(run?.status).toBe("running");
+  expect(await runTakesAutomaticAnswer(orgId, runId)).toBe(false);
+});
+
+/** Whether some backend waits on a lock that `pid` holds, polled until it does or `settled` says to give up. */
+async function lockBlockedBy(pid: number, settled: () => boolean): Promise<boolean> {
+  while (!settled()) {
+    const [row] = await db.execute(sql`
+      select count(*)::int as blocked from pg_stat_activity
+      where ${pid}::int = any(pg_blocking_pids(pid))`) as unknown as Array<{ blocked: number }>;
+    if ((row?.blocked ?? 0) > 0) return true;
+    await Bun.sleep(5);
+  }
+  return false;
+}
+
+test.each(["live", "recovered"] as const)("a Stop that arrives after the %s fence passes waits until the accept is out", async (path) => {
+  const { runId, orgId, claim } = await claimedRecovery();
+  const fence: AutomaticAnswerFence = path === "live"
+    ? (exec) => runTakesAutomaticAnswer(orgId, runId, exec)
+    : (exec) => canAnswerRecoveredApproval({ orgId, runId, leaseUntil: claim.leaseUntil }, new AbortController(), exec);
+  const sent: unknown[] = [];
+  const ledger = new Set<string>();
+  let stop: Promise<unknown> = Promise.resolve();
+  let stopSettled = false;
+  let stopSettledAtSend: boolean | null = null;
+  let stopWaitedOnFence = false;
+
+  await replyToRuntimeApproval({
+    runId, threadId: runId, sessionId: `${SANDBOX_NAME_PREFIX}-thread-thread-1`, requestId: "approval-1",
+    decision: "accept", signal: new AbortController().signal, expectedSandbox: null,
+    permissionMode: "safe-operations",
+    canReply: async (exec = db) => {
+      const owned = await fence(exec);
+      // Stop starts once the fence has read the run: it must wait for the answer's transaction.
+      const [backend] = await exec.execute(sql`select pg_backend_pid() as pid`) as unknown as Array<{ pid: number }>;
+      stop = stopRun({ orgId, actorId: null, runId }).finally(() => { stopSettled = true; });
+      stopWaitedOnFence = await lockBlockedBy(backend!.pid, () => stopSettled);
+      return owned;
+    },
+  }, {
+    eventExists: async (id) => ledger.has(id),
+    resolveSandbox: async () => ({ id: `sandbox-${runId}` } as never),
+    request: (async () => v2PendingCommandApproval("approval-1", "ls -la")) as unknown as RuntimeApprovalReplyDependencies["request"],
+    dispatch: (sandbox, command, signal, options) => dispatchRuntimeCommand(sandbox, command, signal, {
+      ...options,
+      open: (async () => ({
+        call: async (_tag: string, payload: unknown) => {
+          stopSettledAtSend = stopSettled;
+          sent.push(payload);
+          return { sequence: 2 };
+        },
+        stream: async () => {},
+        close: () => {},
+      })) as never,
+    }),
+    recordEvent: (async (event: { readonly id: string }) => { ledger.add(event.id); }) as unknown as RuntimeApprovalReplyDependencies["recordEvent"],
+  });
+
+  expect(stopWaitedOnFence).toBe(true);
+  expect(stopSettledAtSend).toBe(false);
+  expect(sent).toEqual([expect.objectContaining({ requestId: "approval-1", decision: "accept" })]);
+  expect(await stop).toMatchObject({ status: "cancelling" });
 });
 
 async function parkedPolicyRun() {

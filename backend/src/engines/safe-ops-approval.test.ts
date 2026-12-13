@@ -45,6 +45,8 @@ describe("Safe operations approval policy", () => {
     "grep -c TODO <src/index.ts",
     "cat < /dev/null",
     "(ls)",
+    "echo coproc",
+    "grep -n coproc notes.txt",
   ])("accepts a fully understood plain command without a listed operation: %s", (detail) => {
     expect(safeOpsApprovalDecision(request("plain", "command", detail))).toBe("accept");
   });
@@ -126,6 +128,20 @@ describe("Safe operations approval policy", () => {
     "printf \"%'n\" x",
     "printf '%s%n' a x",
   ])("keeps printf pending when a %%n conversion would assign a variable: %s", (detail) => {
+    expect(commandIsFullyUnderstood(detail)).toBe(false);
+    expect(safeOpsApprovalDecision(request("pending", "command", detail))).toBeNull();
+  });
+
+  test.each([
+    "coproc true",
+    "coproc pwd",
+    "coproc sleep 3600",
+    "coproc ls -la",
+    "! coproc pwd",
+    "'coproc' pwd",
+    "2>/dev/null coproc pwd",
+    "ls; coproc pwd",
+  ])("keeps a coprocess pending: it runs in the background and binds shell state: %s", (detail) => {
     expect(commandIsFullyUnderstood(detail)).toBe(false);
     expect(safeOpsApprovalDecision(request("pending", "command", detail))).toBeNull();
   });

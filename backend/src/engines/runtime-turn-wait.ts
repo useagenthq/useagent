@@ -2,7 +2,6 @@
 // the subscribed socket (`start`), and projects every new view of the thread
 // until the run settles, then drains a final answer that landed a moment late.
 import { setTimeout as delay } from "node:timers/promises";
-import { db } from "../db/client";
 import type { SandboxHandle } from "../sandboxes/provider";
 import type { createSecretRedactor } from "../secrets/redact";
 import { refuseReadOnlyRequest, replyToRuntimeApproval, RuntimeApprovalError, runtimeApprovalRequest, type RuntimeApprovalRequest } from "./runtime-approval";
@@ -24,7 +23,7 @@ import { runtimeThreadView } from "./runtime-v2-view";
 import { createNoProgressWatchdog } from "./turn-no-progress";
 import { watchTurnLiveness } from "./turn-liveness";
 import { createTurnProjector, type TurnProjector } from "./turn-projector";
-import { runSettlementFence } from "../runs/provider-events";
+import { runTakesAutomaticAnswer } from "../runs/automatic-answer-fence";
 import { RUNTIME_EMPTY_TERMINAL_OUTPUT_ERROR, RuntimeTurnFailedError } from "./turn-recovery";
 import type { EngineRunContext } from "./types";
 
@@ -227,7 +226,7 @@ export async function waitForRuntimeTurn(
           request,
           signal: ctx.signal,
           expectedSandbox: ctx.expectedSandbox ?? null,
-          canReply: () => dependencies.safeOpsCanAnswer?.(ctx.runId) ?? runSettlementFence(ctx.runId)(db),
+          canReply: (exec) => dependencies.safeOpsCanAnswer?.(ctx.runId) ?? runTakesAutomaticAnswer(ctx.orgId, ctx.runId, exec),
         }, answeredRequests, dependencies.replyToRuntimeApproval ?? replyToRuntimeApproval);
         if (allowed && !allowed.alreadyAnswered) await ctx.emit(allowed.step);
         return allowed !== null;

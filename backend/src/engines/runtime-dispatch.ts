@@ -46,10 +46,27 @@ function receipt(value: unknown): { readonly sequence: number } {
 
 export interface RuntimeDispatchOptions {
   readonly open?: typeof openRuntimeSocket;
-  /** Runs immediately before the command is written to a socket, after any
-   *  socket open, with nothing awaited in between: a throw leaves the command
-   *  unsent. An automatic approval answer checks Stop and run ownership here. */
-  readonly beforeSend?: () => Promise<void>;
+  /** Wraps the write, after any socket open: it returns what `send` returns
+   *  (`send` writes the command at once), or throws to leave the command unsent.
+   *  An automatic approval answer sends from inside the transaction that holds
+   *  its Stop and ownership locks. */
+  readonly sendWithin?: <T>(send: () => T) => Promise<T>;
+}
+
+/** Writes `command` on `socket`, through `sendWithin` when given; `call`
+ *  settles with the runtime's answer. */
+async function write(
+  socket: RuntimeSocket,
+  command: RuntimeCommand,
+  options: RuntimeDispatchOptions,
+): Promise<{ readonly call: Promise<unknown> }> {
+  const send = () => {
+    const call = socket.call(RUNTIME_RPC.dispatchCommand, command);
+    // Awaited once `sendWithin` returns; a write that fails before then is not unhandled.
+    call.catch(() => {});
+    return { call };
+  };
+  return options.sendWithin ? options.sendWithin(send) : send();
 }
 
 /**
@@ -67,9 +84,9 @@ export async function dispatchRuntimeCommand(
 ): Promise<{ readonly sequence: number }> {
   const live = turnSockets.get(socketKey(sandbox.id, command.threadId));
   if (live) {
-    if (options.beforeSend) await options.beforeSend();
+    const { call } = await write(live, command, options);
     try {
-      return receipt(await answered(live.call(RUNTIME_RPC.dispatchCommand, command), signal));
+      return receipt(await answered(call, signal));
     } catch (error) {
       // An answer from the runtime stands; only a lost socket or a dead handler is retried.
       const answered = error instanceof RuntimeRpcError && error.errorTag !== "Defect" && error.errorTag !== "Interrupt";
@@ -78,8 +95,8 @@ export async function dispatchRuntimeCommand(
   }
   const socket = await (options.open ?? openRuntimeSocket)({ sandbox, signal });
   try {
-    if (options.beforeSend) await options.beforeSend();
-    return receipt(await answered(socket.call(RUNTIME_RPC.dispatchCommand, command), signal));
+    const { call } = await write(socket, command, options);
+    return receipt(await answered(call, signal));
   } finally {
     socket.close();
   }

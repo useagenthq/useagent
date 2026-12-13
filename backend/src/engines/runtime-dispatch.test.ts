@@ -63,14 +63,14 @@ describe("runtime command dispatch", () => {
     await expect(waiting).rejects.toThrow("turn aborted");
   });
 
-  test("a send fence runs after a one-shot socket opens, and a refusal leaves the command unsent", async () => {
+  test("a send wrapper writes after a one-shot socket opens, and a refusal leaves the command unsent", async () => {
     const steps: string[] = [];
-    const oneShot = socket(async () => { steps.push("send"); return { sequence: 10 }; });
+    const oneShot = socket(async () => { steps.push("write"); return { sequence: 10 }; });
     const open = async () => { steps.push("open"); return oneShot; };
     const refusal = new Error("fenced");
     await expect(dispatchRuntimeCommand(sandbox, command, new AbortController().signal, {
       open: open as never,
-      beforeSend: async () => { steps.push("fence"); throw refusal; },
+      sendWithin: async () => { steps.push("fence"); throw refusal; },
     })).rejects.toBe(refusal);
     expect(steps).toEqual(["open", "fence"]);
     expect(oneShot.closed).toBe(1);
@@ -78,12 +78,36 @@ describe("runtime command dispatch", () => {
     steps.length = 0;
     await expect(dispatchRuntimeCommand(sandbox, command, new AbortController().signal, {
       open: open as never,
-      beforeSend: async () => { steps.push("fence"); },
+      sendWithin: async (send) => {
+        steps.push("lock");
+        const sent = send();
+        steps.push("unlock");
+        return sent;
+      },
     })).resolves.toEqual({ sequence: 10 });
-    expect(steps).toEqual(["open", "fence", "send"]);
+    expect(steps).toEqual(["open", "lock", "write", "unlock"]);
   });
 
-  test("a send fence runs before a turn's own socket sends, and a refusal does not fall back", async () => {
+  test("a turn socket that fails while the send wrapper finishes falls back through the wrapper again", async () => {
+    const steps: string[] = [];
+    const lost = registerRuntimeTurnSocket(sandbox.id, "t1", socket(async () => { throw new Error("The provider stream closed"); }));
+    try {
+      await expect(dispatchRuntimeCommand(sandbox, command, new AbortController().signal, {
+        open: (async () => socket(async () => ({ sequence: 13 }))) as never,
+        sendWithin: async (send) => {
+          steps.push("fence");
+          const sent = send();
+          await Bun.sleep(5);
+          return sent;
+        },
+      })).resolves.toEqual({ sequence: 13 });
+      expect(steps).toEqual(["fence", "fence"]);
+    } finally {
+      lost();
+    }
+  });
+
+  test("a send wrapper guards a turn's own socket too, and a refusal does not fall back", async () => {
     const sent: unknown[] = [];
     const withdraw = registerRuntimeTurnSocket(sandbox.id, "t1", socket(async (_tag, payload) => {
       sent.push(payload);
@@ -92,7 +116,7 @@ describe("runtime command dispatch", () => {
     try {
       await expect(dispatchRuntimeCommand(sandbox, command, new AbortController().signal, {
         open: (async () => { throw new Error("must not open"); }) as never,
-        beforeSend: async () => { throw new Error("fenced"); },
+        sendWithin: async () => { throw new Error("fenced"); },
       })).rejects.toThrow("fenced");
       expect(sent).toEqual([]);
     } finally {

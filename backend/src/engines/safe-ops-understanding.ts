@@ -72,7 +72,7 @@ function understood(command: string, depth: number): boolean {
     if (segment.words.length === 1 && segment.words[0] === "env" && segment.plainWords[0]) continue;
     const { unwrapped, literal, shell } = safeOpsCommandShape(segment);
     if (unwrapped.unreadable || unwrapped.unsupported || literal.unreadable || literal.unsupported) return false;
-    if (unwrapped.bindings || unwrapped.wrappers?.length) return false;
+    if (unwrapped.bindings || unwrapped.wrappers?.length || unwrapped.coprocess) return false;
     if (unwrapped.nested.some((nested) => !understood(nested, depth + 1))) return false;
     if (!unwrapped.words.length || unwrapped.unsafeWords[0] || literal.unsafeWords[0]) return false;
     const programWord = unwrapped.words[0]!;

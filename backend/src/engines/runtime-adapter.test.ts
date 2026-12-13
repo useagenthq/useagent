@@ -1,4 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test";
+import type { DbTx } from "../db/client";
 import { readFileSync } from "node:fs";
 import {
   runtimeRunSnapshot,
@@ -1151,13 +1152,14 @@ describe("T3 run adapter gate", () => {
               else settled = true;
               return approvalTurn(11);
             }) as unknown as RuntimeApprovalReplyDependencies["request"],
-            // Like the real dispatch: the send fence runs before the command is written.
+            // Like the real dispatch: the command is written through the send wrapper.
             dispatch: async (_sandbox, command, _signal, options) => {
-              await options?.beforeSend?.();
-              dispatched.push(command);
+              const send = () => { dispatched.push(command); };
+              await (options?.sendWithin ? options.sendWithin(send) : send());
               return { sequence: 12 };
             },
             recordEvent: (async () => {}) as unknown as RuntimeApprovalReplyDependencies["recordEvent"],
+            transaction: async (work) => work({} as DbTx),
           }),
           safeOpsRetryDelay: async () => {},
         },

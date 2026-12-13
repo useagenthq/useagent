@@ -1,4 +1,5 @@
 import type { PermissionMode } from "@useagent/agent-client/wire";
+import { db, type DbTx, type Executor } from "../db/client";
 import { SANDBOX_NAME_PREFIX } from "../sandboxes/sandbox-names";
 import { resolvePreviewSandbox } from "../runs/preview-proxy";
 import { approvalDecisionAllowed, readOnlyRefusal } from "./permission-mode";
@@ -67,6 +68,14 @@ export function approvalEventId(
   return `pe_${runId}_${requestId}_approval_${state}`;
 }
 
+/** An automatic answer's lifecycle fence (Stop, settlement, recovery ownership):
+ *  true while the run still owns the answer. Called bare it is a quick check;
+ *  the reply calls it again with the transaction it writes the answer from, and
+ *  a fence reads the run row for share first there (the lock acceptRunCancel
+ *  takes for update), so Stop either lands before that check and the answer is
+ *  dropped, or waits until the answer is out. */
+export type AutomaticAnswerFence = (exec?: Executor) => boolean | Promise<boolean>;
+
 /** What the reply path talks to; a test hands in fakes for the runtime and the ledger. */
 export interface RuntimeApprovalReplyDependencies {
   readonly resolveSandbox: typeof resolveRuntimeApprovalSandbox;
@@ -74,6 +83,7 @@ export interface RuntimeApprovalReplyDependencies {
   readonly dispatch: typeof dispatchRuntimeCommand;
   readonly recordEvent: typeof recordProviderEvent;
   readonly eventExists: typeof providerEventExists;
+  readonly transaction: <T>(work: (tx: DbTx) => Promise<T>) => Promise<T>;
 }
 
 export function runtimeApprovalRequest(
@@ -156,16 +166,16 @@ export async function replyToRuntimeApproval(input: {
   readonly expectedSandbox?: ExpectedSandboxBinding | null;
   /** The run's permission policy: a read-only run never lets a command or file change through. */
   readonly permissionMode: PermissionMode;
-  /** An automatic answer's lifecycle fence (Stop, settlement, recovery ownership),
-   *  checked at the send itself: after the runtime read and any socket open,
-   *  immediately before the answer is written. */
-  readonly canReply?: () => boolean | Promise<boolean>;
+  /** An automatic answer's fence, checked in the transaction the answer is
+   *  written from: after the runtime read and any socket open. */
+  readonly canReply?: AutomaticAnswerFence;
 }, dependencies: Partial<RuntimeApprovalReplyDependencies> = {}): Promise<{ alreadyAnswered: boolean }> {
   const resolveSandbox = dependencies.resolveSandbox ?? resolveRuntimeApprovalSandbox;
   const request = dependencies.request ?? requestRuntimeEnvironment;
   const dispatch = dependencies.dispatch ?? dispatchRuntimeCommand;
   const recordEvent = dependencies.recordEvent ?? recordProviderEvent;
   const eventExists = dependencies.eventExists ?? providerEventExists;
+  const transaction = dependencies.transaction ?? ((work) => db.transaction(work));
   const respondedEventId = approvalEventId(input.runId, input.requestId, "responded");
   if (await eventExists(respondedEventId)) return { alreadyAnswered: true };
 
@@ -205,12 +215,12 @@ export async function replyToRuntimeApproval(input: {
   }
   // Stop or a lost owner can land during the reads above or while dispatch opens
   // a socket, and a socket sends even on an aborted signal, so an automatic
-  // answer checks its fence at the send itself.
+  // answer is written from inside the transaction that holds its fence's locks.
   const canReply = input.canReply;
   const fence = canReply ? {
-    beforeSend: async () => {
+    sendWithin: <T>(send: () => T) => transaction(async (tx) => {
       signal.throwIfAborted();
-      if (!(await canReply())) {
+      if (!(await canReply(tx))) {
         throw new RuntimeApprovalError(
           "approval_reply_fenced",
           409,
@@ -218,7 +228,8 @@ export async function replyToRuntimeApproval(input: {
         );
       }
       signal.throwIfAborted();
-    },
+      return send();
+    }),
   } : {};
   await dispatch(sandbox, {
     ...buildV2RuntimeRequestRespond({

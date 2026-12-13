@@ -597,11 +597,11 @@ export async function runDueReconciles(
             events: recoveredEvents,
             permissionMode: run.permissionMode,
             signal: recoveryAnswerDeadline.signal,
-            canAnswer: () => canAnswerRecoveredApproval({
+            canAnswer: (exec) => canAnswerRecoveredApproval({
               orgId: run.orgId,
               runId: entry.runId,
               leaseUntil: entry.leaseUntil,
-            }, recoveryAnswerDeadline),
+            }, recoveryAnswerDeadline, exec),
           },
           approvals,
         );

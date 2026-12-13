@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import type { DbTx } from "../db/client";
 import type { RuntimeApprovalReplyDependencies } from "../engines/runtime-approval";
 import { v2PendingCommandApproval } from "../engines/runtime-v2.test-support";
 import type { HarnessInterimEvent } from "../engines/types";
@@ -99,12 +100,13 @@ describe("recovered approval policy ownership", () => {
         stopped = true;
         return v2PendingCommandApproval("approval-1", "ls -la");
       }) as unknown as RuntimeApprovalReplyDependencies["request"],
-      // Like the real dispatch: the send fence runs before the command is written.
+      // Like the real dispatch: the command is written through the send wrapper.
       dispatch: async (_sandbox, command, _signal, options) => {
-        await options?.beforeSend?.();
-        dispatched.push(command);
+        const send = () => { dispatched.push(command); };
+        await (options?.sendWithin ? options.sendWithin(send) : send());
         return { sequence: 2 };
       },
+      transaction: async (work) => work({} as DbTx),
     });
 
     expect(stopped).toBe(true);

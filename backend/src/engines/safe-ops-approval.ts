@@ -1,7 +1,12 @@
 import type { ExpectedSandboxBinding } from "../sandboxes/expected-binding";
 import { matchSafeOps } from "./safe-ops";
 import { commandIsFullyUnderstood } from "./safe-ops-understanding";
-import { RuntimeApprovalError, type RuntimeApprovalReply, type RuntimeApprovalRequest } from "./runtime-approval";
+import {
+  type AutomaticAnswerFence,
+  RuntimeApprovalError,
+  type RuntimeApprovalReply,
+  type RuntimeApprovalRequest,
+} from "./runtime-approval";
 import { RUNTIME_DETAIL_LIMIT } from "./runtime-v2-view";
 import type { EmitStep } from "./types";
 
@@ -45,8 +50,8 @@ export async function answerSafeOpsRequest(
     readonly signal: AbortSignal;
     readonly expectedSandbox: ExpectedSandboxBinding | null;
     /** Lifecycle ownership: checked before the reply starts and again by the
-     *  reply at the send itself, after any socket open. */
-    readonly canReply: () => boolean | Promise<boolean>;
+     *  reply in the transaction it writes the answer from. */
+    readonly canReply: AutomaticAnswerFence;
   },
   answeredRequests: Set<string>,
   reply: RuntimeApprovalReply,

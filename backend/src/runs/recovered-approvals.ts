@@ -1,6 +1,7 @@
 import type { PermissionMode } from "@useagent/agent-client/wire";
 import type { HarnessInterimEvent } from "../engines/types";
 import {
+  type AutomaticAnswerFence,
   recordedApprovalRequest,
   refuseReadOnlyRequest,
   replyToRuntimeApproval,
@@ -63,8 +64,9 @@ export async function answerRecoveredApprovals(
     readonly events: readonly HarnessInterimEvent[];
     readonly permissionMode: Extract<PermissionMode, "read-only" | "safe-operations">;
     readonly signal: AbortSignal;
-    /** Existing run-cancel and reconcile-claim checks, evaluated immediately before a reply. */
-    readonly canAnswer: () => boolean | Promise<boolean>;
+    /** Existing run-cancel and reconcile-claim checks, evaluated before a reply and
+     *  again in the transaction the answer is written from. */
+    readonly canAnswer: AutomaticAnswerFence;
   },
   approvals: RecoveredApprovalDependencies = {},
 ): Promise<ReadonlySet<string>> {
