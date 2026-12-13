@@ -36,6 +36,24 @@ describe("two-level execution summary projector", () => {
     );
   });
 
+  test("matches message and result previews across user-visible character boundaries", () => {
+    for (const character of ["😀", "🇺🇸", "👨‍👩‍👧"]) {
+      const message = `${"a".repeat(159)}${character}tail`;
+      const result = `${"b".repeat(159)}${character}tail`;
+      const events = executionSummaryEvents(6, 1).map((event): CanonicalThreadEvent => {
+        if (event.kind === "message.delta") return { ...event, text: message };
+        if (event.kind === "child.completed") return { ...event, result };
+        return event;
+      });
+      const reference = recomputeExecutionSummary(events);
+      expect(reference.children[0]?.lastMessagePreview).toBe(
+        `${"a".repeat(159)}${character}`,
+      );
+      expect(reference.children[0]?.result).toBe(`${"b".repeat(159)}${character}`);
+      expect(incrementalBytes(events)).toBe(executionSummaryBytes(reference));
+    }
+  });
+
   test("ignores stale duplicates without invalidating the cached snapshot", () => {
     const events = executionSummaryEvents(1_000, 20);
     const projector = createExecutionSummaryProjector();

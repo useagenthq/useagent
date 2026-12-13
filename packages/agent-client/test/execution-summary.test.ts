@@ -34,6 +34,20 @@ function event(
   } as CanonicalThreadEvent;
 }
 
+function messagePreview(text: string): string | null | undefined {
+  const projector = createExecutionSummaryProjector();
+  projector.ingest(event(1, "child-1", {
+    kind: "child.started",
+    childId: "child-1",
+  }));
+  projector.ingest(event(2, "child-1", {
+    kind: "message.completed",
+    messageId: "message-1",
+    text,
+  }));
+  return projector.snapshot().children[0]?.lastMessagePreview;
+}
+
 describe("execution summary projector", () => {
   test("attaches early child-owned activity when lifecycle identity arrives", () => {
     const projector = createExecutionSummaryProjector({ threadId: "thread-1" });
@@ -90,6 +104,61 @@ describe("execution summary projector", () => {
       usage: { inputTokens: 3 },
       resumable: true,
     }]);
+  });
+
+  test("keeps a complete emoji at the preview boundary", () => {
+    const projector = createExecutionSummaryProjector();
+    projector.ingest(event(1, "child-1", {
+      kind: "child.started",
+      childId: "child-1",
+    }));
+    projector.ingest(event(2, "child-1", {
+      kind: "message.completed",
+      messageId: "message-1",
+      text: `${"a".repeat(159)}😀tail`,
+    }));
+    projector.ingest(event(3, "child-1", {
+      kind: "child.completed",
+      childId: "child-1",
+      status: "ok",
+      result: `${"b".repeat(159)}😀tail`,
+    }));
+
+    expect(projector.snapshot().children[0]?.lastMessagePreview).toBe(
+      `${"a".repeat(159)}😀`,
+    );
+    expect(projector.snapshot().children[0]?.result).toBe(`${"b".repeat(159)}😀`);
+  });
+
+  test("cuts previews at user-visible character boundaries", () => {
+    expect(messagePreview(`${"a".repeat(159)}🇺🇸tail`)).toBe(
+      `${"a".repeat(159)}🇺🇸`,
+    );
+    expect(messagePreview(`${"a".repeat(159)}👨‍👩‍👧tail`)).toBe(
+      `${"a".repeat(159)}👨‍👩‍👧`,
+    );
+    expect(messagePreview(`${"a".repeat(159)}e\u0301tail`)).toBe(
+      `${"a".repeat(159)}e\u0301`,
+    );
+    expect(messagePreview("😀".repeat(160))).toBe("😀".repeat(160));
+    expect(messagePreview("😀".repeat(161))).toBe("😀".repeat(160));
+    expect(messagePreview("a".repeat(160))).toBe("a".repeat(160));
+    expect(messagePreview(`${"a".repeat(159)}\uD83Dtail`)).toBe(
+      `${"a".repeat(159)}\uD83D`,
+    );
+  });
+
+  test("falls back to code points when Intl.Segmenter is unavailable", () => {
+    const descriptor = Object.getOwnPropertyDescriptor(Intl, "Segmenter");
+    expect(descriptor).toBeDefined();
+    try {
+      expect(Reflect.deleteProperty(Intl, "Segmenter")).toBe(true);
+      expect(messagePreview(`${"a".repeat(159)}😀tail`)).toBe(
+        `${"a".repeat(159)}😀`,
+      );
+    } finally {
+      if (descriptor) Object.defineProperty(Intl, "Segmenter", descriptor);
+    }
   });
 
   test("newer revisions replace one event while stale revisions remain no-ops", () => {
