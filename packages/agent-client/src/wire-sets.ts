@@ -10,6 +10,10 @@
 export const RUN_STATUSES = ["queued", "running", "completed", "failed"] as const;
 export type RunStatus = (typeof RUN_STATUSES)[number];
 
+/** Structured failure classification persisted on failed runs. */
+export const RUN_FAILURE_KINDS = ["transient", "usage_limit", "provider"] as const;
+export type RunFailureKind = (typeof RUN_FAILURE_KINDS)[number];
+
 export const STEP_KINDS = ["command", "file", "task", "done"] as const;
 export type StepKind = (typeof STEP_KINDS)[number];
 

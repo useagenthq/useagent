@@ -19,6 +19,7 @@ import type {
   MemoryScope,
   NativeChildSummaryStatus,
   PermissionMode,
+  RunFailureKind,
   RunLocation,
   RunStatus,
   StepKind,
@@ -29,6 +30,7 @@ export {
   MEMORY_SCOPES,
   NATIVE_CHILD_SUMMARY_STATUSES,
   PERMISSION_MODES,
+  RUN_FAILURE_KINDS,
   RUN_LOCATIONS,
   RUN_STATUSES,
   STEP_KINDS,
@@ -36,6 +38,7 @@ export {
   type MemoryScope,
   type NativeChildSummaryStatus,
   type PermissionMode,
+  type RunFailureKind,
   type RunLocation,
   type RunStatus,
   type StepKind,
@@ -212,6 +215,15 @@ export interface ApiStep {
   created_at: string;
 }
 
+/** Structured failure metadata for a failed run (e.g. a provider usage/rate
+ *  limit and its reset timestamp when known). Tolerant: absent or null on older
+ *  backends, non-failed runs, or unclassified failures. */
+export interface RunFailureInfo {
+  readonly kind: RunFailureKind;
+  /** ISO-8601 timestamp when the provider says the limit resets, or null if unknown. */
+  readonly reset_at: string | null;
+}
+
 export interface ApiRun {
   id: string;
   org_id: string | null;
@@ -226,6 +238,8 @@ export interface ApiRun {
   engine: EngineId;
   status: RunStatus;
   summary: string | null;
+  /** Structured failure metadata for a failed run (usage limit + reset time). */
+  failure?: RunFailureInfo | null;
   duration_ms: number | null;
   parent_run_id: string | null;
   /** True when this run is a GATEWAY CHILD SESSION - a deferred serial thread turn

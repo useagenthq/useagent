@@ -6,6 +6,7 @@ import {
   type MemoryScope,
   type PermissionMode,
   type RunConnector,
+  type RunFailureInfo,
   type RunLocation,
   type RunStatus,
   type StepKind,
@@ -62,6 +63,9 @@ export const runs = pgTable(
     engine: text("engine").$type<EngineId>().notNull().default("mock"),
     status: text("status").$type<RunStatus>().notNull(),
     summary: text("summary"),
+    // Structured failure metadata recorded at terminal failure (e.g. usage_limit
+    // + optional provider reset timestamp). Null for completed or pre-feature runs.
+    failureMeta: jsonb("failure_meta").$type<RunFailureInfo>(),
     durationMs: integer("duration_ms"),
     // Run threading. A reply points `parent_run_id` at the run it follows;
     // `thread_id` is the root run's id, shared by the whole chain (a root run's

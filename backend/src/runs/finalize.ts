@@ -1,3 +1,4 @@
+import type { RunFailureInfo } from "@useagent/agent-client/wire";
 import { and, desc, eq, inArray, ne, or } from "drizzle-orm";
 import { db, type Executor } from "../db/client";
 import { artifacts, providerEvents, runs, threadRelationships, type RunStatus } from "../db/schema";
@@ -426,6 +427,8 @@ export interface FinalizeRunOptions {
    *  status over its replacement's work, and a crash can never leave a settled run
    *  with a parked row. */
   readonly claim?: (tx: Parameters<Parameters<typeof db.transaction>[0]>[0]) => Promise<boolean>;
+  /** Structured failure metadata persisted on terminal failures (e.g. usage limit + reset time). */
+  readonly failureMeta?: RunFailureInfo | null;
 }
 
 export async function finalizeRun(
@@ -501,7 +504,9 @@ async function commitRunFinalizationAttempt(
 
     // The same row lock used by acceptRunCancel linearizes Stop against this
     // terminal write. Remote file reads have already finished outside this tx.
+    let cancelled = false;
     if (run.orgId && await hasRunCancelIntent(run.orgId, run.id, tx)) {
+      cancelled = true;
       effectiveStatus = "failed";
       effectiveSummary = run.status === "running" && run.commandName === "compact"
         ? COMPACT_STOPPED_WAITING_SUMMARY
@@ -551,7 +556,14 @@ async function commitRunFinalizationAttempt(
     // concurrent second finalizer - zombie-cancel racing the reconcile loop -
     // updates zero rows; skip EVERY side-effect so it can never flip the status
     // or double-enqueue a capture for an already-settled run.
-    const finalized = await completeRun(runId, effectiveStatus, effectiveSummary, durationMs, tx);
+    const finalized = await completeRun(
+      runId,
+      effectiveStatus,
+      effectiveSummary,
+      durationMs,
+      tx,
+      effectiveStatus === "failed" && !cancelled ? (options.failureMeta ?? null) : null,
+    );
     if (!finalized) {
       settledThreadId = null;
       settledOrgId = null;

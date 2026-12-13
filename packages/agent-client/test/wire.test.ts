@@ -198,4 +198,34 @@ describe("run/step wire boundary decoders", () => {
     }
     expect(decodeApiRunSummary({ ...summary, native_children_total: 1 })).toBeNull();
   });
+
+  test("decodes optional failure metadata tolerantly without dropping the row", () => {
+    const withReset = decodeApiRun({
+      ...run,
+      status: "failed",
+      failure: { kind: "usage_limit", reset_at: "2026-12-08T08:00:00.000Z" },
+    });
+    expect(withReset?.failure).toEqual({
+      kind: "usage_limit",
+      reset_at: "2026-12-08T08:00:00.000Z",
+    });
+
+    const withoutReset = decodeApiRun({
+      ...run,
+      status: "failed",
+      failure: { kind: "usage_limit", reset_at: null },
+    });
+    expect(withoutReset?.failure).toEqual({ kind: "usage_limit", reset_at: null });
+
+    const absent = decodeApiRun(run);
+    expect(absent?.failure).toBeUndefined();
+
+    const malformed = decodeApiRun({
+      ...run,
+      status: "failed",
+      failure: { kind: "unknown_kind", reset_at: 12345 },
+    });
+    expect(malformed).not.toBeNull();
+    expect(malformed?.failure).toBeNull();
+  });
 });

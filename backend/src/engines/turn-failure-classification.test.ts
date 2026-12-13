@@ -222,4 +222,103 @@ describe("turn failure classification", () => {
     expect(failure.summary).toBe("error: 401 invalid API key <redacted>");
     expect(failure.summary).not.toContain(secret);
   });
+
+  test("classifies Anthropic 429 rate_limit_error and extracts ISO reset timestamp", () => {
+    const now = Date.UTC(2026, 11, 8, 6, 0, 0);
+    const err = Object.assign(
+      new Error(
+        'APIError: 429 {"type":"error","error":{"type":"rate_limit_error","message":"Number of request tokens has exceeded your per-minute rate limit"}}',
+      ),
+      {
+        status: 429,
+        headers: { "anthropic-ratelimit-requests-reset": "2026-12-08T06:15:00Z" },
+      },
+    );
+    const failure = classifyTurnFailure(err, (t) => t, now);
+    expect(failure).toEqual({
+      kind: "usage_limit",
+      resumable: true,
+      label: "Usage limit reached",
+      summary: "Usage limit reached for this provider. Continue on another engine or wait until the limit resets.",
+      resetAt: "2026-12-08T06:15:00.000Z",
+    });
+    expect(failure.summary).not.toContain("—");
+  });
+
+  test("classifies OpenAI/Codex rate_limit_exceeded and extracts Retry-After seconds", () => {
+    const now = Date.UTC(2026, 11, 8, 6, 0, 0);
+    const err = Object.assign(
+      new Error('APIError: 429 {"error":{"code":"rate_limit_exceeded","message":"Rate limit reached"}}'),
+      { status: 429, headers: new Headers({ "Retry-After": "120" }) },
+    );
+    const failure = classifyTurnFailure(err, (t) => t, now);
+    expect(failure.kind).toBe("usage_limit");
+    expect(failure.resetAt).toBe("2026-12-08T06:02:00.000Z");
+  });
+
+  test("classifies insufficient_quota and extracts x-ratelimit-reset-requests duration", () => {
+    const now = Date.UTC(2026, 11, 8, 6, 0, 0);
+    const err = Object.assign(
+      new Error('{"error":{"code":"insufficient_quota","message":"You exceeded your current quota"}}'),
+      { headers: { "x-ratelimit-reset-requests": "2m30s" } },
+    );
+    const failure = classifyTurnFailure(err, (t) => t, now);
+    expect(failure.kind).toBe("usage_limit");
+    expect(failure.resetAt).toBe("2026-12-08T06:02:30.000Z");
+  });
+
+  test("extracts Unix epoch milliseconds from OpenRouter X-RateLimit-Reset header", () => {
+    const resetMs = Date.UTC(2026, 11, 8, 7, 30, 0);
+    const err = Object.assign(
+      new Error('upstream 429: {"error":{"code":429,"message":"Rate limit exceeded"}}'),
+      { headers: { "X-RateLimit-Reset": String(resetMs) } },
+    );
+    const failure = classifyTurnFailure(err);
+    expect(failure.kind).toBe("usage_limit");
+    expect(failure.resetAt).toBe("2026-12-08T07:30:00.000Z");
+  });
+
+  test("extracts reset time from JSON resets_at epoch seconds and natural prose durations", () => {
+    const now = Date.UTC(2026, 11, 8, 6, 0, 0);
+    const epochSec = Math.floor(Date.UTC(2026, 11, 8, 9, 0, 0) / 1000);
+    const jsonErr = new Error(
+      `{"error":{"code":"usage_limit_reached","resets_at":${epochSec},"message":"Usage limit reached"}}`,
+    );
+    expect(classifyTurnFailure(jsonErr, (t) => t, now).resetAt).toBe("2026-12-08T09:00:00.000Z");
+
+    const proseIso = new Error("You've hit your usage limit. Resets at 2026-12-08T11:00:00Z.");
+    const proseIsoFailure = classifyTurnFailure(proseIso, (t) => t, now);
+    expect(proseIsoFailure.kind).toBe("usage_limit");
+    expect(proseIsoFailure.resetAt).toBe("2026-12-08T11:00:00.000Z");
+
+    const proseDuration = new Error("Usage limit reached. Please try again in 15 minutes.");
+    const proseDurationFailure = classifyTurnFailure(proseDuration, (t) => t, now);
+    expect(proseDurationFailure.kind).toBe("usage_limit");
+    expect(proseDurationFailure.resetAt).toBe("2026-12-08T06:15:00.000Z");
+  });
+
+  test("handles missing reset information gracefully with resetAt: null", () => {
+    const failure = classifyTurnFailure(
+      new Error('APIError: 429 {"error":{"code":"rate_limit_exceeded","message":"Too many requests"}}'),
+    );
+    expect(failure.kind).toBe("usage_limit");
+    expect(failure.resetAt).toBeNull();
+  });
+
+  test("does not misclassify authentication or general execution errors as usage limits", () => {
+    const auth401 = Object.assign(
+      new Error('APIError: 401 {"error":{"type":"authentication_error","code":"invalid_api_key"}}'),
+      { status: 401 },
+    );
+    expect(classifyTurnFailure(auth401).kind).toBe("provider");
+
+    const server500 = Object.assign(
+      new Error('APIError: 500 {"error":{"type":"server_error","message":"Internal server error"}}'),
+      { status: 500 },
+    );
+    expect(classifyTurnFailure(server500).kind).toBe("provider");
+
+    const localSandboxLimit = new Error("this machine is at its limit of 2 running sandboxes");
+    expect(classifyTurnFailure(localSandboxLimit).kind).toBe("provider");
+  });
 });

@@ -139,3 +139,110 @@ test("the banner belongs to the latest turn only", () => {
   expect(latestTurnFailure([{ status: "failed", summary: null }])).toBeUndefined();
   expect(latestTurnFailure([])).toBeUndefined();
 });
+
+test("usage-limit failure shows reset time and Continue on another engine action", () => {
+  const html = renderToStaticMarkup(
+    <ThreadErrorBanner
+      error="Usage limit reached for this provider. Continue on another engine or wait until the limit resets."
+      continueEngine={{
+        resetAt: "2026-12-08T15:30:00.000Z",
+        options: [
+          { engine: "claude", engineLabel: "Claude Code", model: "claude-sonnet-4-5", modelLabel: "Sonnet 4.5" },
+          { engine: "codex", engineLabel: "Codex", model: "gpt-5-codex", modelLabel: "GPT-5 Codex" },
+        ],
+        onContinue: () => {},
+        pending: false,
+        pendingLabel: null,
+        error: null,
+      }}
+    />,
+  );
+  expect(html).toContain("Usage limit reached");
+  expect(html).toContain("Resets at ");
+  expect(html).toContain("Continue on another engine");
+  expect(html).not.toContain('disabled=""');
+});
+
+test("usage-limit failure without reset time degrades gracefully", () => {
+  const html = renderToStaticMarkup(
+    <ThreadErrorBanner
+      error="Usage limit reached for this provider."
+      continueEngine={{
+        resetAt: null,
+        options: [
+          { engine: "claude", engineLabel: "Claude Code", model: "claude-sonnet-4-5", modelLabel: "Sonnet 4.5" },
+        ],
+        onContinue: () => {},
+        pending: false,
+        pendingLabel: null,
+        error: null,
+      }}
+    />,
+  );
+  expect(html).toContain("Reset time was not reported by the provider.");
+  expect(html).toContain("Continue on another engine");
+});
+
+test("disables Continue button while pending, surfaces errors, and handles empty alternatives", () => {
+  const pendingHtml = renderToStaticMarkup(
+    <ThreadErrorBanner
+      error="Usage limit reached for this provider."
+      continueEngine={{
+        resetAt: null,
+        options: [
+          { engine: "claude", engineLabel: "Claude Code", model: "claude-sonnet-4-5", modelLabel: "Sonnet 4.5" },
+        ],
+        onContinue: () => {},
+        pending: true,
+        pendingLabel: "Claude Code (Sonnet 4.5)",
+        error: null,
+      }}
+    />,
+  );
+  expect(pendingHtml).toContain("Continuing...");
+  expect(pendingHtml).toContain('disabled=""');
+
+  const errorHtml = renderToStaticMarkup(
+    <ThreadErrorBanner
+      error="Usage limit reached for this provider."
+      continueEngine={{
+        resetAt: null,
+        options: [
+          { engine: "claude", engineLabel: "Claude Code", model: "claude-sonnet-4-5", modelLabel: "Sonnet 4.5" },
+        ],
+        onContinue: () => {},
+        pending: false,
+        pendingLabel: null,
+        error: "Only the newest turn can be continued on another engine.",
+      }}
+    />,
+  );
+  expect(errorHtml).toContain("Only the newest turn can be continued on another engine.");
+
+  const emptyHtml = renderToStaticMarkup(
+    <ThreadErrorBanner
+      error="Usage limit reached for this provider."
+      continueEngine={{
+        resetAt: null,
+        options: [],
+        onContinue: () => {},
+        pending: false,
+        pendingLabel: null,
+        error: null,
+      }}
+      resend={{ onResend: () => {}, pending: false, error: null }}
+    />,
+  );
+  expect(emptyHtml).toContain("No other engines are currently available for this account.");
+  expect(emptyHtml).not.toContain("Continue on another engine");
+  expect(emptyHtml).toContain(">Resend<");
+});
+
+test("non-usage failure does not show Continue on another engine", () => {
+  const html = renderToStaticMarkup(
+    <ThreadErrorBanner error="error: model refused request" onDismiss={() => {}} />,
+  );
+  expect(html).toContain("Run failed");
+  expect(html).not.toContain("Continue on another engine");
+  expect(html).not.toContain("Usage limit reached");
+});

@@ -96,6 +96,7 @@ function toRun(
     engine: r.engine,
     status: r.status,
     summary: r.summary,
+    failure: r.failureMeta ?? null,
     duration_ms: r.durationMs,
     parent_run_id: r.parentRunId,
     child_session: childSession,

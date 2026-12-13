@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import {
   continueNativeChildAsSession,
+  continueRunOnEngine,
   createRun,
   createThreadMessage,
   resendRun,
@@ -111,6 +112,30 @@ describe("resendRun", () => {
       expect(call.input).toBe("/api/runs/run%201/resend");
       expect(call.init?.method).toBe("POST");
       expect(new Headers(call.init?.headers).get("Idempotency-Key")).toBe("resend-key-1");
+    }
+  });
+});
+
+describe("continueRunOnEngine", () => {
+  test("posts target engine and model to the continue route with a stable idempotency key", async () => {
+    responses.push(new Response(null, { status: 503 }), Response.json({ id: "run-3" }, { status: 201 }));
+
+    const response = await continueRunOnEngine(
+      "run 1",
+      { engine: "claude", model: "claude-sonnet-4-5" },
+      "continue-key-1",
+    );
+
+    expect(response.status).toBe(201);
+    expect(calls).toHaveLength(2);
+    for (const call of calls) {
+      expect(call.input).toBe("/api/runs/run%201/continue");
+      expect(call.init?.method).toBe("POST");
+      expect(new Headers(call.init?.headers).get("Idempotency-Key")).toBe("continue-key-1");
+      expect(JSON.parse(String(call.init?.body))).toEqual({
+        engine: "claude",
+        model: "claude-sonnet-4-5",
+      });
     }
   });
 });

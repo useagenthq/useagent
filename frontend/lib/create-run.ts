@@ -1,4 +1,4 @@
-import type { PermissionMode } from "@useagent/agent-client/wire";
+import type { EngineId, PermissionMode } from "@useagent/agent-client/wire";
 import { backendFetch } from "./backend-fetch";
 import { taskSounds } from "./task-sounds-player";
 
@@ -59,6 +59,25 @@ export async function createRun(body: unknown, idempotencyKey = crypto.randomUUI
 export async function resendRun(runId: string, idempotencyKey = crypto.randomUUID()) {
   return sounded(
     postAcceptedCommand(`/api/runs/${encodeURIComponent(runId)}/resend`, {}, idempotencyKey),
+    idempotencyKey,
+  );
+}
+
+/** Continue a failed run on another engine (and optional model) in the same thread. */
+export async function continueRunOnEngine(
+  runId: string,
+  target: { readonly engine: EngineId; readonly model?: string | null },
+  idempotencyKey = crypto.randomUUID(),
+) {
+  return sounded(
+    postAcceptedCommand(
+      `/api/runs/${encodeURIComponent(runId)}/continue`,
+      {
+        engine: target.engine,
+        ...(target.model ? { model: target.model } : {}),
+      },
+      idempotencyKey,
+    ),
     idempotencyKey,
   );
 }

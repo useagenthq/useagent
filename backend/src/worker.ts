@@ -10,7 +10,12 @@ import { resolveProviderRegistration, runProviderTurn } from "./engines";
 import { dispatchReadyForUser } from "./engines/sandbox-login";
 import type { EmitStep, EngineRunContext, PendingTurnContext, RunInputFile } from "./engines/types";
 import type { PreambleHashes } from "./engines/turn-prompt";
-import { classifyTurnFailure, turnFailureLogMessage } from "./engines/turn-failure-classification";
+import {
+  classifyTurnFailure,
+  extractUsageLimitResetAt,
+  isUsageLimitError,
+  turnFailureLogMessage,
+} from "./engines/turn-failure-classification";
 import { compactWaitTimeoutSummary } from "./engines/runtime-compact-contract";
 import { resolveScopedMemory } from "./memory/scope";
 import { isInternalRunOrigin } from "./runs/origin";
@@ -459,7 +464,13 @@ async function runChat(
     }).catch(() => null);
     if (done) bus.emit(channel(run.id), { type: "step", step: done } satisfies BusEvent);
     const reason = cancelledReason ?? (timedOut ? timeout.summary : failure.reason);
-    const finalized = await finalizeRun(run.id, "failed", reason, Date.now() - startedAt);
+    const chatUsageLimit =
+      !cancelledReason && !timedOut && (failure.label === "Provider rate limit reached" || isUsageLimitError(error));
+    const finalized = await finalizeRun(run.id, "failed", reason, Date.now() - startedAt, {
+      failureMeta: chatUsageLimit
+        ? { kind: "usage_limit", reset_at: extractUsageLimitResetAt(error) }
+        : null,
+    });
     await emitFinalizedEnd(run.id, finalized);
   } finally {
     turnStream.end(run.id);
@@ -685,7 +696,9 @@ async function runEngine(
       : timedOut
         ? timeout.summary
         : failure?.summary ?? "engine error");
-    const finalized = await finalizeRun(runId, "failed", reason, Date.now() - startedAt);
+    const finalized = await finalizeRun(runId, "failed", reason, Date.now() - startedAt, {
+      failureMeta: failure ? { kind: failure.kind, reset_at: failure.resetAt ?? null } : null,
+    });
     await emitFinalizedEnd(runId, finalized);
   } finally {
     endTurnSpan();

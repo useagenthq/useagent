@@ -12,7 +12,7 @@ import { ModelKeysContext } from "@/components/chat/catalog-model-picker";
 import { StartFreePrompt, useStartFree } from "@/app/(workspace)/agent/new/start-free-prompt";
 import type { ReactNode } from "react";
 import type { SlashCommand } from "@/components/chat/slash-command";
-import type { ThreadErrorResend } from "@/components/session-ui/thread-error-banner";
+import type { ThreadErrorContinueEngine, ThreadErrorResend } from "@/components/session-ui/thread-error-banner";
 export function ReplyComposer({
   engine,
   model,
@@ -33,6 +33,7 @@ export function ReplyComposer({
   threadError,
   onDismissThreadError,
   threadErrorResend,
+  threadErrorContinueEngine,
   notice,
   onDismissNotice,
   engineUnavailable,
@@ -68,6 +69,7 @@ export function ReplyComposer({
   threadError?: string | null;
   onDismissThreadError?: () => void;
   threadErrorResend?: ThreadErrorResend;
+  threadErrorContinueEngine?: ThreadErrorContinueEngine;
   /** A notice about the last accepted reply (a bot that did not get it). */
   notice?: string | null;
   onDismissNotice?: () => void;
@@ -114,6 +116,7 @@ export function ReplyComposer({
             variant="compact"
             placeholder={placeholder}
             placeholderLead="Reply to Agent"
+            engine={engine}
             defaultEngine={engine}
             defaultModel={model}
             defaultReasoningEffort={reasoningEffort}
@@ -134,6 +137,7 @@ export function ReplyComposer({
             threadError={threadError}
             onDismissThreadError={onDismissThreadError}
             threadErrorResend={threadErrorResend}
+            threadErrorContinueEngine={threadErrorContinueEngine}
             notice={notice}
             onDismissNotice={onDismissNotice}
             engineUnavailable={engineUnavailable}
