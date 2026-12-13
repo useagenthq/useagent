@@ -2,13 +2,23 @@
 // Only URL arguments count: a curl or wget operand (and curl's --url value),
 // the -Uri value or first positional argument of Invoke-WebRequest or
 // Invoke-RestMethod, and the first string argument of an HTTP client call such
-// as fetch or requests.get. No option's value is read, so a credential, header,
-// cookie or request body is never taken for a URL. A word of another command
-// that holds shell syntax (bash -c '...', node -e '...'), a heredoc body and a
-// command substitution inside double quotes are read again as text of their
-// own, so a network command written there still counts; one written inside a
-// network command's own option value as plain text does not.
+// as fetch or requests.get in code an interpreter runs. No option's value is
+// read, so a credential, header, cookie or request body is never taken for a
+// URL.
+//
+// A word written as a network command's name marks one wherever it stands in a
+// simple command, so one behind sudo, env, xargs or docker exec counts, as does
+// one only mentioned, as in `echo curl https://example.com`. Other text is read
+// again only where a program runs it (shell-runners.ts): the commands a shell
+// is given with -c, the code an interpreter is given with -e or -c, what ssh,
+// eval or another command runner is given, and the stdin text (heredoc or
+// here-string) of any of them; output piped into one counts as given to it.
+// Command substitutions are always read, as the shell runs them. Everything
+// else is data and is not read: another command's arguments, a heredoc that
+// cat prints, a script's arguments, and a network command's own heredoc or
+// here-string, its request body.
 
+import { commandReading, type Runner, writtenName } from "./shell-runners";
 import { readShell, type ShellWord } from "./shell-words";
 
 // A word holding one of these reads as more than itself when read again.
@@ -73,20 +83,17 @@ const POWERSHELL_SWITCHES = new Set(
 );
 
 // The first argument of an HTTP client call when it is a string literal (a
-// prefixed one such as a Python f-string too), or the one after a quoted HTTP
-// method, as in requests.request("GET", url). The match ends where the URL
-// starts.
+// prefixed or triple-quoted Python one too, or a url= keyword argument), or,
+// for requests.request and httpx.request, the one after a quoted HTTP method.
+// The call's opening parenthesis and the URL are on one line. The match ends
+// where the URL starts.
 const CLIENT_CALL_URL_RE =
-  /(?:\b(?:fetch|urlopen)|\b(?:requests|httpx)\.(?:get|head|post|put|patch|delete|request)|\baxios(?:\.(?:get|head|post|put|patch|delete|request))?|\bhttps?\.(?:get|request))\s*\(\s*(?:(["'])(?:get|head|post|put|patch|delete|options)\1\s*,\s*)?(?:[bfru]{1,2})?["'`](?=https?:\/\/)/giu;
+  /(?:\b(?:requests|httpx)\.request[ \t]*\([ \t]*(?:(["'])(?:get|head|post|put|patch|delete|options)\1[ \t]*,[ \t]*)?|(?:\b(?:fetch|urlopen)|\b(?:requests|httpx)\.(?:get|head|post|put|patch|delete)|\baxios(?:\.(?:get|head|post|put|patch|delete|request))?|\bhttps?\.(?:get|request))[ \t]*\([ \t]*)(?:url[ \t]*=[ \t]*)?(?:[bfru]{1,2})?(?:"""|'''|["'`])(?=https?:\/\/)/giu;
 
 type NetworkTool = "curl" | "wget" | "powershell";
 
-function networkTool(word: string): NetworkTool | null {
-  const name = word
-    .slice(Math.max(word.lastIndexOf("/"), word.lastIndexOf("\\")) + 1)
-    .toLowerCase();
-  if (name === "curl" || name === "curl.exe") return "curl";
-  if (name === "wget" || name === "wget.exe") return "wget";
+function networkTool(name: string | null): NetworkTool | null {
+  if (name === "curl" || name === "wget") return name;
   return name === "invoke-webrequest" || name === "invoke-restmethod" ? "powershell" : null;
 }
 
@@ -134,9 +141,10 @@ function braceBalance(value: string): number {
 
 /** An Invoke-WebRequest or Invoke-RestMethod line's URL argument: the -Uri
  *  value, or else the first positional argument, Uri being the one positional
- *  parameter. Any other parameter's value is skipped, and a hashtable or script
- *  block value with every word up to its closing brace. */
-function powershellUrlArguments(args: readonly ShellWord[]): ShellWord[] {
+ *  parameter. Any other parameter's value is skipped (-Name value, -Name:value
+ *  or -Name: value), and a hashtable or script block value, one written from an
+ *  unquoted { or @{, with every word up to its closing brace. */
+function powershellUrlArguments(args: readonly ShellWord[], text: string): ShellWord[] {
   let positional: ShellWord | null = null;
   for (let index = 0; index < args.length; index += 1) {
     const word = args[index];
@@ -146,20 +154,25 @@ function powershellUrlArguments(args: readonly ShellWord[]): ShellWord[] {
     }
     const colon = word.value.indexOf(":");
     const name = word.value.slice(1, colon < 0 ? undefined : colon).toLowerCase();
-    if (name === "uri") {
-      if (colon < 0) return args.slice(index + 1, index + 2);
+    let value: string;
+    let valueStart: number;
+    if (colon >= 0 && colon < word.value.length - 1) {
       const from = colon + 1;
-      return [{ ...word, value: word.value.slice(from), offsets: word.offsets.slice(from) }];
-    }
-    let value = "";
-    if (colon >= 0) {
-      value = word.value.slice(colon + 1);
-    } else if (POWERSHELL_SWITCHES.has(name)) {
+      if (name === "uri") {
+        return [{ ...word, value: word.value.slice(from), offsets: word.offsets.slice(from) }];
+      }
+      value = word.value.slice(from);
+      valueStart = word.start + text.slice(word.start, word.end).indexOf(":") + 1;
+    } else if (colon < 0 && POWERSHELL_SWITCHES.has(name)) {
       continue;
     } else {
       index += 1;
-      if (index < args.length) value = args[index].value;
+      if (index === args.length) break;
+      if (name === "uri") return [args[index]];
+      value = args[index].value;
+      valueStart = args[index].start;
     }
+    if (!text.startsWith("{", valueStart) && !text.startsWith("@{", valueStart)) continue;
     let depth = braceBalance(value);
     while (depth > 0 && index + 1 < args.length) {
       index += 1;
@@ -169,50 +182,81 @@ function powershellUrlArguments(args: readonly ShellWord[]): ShellWord[] {
   return positional ? [positional] : [];
 }
 
-/** Adds to `starts` the command text offset of each URL argument in `text`,
- *  reading again as text of its own each heredoc body, each word of another
- *  command that holds shell syntax, and each command substitution inside
- *  double quotes of a word not read again whole. `depth` counts the readings
- *  `text` is inside. */
+/** Adds to `starts` the command text offset of each client call URL in code. */
+function addClientCallStarts(code: string, offsetOf: OffsetOf, starts: Set<number>): void {
+  for (const match of code.matchAll(CLIENT_CALL_URL_RE)) {
+    starts.add(offsetOf(match.index + match[0].length));
+  }
+}
+
+/** Adds to `starts` the command text offset of each URL argument in shell
+ *  `text`, reading again what a runner is given and each command
+ *  substitution. `depth` counts the readings `text` is inside. */
 function addUrlArgumentStarts(
   text: string,
   offsetOf: OffsetOf,
   starts: Set<number>,
   depth: number,
 ): void {
-  const { commands, bodies, comments } = readShell(text, offsetOf);
-  // A client call counts only in code read here: not in a network command's
-  // arguments, in text read again, or in a comment.
-  const notCode = new Uint8Array(text.length);
-  for (const [start, end] of comments) notCode.fill(1, start, end);
-  const readAgain = (start: number, end: number, inner: string, innerOffsetOf: OffsetOf) => {
-    notCode.fill(1, start, end);
-    if (depth < MAX_NESTED_READS) addUrlArgumentStarts(inner, innerOffsetOf, starts, depth + 1);
+  const commands = readShell(text, offsetOf);
+  const readAgain = (runner: Runner, inner: string, innerOffsetOf: OffsetOf) => {
+    if (runner === "code") addClientCallStarts(inner, innerOffsetOf, starts);
+    else if (depth < MAX_NESTED_READS)
+      addUrlArgumentStarts(inner, innerOffsetOf, starts, depth + 1);
   };
-  const readSpanAgain = ([start, end]: readonly [number, number]) =>
-    readAgain(start, end, text.slice(start, end), (index) => offsetOf(start + index));
-  for (const words of commands) {
-    const toolIndex = words.findIndex((word) => networkTool(word.value) !== null);
-    const tool = toolIndex < 0 ? null : networkTool(words[toolIndex].value);
-    for (const [position, word] of words.entries()) {
-      if ((tool === null || position < toolIndex) && SHELL_SYNTAX_RE.test(word.value)) {
-        readAgain(word.start, word.end, word.value, (index) => word.offsets[index]);
-      } else {
-        for (const span of word.substitutions) readSpanAgain(span);
-      }
+  const readSpan = (runner: Runner, [start, end]: readonly [number, number]) =>
+    readAgain(runner, text.slice(start, end), (index) => offsetOf(start + index));
+  const readSubstitutions = (spans: readonly (readonly [number, number])[]) => {
+    for (const span of spans) readSpan("shell", span);
+  };
+  // A word a runner is given is read again whole, and any word for the
+  // command substitutions in it.
+  const readWord = (word: ShellWord, runner: Runner | null) => {
+    if (runner !== null && SHELL_SYNTAX_RE.test(word.value)) {
+      readAgain(runner, word.value, (index) => word.offsets[index]);
+      if (runner === "shell") return;
     }
+    readSubstitutions(word.substitutions);
+  };
+  const readings = commands.map(({ words }) => {
+    const names = words.map((word) => writtenName(word, text));
+    const toolIndex = names.findIndex((name) => networkTool(name) !== null);
+    return { names, toolIndex, reading: commandReading(words, names) };
+  });
+  // How each command's stdin is run. A network command's own stdin is its
+  // request body. One that names no program passes its stdin on, as cat or
+  // tee does, to the command its output is piped into.
+  const stdins: (Runner | null)[] = [];
+  for (let index = commands.length - 1; index >= 0; index -= 1) {
+    const { toolIndex, reading } = readings[index];
+    const pipedInto = commands[index].piped ? (stdins[index + 1] ?? null) : null;
+    const runsNone = reading.firstRunner === commands[index].words.length;
+    stdins[index] = toolIndex >= 0 ? null : runsNone ? pipedInto : reading.stdin;
+  }
+  for (const [index, command] of commands.entries()) {
+    const { names, toolIndex, reading } = readings[index];
+    // A command piped into a runner gives it the words written before any
+    // program it names.
+    const pipedInto = command.piped ? (stdins[index + 1] ?? null) : null;
+    for (const [position, word] of command.words.entries()) {
+      const given = position < reading.firstRunner ? pipedInto : reading.words[position];
+      readWord(word, toolIndex >= 0 && position >= toolIndex ? null : given);
+    }
+    for (const target of command.targets) readWord(target, null);
+    const stdin = stdins[index];
+    for (const { body, substitutions } of command.heredocs) {
+      if (stdin !== null) readSpan(stdin, body);
+      if (stdin !== "shell") readSubstitutions(substitutions);
+    }
+    for (const word of command.hereStrings) readWord(word, stdin);
+    const tool = networkTool(names[toolIndex]);
     if (tool === null) continue;
-    notCode.fill(1, words[toolIndex].start, words[words.length - 1].end);
-    const args = words.slice(toolIndex + 1);
-    const urls = tool === "powershell" ? powershellUrlArguments(args) : cliUrlArguments(tool, args);
+    const args = command.words.slice(toolIndex + 1);
+    const urls =
+      tool === "powershell" ? powershellUrlArguments(args, text) : cliUrlArguments(tool, args);
     for (const url of urls) {
       if (URL_START_RE.test(url.value)) starts.add(url.offsets[0]);
     }
-  }
-  for (const body of bodies) readSpanAgain(body);
-  for (const match of text.matchAll(CLIENT_CALL_URL_RE)) {
-    const index = match.index + match[0].length;
-    if (notCode[index] === 0) starts.add(offsetOf(index));
   }
 }
 

@@ -4,18 +4,19 @@
 // Inputs are limited to URLs given to web fetch or search tools and the URL
 // arguments of network commands in shell text (network-url-arguments.ts): a
 // curl or wget operand or curl's --url, PowerShell's -Uri or first positional
-// argument, and the first string argument of an HTTP client call. No other
-// option or argument is read, so credentials, headers, cookies and request
-// bodies never reach the result. A fetch tool's URL with a username or password
+// argument, and the first string argument of an HTTP client call in code an
+// interpreter runs. No other option or argument is read, so credentials,
+// headers, cookies and request bodies never reach the result. A fetch tool's URL with a username or password
 // is left out. A command URL shows its host only when it is plain and plainly
 // ended, and is otherwise left out rather than guessed at: no userinfo and only
 // printable ASCII without a backslash, an ASCII host or bracketed IPv6 literal
 // with an optional port, then "/", "?" or "#", or, for an unquoted shell
 // argument, a space, tab, newline or the end. A network command only mentioned,
-// as in `echo curl https://example.com`, still counts, as does one on a heredoc
-// body line. A URL no network command is given, such as a heredoc or
-// inline-script variable, a URL in a shell comment, and traffic made without a
-// visible URL are not seen.
+// as in `echo curl https://example.com`, still counts. Text inside a command is
+// read as commands or code only where a program runs it, so a heredoc that cat
+// prints or a request body is not. A URL no network command is given, such as
+// a heredoc or inline-script variable, a URL in a shell comment, and traffic
+// made without a visible URL are not seen.
 // Single-label and reserved DNS names are left out. IP literals follow the
 // IANA special-purpose registries' globally reachable column: entries marked
 // false, IPv4 multicast, and IPv6 outside global unicast are left out.

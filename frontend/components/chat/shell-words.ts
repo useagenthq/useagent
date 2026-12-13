@@ -1,25 +1,34 @@
-// Shell command text read into simple commands of words, closely enough to
-// tell a command's arguments apart: blanks, quotes, $'...' and $"..." strings,
-// backslash escapes, continuations, comments, heredocs, and command
-// substitutions inside double quotes. Each word keeps the text offset of every
-// character of its value, so a caller can go back to where it was written.
+// Shell command text read into simple commands, closely enough to tell what
+// each command is given: its words, its redirection targets, the heredoc
+// bodies and here-strings it reads, and whether its output is piped on.
+// Blanks, quotes, $'...' and $"..." strings, backslash escapes, continuations
+// and comments are followed, and each expansion is taken whole into its word:
+// ${...}, $(...), <(...), >(...) and backticks, the span of each command
+// substitution kept so a caller can read it again. Each word keeps the text
+// offset of every character of its value, so a caller can go back to where it
+// was written.
 
 /** The command text keeps each backslash-newline continuation as this
  *  character; a shell word runs on across it. */
 export const CONTINUATION_MARK = String.fromCharCode(0);
+const REPLACEMENT_CHARACTER = String.fromCharCode(0xfffd);
 
 const SHELL_BLANKS = new Set([" ", "\t"]);
-// Each ends a word and the simple command it is in. Redirections are among
-// them, so a redirect target is never read as an argument.
-const SHELL_BREAKS = new Set(["\n", ";", "&", "|", "(", ")", "<", ">", "`"]);
+// Each ends a word and the simple command it is in.
+const COMMAND_BREAKS = new Set(["\n", ";", "&", "|", "(", ")"]);
 // What a backslash escapes inside double quotes.
 const DOUBLE_QUOTE_ESCAPES = new Set(['"', "\\", "$", "`"]);
+// A redirection operator, read from its first < or >.
+const REDIRECTION_RE = /<<<|<<-|<<|<>|<&|>>|>&|>\||[<>]/uy;
+// Digits written right before a redirection operator name its descriptor.
+const DESCRIPTOR_RE = /^\d+$/u;
+const LEADING_TABS_RE = /^\t+/u;
 // The escapes of a $'...' string that stand for one fixed character.
 const ANSI_C_ESCAPES = new Map([
-  ["a", "\u0007"],
+  ["a", String.fromCharCode(7)],
   ["b", "\b"],
-  ["e", "\u001b"],
-  ["E", "\u001b"],
+  ["e", String.fromCharCode(27)],
+  ["E", String.fromCharCode(27)],
   ["f", "\f"],
   ["n", "\n"],
   ["r", "\r"],
@@ -37,12 +46,10 @@ const ANSI_C_HEX_RES = new Map([
   ["u", /[\dA-Fa-f]{1,4}/uy],
   ["U", /[\dA-Fa-f]{1,8}/uy],
 ]);
-const LEADING_TABS_RE = /^\t+/u;
 
 /** A shell word: its value once quotes and escapes are removed, the text
  *  offset of each value character, the span of its source in the text read,
- *  and the [start, end) spans of the command substitutions inside its double
- *  quotes. */
+ *  and the [start, end) spans of the command substitutions in it. */
 export interface ShellWord {
   readonly value: string;
   readonly offsets: readonly number[];
@@ -51,14 +58,41 @@ export interface ShellWord {
   readonly substitutions: readonly (readonly [number, number])[];
 }
 
-export interface ShellText {
-  /** Simple commands, each the words up to a separator. */
-  readonly commands: readonly (readonly ShellWord[])[];
-  /** Heredoc bodies, as [start, end) spans of the text read. */
-  readonly bodies: readonly (readonly [number, number])[];
-  /** Comments, as [start, end) spans of the text read. */
-  readonly comments: readonly (readonly [number, number])[];
+/** A heredoc body, as a [start, end) span of the text read, and the spans of
+ *  the command substitutions the shell runs in it: none when its delimiter is
+ *  quoted, as the body is then literal. */
+export interface ShellHeredoc {
+  readonly body: readonly [number, number];
+  readonly substitutions: readonly (readonly [number, number])[];
 }
+
+/** A simple command: its words (name and arguments), the words its
+ *  redirections write to or read from, what it reads on stdin from the text
+ *  itself (heredocs and here-strings), and whether its output is piped into
+ *  the next command. */
+export interface ShellCommand {
+  readonly words: readonly ShellWord[];
+  readonly targets: readonly ShellWord[];
+  readonly heredocs: readonly ShellHeredoc[];
+  readonly hereStrings: readonly ShellWord[];
+  readonly piped: boolean;
+}
+
+interface CommandInProgress {
+  readonly words: ShellWord[];
+  readonly targets: ShellWord[];
+  readonly heredocs: ShellHeredoc[];
+  readonly hereStrings: ShellWord[];
+  piped: boolean;
+}
+
+/** What the next word is to the command it is in. */
+type WordRole = "argument" | "target" | "hereString" | "heredoc" | "tabbedHeredoc";
+const OPERATOR_ROLES = new Map<string, WordRole>([
+  ["<<", "heredoc"],
+  ["<<-", "tabbedHeredoc"],
+  ["<<<", "hereString"],
+]);
 
 /** What a $'...' escape stands for, given the string's text after the
  *  backslash, and how many characters of it the escape spans; null when bash
@@ -74,62 +108,100 @@ function ansiCEscape(after: string): readonly [string, number] | null {
   const digits = digitsRe.exec(after)?.[0];
   if (digits === undefined) return null;
   const code = hexRe ? Number.parseInt(digits, 16) : Number.parseInt(digits, 8) % 256;
-  const char = code > 0x10ffff ? "�" : String.fromCodePoint(code);
+  const char = code > 0x10ffff ? REPLACEMENT_CHARACTER : String.fromCodePoint(code);
   return [char, hexRe ? digits.length + 1 : digits.length];
 }
 
-/** The index of the quote closing single-quoted text that starts at `from`,
- *  or the text's length; in a $'...' string a backslash escapes the next
- *  character. */
-function singleQuoteEnd(text: string, from: number, escapes: boolean): number {
+/** The index of the `quote` closing quoted text that starts at `from`, or the
+ *  text's length; with `escapes`, as in a $'...' string or a backtick
+ *  substitution, a backslash escapes the next character. */
+function closingQuote(text: string, from: number, quote: string, escapes: boolean): number {
   for (let at = from; at < text.length; at += 1) {
-    if (text[at] === "'") return at;
+    if (text[at] === quote) return at;
     if (escapes && text[at] === "\\") at += 1;
   }
   return text.length;
 }
 
-/** The index of the ")" closing a command substitution whose text starts at
- *  `from`, or the text's length when none does. Quotes, escapes and nested
- *  parentheses inside it are followed. */
-function substitutionEnd(text: string, from: number): number {
-  // What closes each context the scan is in, innermost last: ")" for a
-  // substitution or parenthesis, '"' for double quotes.
-  const closers = [")"];
+/** The index of the character closing an expansion whose text starts at
+ *  `from`: ")" for a command substitution, "}" for a parameter expansion; the
+ *  text's length when none does. Quotes, escapes and nested expansions,
+ *  parentheses and braces inside it are followed. */
+function expansionEnd(text: string, from: number, closer: ")" | "}"): number {
+  // What closes each context the scan is in, innermost last: ")" or "}" for
+  // an expansion or a nested parenthesis or brace, '"' for double quotes.
+  const closers: string[] = [closer];
   for (let at = from; at < text.length; at += 1) {
     const char = text[at];
-    const closer = closers.at(-1);
+    const next = text[at + 1];
+    const inner = closers.at(-1);
     if (char === "\\") {
       at += 1;
-    } else if (char === closer) {
+    } else if (char === inner) {
       closers.pop();
       if (closers.length === 0) return at;
-    } else if (char === "$" && text[at + 1] === "(") {
-      closers.push(")");
+    } else if (char === "$" && (next === "(" || next === "{")) {
+      closers.push(next === "(" ? ")" : "}");
       at += 1;
-    } else if (closer === ")") {
-      if (char === "(") closers.push(")");
-      else if (char === '"') closers.push('"');
-      else if (char === "'") at = singleQuoteEnd(text, at + 1, text[at - 1] === "$");
+    } else if (inner !== '"') {
+      if (char === '"') closers.push('"');
+      else if (char === "'") at = closingQuote(text, at + 1, "'", text[at - 1] === "$");
+      else if (char === "(" && inner === ")") closers.push(")");
+      else if (char === "{" && inner === "}") closers.push("}");
     }
   }
   return text.length;
 }
 
-/** Reads shell text into simple commands of words. `offsetOf` maps an index
- *  of `text` to its offset in the command text. */
-export function readShell(text: string, offsetOf: (index: number) => number): ShellText {
-  const commands: ShellWord[][] = [];
-  const bodies: [number, number][] = [];
-  const comments: [number, number][] = [];
-  const heredocs: { readonly delimiter: string; readonly stripTabs: boolean }[] = [];
-  let words: ShellWord[] = [];
+/** The spans of the command substitutions in the [from, to) body of a heredoc
+ *  whose delimiter is unquoted: quotes there are literal, and a backslash
+ *  escapes the next character. */
+function bodySubstitutions(text: string, from: number, to: number): [number, number][] {
+  const spans: [number, number][] = [];
+  for (let at = from; at < to; at += 1) {
+    const char = text[at];
+    const next = text[at + 1];
+    if (char === "\\") {
+      at += 1;
+    } else if (char === "$" && next === "(") {
+      const close = Math.min(expansionEnd(text, at + 2, ")"), to);
+      spans.push([at + 2, close]);
+      at = close;
+    } else if (char === "$" && next === "{") {
+      at = expansionEnd(text, at + 2, "}");
+    } else if (char === "`") {
+      const close = Math.min(closingQuote(text, at + 1, "`", true), to);
+      spans.push([at + 1, close]);
+      at = close;
+    }
+  }
+  return spans;
+}
+
+/** Reads shell text into simple commands. `offsetOf` maps an index of `text`
+ *  to its offset in the command text. */
+export function readShell(text: string, offsetOf: (index: number) => number): ShellCommand[] {
+  const newCommand = (): CommandInProgress => ({
+    words: [],
+    targets: [],
+    heredocs: [],
+    hereStrings: [],
+    piped: false,
+  });
+  const commands: CommandInProgress[] = [];
+  // Heredocs opened on the current line; their bodies follow it.
+  const opened: {
+    readonly delimiter: string;
+    readonly stripTabs: boolean;
+    readonly expands: boolean;
+    readonly command: CommandInProgress;
+  }[] = [];
+  let command = newCommand();
+  let role: WordRole = "argument";
   let value = "";
   let offsets: number[] = [];
   let substitutions: [number, number][] = [];
   let start = -1;
-  // Set by << or <<-: the next word is a heredoc delimiter, not an argument.
-  let delimiterStripsTabs: boolean | null = null;
 
   // Adds to the word the character at `index`, or the one an escape there
   // stands for.
@@ -137,25 +209,37 @@ export function readShell(text: string, offsetOf: (index: number) => number): Sh
     value += char;
     for (let unit = 0; unit < char.length; unit += 1) offsets.push(offsetOf(index));
   };
-  const endWord = (end: number) => {
-    if (start < 0) return;
-    if (delimiterStripsTabs === null) words.push({ value, offsets, start, end, substitutions });
-    else heredocs.push({ delimiter: value, stripTabs: delimiterStripsTabs });
-    delimiterStripsTabs = null;
+  const dropWord = () => {
     value = "";
     offsets = [];
     substitutions = [];
     start = -1;
   };
+  const endWord = (end: number) => {
+    if (start < 0) return;
+    const word: ShellWord = { value, offsets, start, end, substitutions };
+    if (role === "argument") command.words.push(word);
+    else if (role === "target") command.targets.push(word);
+    else if (role === "hereString") command.hereStrings.push(word);
+    else {
+      // Any quoting in the delimiter leaves the body literal.
+      const expands = text.slice(start, end) === value;
+      opened.push({ delimiter: value, stripTabs: role === "tabbedHeredoc", expands, command });
+    }
+    role = "argument";
+    dropWord();
+  };
   const endCommand = () => {
-    if (words.length > 0) commands.push(words);
-    words = [];
+    const { words, targets, hereStrings } = command;
+    if (words.length + targets.length + hereStrings.length > 0) commands.push(command);
+    command = newCommand();
+    role = "argument";
   };
   // The bodies of the heredocs opened on a line follow it in order, each up to
   // a line holding only its delimiter (after leading tabs, for <<-).
   const skipBodies = (from: number): number => {
     let at = from;
-    for (const { delimiter, stripTabs } of heredocs) {
+    for (const { delimiter, stripTabs, expands, command: reader } of opened) {
       const bodyStart = at;
       let bodyEnd = text.length;
       while (at < text.length) {
@@ -169,9 +253,12 @@ export function readShell(text: string, offsetOf: (index: number) => number): Sh
           break;
         }
       }
-      bodies.push([bodyStart, bodyEnd]);
+      reader.heredocs.push({
+        body: [bodyStart, bodyEnd],
+        substitutions: expands ? bodySubstitutions(text, bodyStart, bodyEnd) : [],
+      });
     }
-    heredocs.length = 0;
+    opened.length = 0;
     return at;
   };
   // A line ends at `at`, and with it the word and command in progress; the
@@ -179,26 +266,42 @@ export function readShell(text: string, offsetOf: (index: number) => number): Sh
   const endLine = (at: number): number => {
     endWord(at);
     endCommand();
-    return heredocs.length > 0 ? skipBodies(at + 1) : at + 1;
+    return opened.length > 0 ? skipBodies(at + 1) : at + 1;
+  };
+  // Takes the text from `from` through `last`, continuation marks aside, and
+  // returns the index after it.
+  const takeThrough = (from: number, last: number): number => {
+    const stop = Math.min(last + 1, text.length);
+    for (let at = from; at < stop; at += 1) {
+      if (text[at] !== CONTINUATION_MARK) take(at);
+    }
+    return stop;
+  };
+  // Takes a command substitution written from `from` and closed at `close`,
+  // its body starting at `bodyStart`, and keeps the body's span.
+  const takeSubstitution = (from: number, bodyStart: number, close: number): number => {
+    substitutions.push([bodyStart, close]);
+    return takeThrough(from, close);
   };
   // Double-quoted text from `from`, after the opening quote; returns the index
-  // after the closing quote. A command substitution inside it is taken whole,
-  // its own quotes included, and its span kept on the word.
+  // after the closing quote. An expansion inside it is taken whole, its own
+  // quotes included.
   const readDoubleQuoted = (from: number): number => {
     let at = from;
     while (at < text.length && text[at] !== '"') {
-      if (text[at] === "\\" && DOUBLE_QUOTE_ESCAPES.has(text[at + 1])) {
+      const char = text[at];
+      const next = text[at + 1];
+      if (char === "\\" && DOUBLE_QUOTE_ESCAPES.has(next)) {
         take(at + 1);
         at += 2;
-      } else if (text.startsWith("$(", at)) {
-        const close = substitutionEnd(text, at + 2);
-        substitutions.push([at + 2, close]);
-        for (const end = Math.min(close + 1, text.length); at < end; at += 1) {
-          if (text[at] !== CONTINUATION_MARK) take(at);
-        }
+      } else if (char === "$" && next === "(") {
+        at = takeSubstitution(at, at + 2, expansionEnd(text, at + 2, ")"));
+      } else if (char === "$" && next === "{") {
+        at = takeThrough(at, expansionEnd(text, at + 2, "}"));
+      } else if (char === "`") {
+        at = takeSubstitution(at, at + 1, closingQuote(text, at + 1, "`", true));
       } else {
-        if (text[at] !== CONTINUATION_MARK) take(at);
-        at += 1;
+        at = takeThrough(at, at);
       }
     }
     return at + 1;
@@ -207,12 +310,14 @@ export function readShell(text: string, offsetOf: (index: number) => number): Sh
   // each escape stands for; returns the index after the closing quote. Its end
   // is found first, a backslash pairing with the next character, as bash does.
   const readAnsiC = (from: number): number => {
-    const end = singleQuoteEnd(text, from, true);
+    const end = closingQuote(text, from, "'", true);
     let at = from;
     while (at < end) {
       // The longest escape is \U and eight hex digits.
       const escaped =
         text[at] === "\\" ? ansiCEscape(text.slice(at + 1, Math.min(at + 10, end))) : null;
+      // Bash ends the string's value at a NUL character.
+      if (escaped?.[0] === CONTINUATION_MARK) break;
       if (escaped === null) {
         take(at);
         at += 1;
@@ -239,19 +344,28 @@ export function readShell(text: string, offsetOf: (index: number) => number): Sh
       while (end < text.length && text[end] !== "\n" && text[end] !== CONTINUATION_MARK) {
         end += 1;
       }
-      comments.push([index, end]);
       index = endLine(end);
-    } else if (SHELL_BREAKS.has(char)) {
+    } else if ((char === "<" || char === ">") && next !== "(") {
+      if (start >= 0 && DESCRIPTOR_RE.test(value)) dropWord();
+      else endWord(index);
+      REDIRECTION_RE.lastIndex = index;
+      const operator = REDIRECTION_RE.exec(text)?.[0] ?? char;
+      role = OPERATOR_ROLES.get(operator) ?? "target";
+      index += operator.length;
+    } else if (char === "&" && next === ">") {
+      // &> and &>> send both outputs to the next word.
       endWord(index);
+      role = "target";
+      index += text[index + 2] === ">" ? 3 : 2;
+    } else if (COMMAND_BREAKS.has(char)) {
+      endWord(index);
+      // A pipe, not ||, sends this command's output, or a subshell's just
+      // ended, into the next command.
+      const pipe = char === "|" && next !== "|";
+      if (pipe) (command.words.length > 0 ? command : (commands.at(-1) ?? command)).piped = true;
       endCommand();
-      if (text.startsWith("<<<", index)) {
-        index += 3;
-      } else if (text.startsWith("<<", index)) {
-        delimiterStripsTabs = text[index + 2] === "-";
-        index += delimiterStripsTabs ? 3 : 2;
-      } else {
-        index = char === "\n" ? endLine(index) : index + 1;
-      }
+      if (char === "\n") index = endLine(index);
+      else index += char === "|" && !pipe ? 2 : 1;
     } else if (char === "\\" && next === CONTINUATION_MARK) {
       // An escaped backslash before a newline: the newline ends the line.
       if (start < 0) start = index;
@@ -263,8 +377,14 @@ export function readShell(text: string, offsetOf: (index: number) => number): Sh
         index = readAnsiC(index + 2);
       } else if (char === "$" && next === '"') {
         index = readDoubleQuoted(index + 2);
+      } else if (char === "$" && next === "{") {
+        index = takeThrough(index, expansionEnd(text, index + 2, "}"));
+      } else if (next === "(" && (char === "$" || char === "<" || char === ">")) {
+        index = takeSubstitution(index, index + 2, expansionEnd(text, index + 2, ")"));
+      } else if (char === "`") {
+        index = takeSubstitution(index, index + 1, closingQuote(text, index + 1, "`", true));
       } else if (char === "'") {
-        const end = singleQuoteEnd(text, index + 1, false);
+        const end = closingQuote(text, index + 1, "'", false);
         for (let at = index + 1; at < end; at += 1) take(at);
         index = end + 1;
       } else if (char === '"') {
@@ -280,5 +400,5 @@ export function readShell(text: string, offsetOf: (index: number) => number): Sh
   }
   endWord(text.length);
   endCommand();
-  return { commands, bodies, comments };
+  return commands;
 }

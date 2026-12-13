@@ -275,7 +275,7 @@ describe("threadOutbound", () => {
       collect([
         step("heredoc-curl", {
           tool: "bash",
-          input: { command: 'cat <<"EOF"\ncurl https://heredoc.example.com\nEOF' },
+          input: { command: 'bash <<"EOF"\ncurl https://heredoc.example.com\nEOF' },
         }),
       ]),
     ).toEqual({
@@ -1446,6 +1446,155 @@ describe("threadOutbound", () => {
     });
   });
 
+  test("ends a $'...' string at a NUL, as bash does", () => {
+    const commands = [
+      String.raw`curl $'--user\0; ignored' https://password.marker/ https://api.example.com/path`,
+      String.raw`curl $'-u\x00x' https://password.marker/ https://api.example.com/path`,
+      String.raw`curl $'--user\c@' https://password.marker/ https://api.example.com/path`,
+      String.raw`curl $'--user\u0000' https://password.marker/ https://api.example.com/path`,
+    ];
+
+    expect(
+      collect(
+        commands.map((command, index) =>
+          step(`nul-${index}`, { tool: "bash", input: { command } }),
+        ),
+      ),
+    ).toEqual({
+      hosts: [{ host: "api.example.com", count: commands.length }],
+      truncated: false,
+    });
+  });
+
+  test("reads no host from data: another command's arguments, a printed heredoc or a request body", () => {
+    const data = [
+      `git log --grep 'curl --header "semi;colon" https://fake.marker/path'`,
+      "echo 'cur''l' https://quoted.marker/path",
+      "echo 'curl https://printed.marker/path'",
+      "cat <<'EOF'\ncurl https://printed.marker/path\nEOF",
+      "gh pr create --body-file - <<'EOF'\nRun curl https://doc.marker/path to check.\nEOF",
+      `printf '%s\\n' 'fetch("https://printed.marker/path")'`,
+      `cat <<'EOF' > out.json\n{"ip": "$(curl -s https://literal.marker/ip)"}\nEOF`,
+      `bash deploy.sh 'curl --header "semi;colon" https://fake.marker/path'`,
+      `python3 tool.py 'requests.get("https://fake.marker/path")'`,
+      "bash deploy.sh <<'EOF'\ncurl https://fake.marker/path\nEOF",
+      "bash -c 'cat > notes.txt' <<'EOF'\ncurl https://fake.marker/path\nEOF",
+      "echo 'curl https://fake.marker/path' | bash deploy.sh",
+    ];
+    const bodies = [
+      `curl --data @- https://api.example.com/path <<'EOF'\ncurl --header "semi;colon" https://password.marker/path\nEOF`,
+      "cat <<'EOF' | curl --data @- https://api.example.com/path\ncurl https://password.marker/path\nEOF",
+      "curl --data @- https://api.example.com/path <<< 'curl https://password.marker/path'",
+      "cat <<'EOF' | tee log.txt | curl --data @- https://api.example.com/path\ncurl https://password.marker/path\nEOF",
+    ];
+
+    expect(
+      collect(
+        [...data, ...bodies].map((command, index) =>
+          step(`data-${index}`, { tool: "bash", input: { command } }),
+        ),
+      ),
+    ).toEqual({
+      hosts: [{ host: "api.example.com", count: bodies.length }],
+      truncated: false,
+    });
+  });
+
+  test("reads what a shell or an interpreter runs, given to it or piped in", () => {
+    const commands = [
+      "echo 'curl https://piped.example.com/path' | bash",
+      "cat <<'EOF' | sh\ncurl https://piped.example.com/path\nEOF",
+      "cat <<'EOF' | tee log.txt | bash\ncurl https://piped.example.com/path\nEOF",
+      "docker exec web sh -c 'curl https://container.example.com/path'",
+      "ssh build 'curl https://remote.example.com/path'",
+      `python3 - <<'EOF'\nimport requests\nrequests.get("https://code.example.com/path")\nEOF`,
+      `echo 'fetch("https://code.example.com/path")' | node`,
+      `cat <<EOF > out.json\n{"ip": "$(curl -s https://expanded.example.com/ip)"}\nEOF`,
+      `curl --data @- https://api.example.com/path <<EOF\n{"token": "$(curl -s https://expanded.example.com/token)"}\nEOF`,
+      "bash -o pipefail -c 'curl https://options.example.com/path'",
+      "bash -s -- --verbose <<'EOF'\ncurl https://options.example.com/path\nEOF",
+      `python3 -E -c 'requests.get("https://options.example.com/path")'`,
+      `node -r dotenv/config -e 'fetch("https://options.example.com/path")'`,
+      `deno eval 'fetch("https://options.example.com/path")'`,
+      `ssh build python3 -c 'requests.get("https://options.example.com/path")'`,
+      "sudo -u deploy bash <<'EOF'\ncurl https://options.example.com/path\nEOF",
+    ];
+
+    expect(
+      collect(
+        commands.map((command, index) =>
+          step(`runs-${index}`, { tool: "bash", input: { command } }),
+        ),
+      ),
+    ).toEqual({
+      hosts: [
+        { host: "options.example.com", count: 7 },
+        { host: "piped.example.com", count: 3 },
+        { host: "code.example.com", count: 2 },
+        { host: "expanded.example.com", count: 2 },
+        { host: "api.example.com", count: 1 },
+        { host: "container.example.com", count: 1 },
+        { host: "remote.example.com", count: 1 },
+      ],
+      truncated: false,
+    });
+  });
+
+  test("takes the URL after a method only for requests.request and httpx.request", () => {
+    const commands = [
+      `python3 -c 'requests.post("POST", "https://body.marker/path")'`,
+      `python3 -c 'requests.post("POST",\n "https://body.marker/path")'`,
+      `python3 -c 'httpx.request("POST", "https://httpx-request.example.com/path")'`,
+    ];
+
+    expect(
+      collect(
+        commands.map((command, index) =>
+          step(`method-${index}`, { tool: "bash", input: { command } }),
+        ),
+      ),
+    ).toEqual({
+      hosts: [{ host: "httpx-request.example.com", count: 1 }],
+      truncated: false,
+    });
+  });
+
+  test("reads a client call's URL only on the line of its opening parenthesis", () => {
+    expect(
+      collect([
+        step("comment", {
+          tool: "bash",
+          input: { command: `node -e '/* fetch(\n "https://comment.marker/") */'` },
+        }),
+      ]),
+    ).toEqual({ hosts: [], truncated: false });
+  });
+
+  test("finds the URL after a substitution, a redirection or a separated PowerShell value", () => {
+    const commands = [
+      "curl -u $(printf '%s' alice) https://api.example.com/path",
+      "curl -u `printf '%s' alice` https://api.example.com/path",
+      "curl > /dev/null https://api.example.com/path",
+      "curl 2>&1 -o out.html https://api.example.com/path",
+      "pwsh -Command 'Invoke-WebRequest -Uri: https://api.example.com/path'",
+      "pwsh -Command 'Invoke-WebRequest -Body: https://body.marker/ https://api.example.com/path'",
+      String.raw`pwsh -Command "Invoke-WebRequest -Body '{\"message\": \"{\"}' -Uri https://api.example.com/path"`,
+      `python3 -c 'requests.get("""https://api.example.com/path""")'`,
+      `python3 -c 'requests.get(url="https://api.example.com/path")'`,
+    ];
+
+    expect(
+      collect(
+        commands.map((command, index) =>
+          step(`found-${index}`, { tool: "bash", input: { command } }),
+        ),
+      ),
+    ).toEqual({
+      hosts: [{ host: "api.example.com", count: commands.length }],
+      truncated: false,
+    });
+  });
+
   test("reads comments, $'...' strings and quoted command substitutions as the shell does", () => {
     const commands = [
       String.raw`curl -u $'alice\' https://password.marker/' https://api.example.com/path`,
@@ -1455,25 +1604,26 @@ describe("threadOutbound", () => {
       "curl https://api.example.com/path a\\\\\n-u https://next-line.marker/",
       `curl -d "$(jq -n --arg text "deploy done https://body.marker/run" '{text: $text}')" https://api.example.com/path`,
       `curl -H "Authorization: Bearer $(cat "token file")" https://api.example.com/path`,
+      'curl -H "X-Note: `echo "a https://header.marker/ b"`" https://api.example.com/path',
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: a shell parameter expansion under test
+      "curl -u ${LOGIN:- https://password.marker/} https://api.example.com/path",
       String.raw`bash -c $'curl -s\x20-u https://password.marker/ https://api.example.com/path'`,
+    ];
+    const nested = [
+      `curl -d "$(curl -s https://auth.example.com/token)" https://api.example.com/path`,
+      'curl -d "`curl -s https://auth.example.com/token`" https://api.example.com/path',
     ];
 
     expect(
-      collect([
-        ...commands.map((command, index) =>
+      collect(
+        [...commands, ...nested].map((command, index) =>
           step(`shell-syntax-${index}`, { tool: "bash", input: { command } }),
         ),
-        step("quoted-substitution", {
-          tool: "bash",
-          input: {
-            command: `curl -d "$(curl -s https://auth.example.com/token)" https://api.example.com/path`,
-          },
-        }),
-      ]),
+      ),
     ).toEqual({
       hosts: [
-        { host: "api.example.com", count: commands.length + 1 },
-        { host: "auth.example.com", count: 1 },
+        { host: "api.example.com", count: commands.length + nested.length },
+        { host: "auth.example.com", count: nested.length },
       ],
       truncated: false,
     });
