@@ -57,8 +57,9 @@ such as `index.lock`, changes the repository, and a path's spelling cannot show
 where it lands: a symlink or the working directory can lead into `.git`.
 
 Arguments are checked too. `printf -v` and printf `%n` conversions (both assign
-a shell variable), diff output options, and the find actions `-delete`, `-exec`,
-`-execdir`, `-ok`, `-okdir`, `-fls`, and `-fprint*` remain pending.
+a shell variable), `test -v` (Bash evaluates an array subscript there, which can
+assign a variable or run a command), diff output options, and the find actions
+`-delete`, `-exec`, `-execdir`, `-ok`, `-okdir`, `-fls`, and `-fprint*` remain pending.
 
 Any write redirect remains pending unless its target is exactly `/dev/null`.
 This includes `>`, `>>`, `>|`, `&>`, `&>>`, file-targeted `>&`, and `<>`. An

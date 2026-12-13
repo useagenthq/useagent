@@ -29,6 +29,9 @@ function programArgumentsAreUnderstood(program: string, words: readonly string[]
     return !args.some((arg) => arg === "-v" || /^-v.+/.test(arg) || PRINTF_ASSIGNMENT.test(arg));
   }
   if (program === "hostname") return args.length === 0;
+  // Bash evaluates an array subscript in a `-v` operand, so `test -v 'a[PATH=0]'`
+  // assigns a variable and `test -v 'a[$(cmd)]'` runs a command.
+  if (program === "test" || program === "[") return !args.includes("-v");
   if (program === "find") return !args.some((arg) => FIND_ACTION.test(arg));
   if (program === "diff") return !args.some((arg) => arg === "-o" || /^-o.+/.test(arg) ||
     arg === "--output" || arg.startsWith("--output="));

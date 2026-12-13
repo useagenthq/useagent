@@ -47,6 +47,8 @@ describe("Safe operations approval policy", () => {
     "(ls)",
     "echo coproc",
     "grep -n coproc notes.txt",
+    "test -f README.md",
+    "test -n x",
   ])("accepts a fully understood plain command without a listed operation: %s", (detail) => {
     expect(safeOpsApprovalDecision(request("plain", "command", detail))).toBe("accept");
   });
@@ -142,6 +144,17 @@ describe("Safe operations approval policy", () => {
     "2>/dev/null coproc pwd",
     "ls; coproc pwd",
   ])("keeps a coprocess pending: it runs in the background and binds shell state: %s", (detail) => {
+    expect(commandIsFullyUnderstood(detail)).toBe(false);
+    expect(safeOpsApprovalDecision(request("pending", "command", detail))).toBeNull();
+  });
+
+  test.each([
+    "test -v 'BASH_VERSINFO[PATH=0]'; ls",
+    "test -v 'a[$(id)]'",
+    "[ -v 'BASH_VERSINFO[PATH=0]' ]",
+    "test ! -v HOME",
+    "test -v HOME",
+  ])("keeps test -v pending because Bash evaluates its array subscript: %s", (detail) => {
     expect(commandIsFullyUnderstood(detail)).toBe(false);
     expect(safeOpsApprovalDecision(request("pending", "command", detail))).toBeNull();
   });
