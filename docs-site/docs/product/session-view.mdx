@@ -92,30 +92,33 @@ also carries Editor, Workspace, and Details tabs:
 </CardGroup>
 
 The Details network list is built from the URL given to a web fetch or web
-search tool, and the URL a shell command gives a network command: a curl or
-wget URL argument (curl's `--url` included), the `-Uri` or first positional
-argument of `Invoke-WebRequest` or `Invoke-RestMethod`, and the first string
-argument of an HTTP client call such as `fetch` or `requests.get` in code that
-`node -e`, `python -c` or another interpreter runs. Other option values, such
-as credentials, headers, cookies, and request bodies, are never read. It counts
-each tool call once per domain, even when that call names the same domain more
-than once, and keeps only lowercased hostnames and counts, never URL paths,
-queries, or request bodies. A network command that is only mentioned, for
-example `echo curl https://example.com`, can still appear. Text inside a
-command is read as commands only where a program runs it: what `bash -c`,
-`ssh` or `eval` is given, a heredoc fed to `bash` or `python`, and output piped
-into one. A heredoc that `cat` prints, a script's arguments, and a network
-command's own heredoc, its request body, are data and are not read. A URL that
-no network command is given, such as one held in a variable or written in a
-shell comment, is not seen. Requests made without a URL in the tool call do not
-appear. The list covers only the turns currently loaded on long threads.
-Local, private, shared,
-reserved, and single-label hosts are left out. IP literals are classified by
-the IANA special-purpose registries' globally reachable column. Addresses
-marked as not globally reachable, IPv4 multicast, and IPv6 outside global
-unicast are left out. More-specific reachable allocations take precedence over
-broader exclusions. IPv4-mapped IPv6 and the well-known NAT64 prefix follow the
-IPv4 classification.
+search tool, and the URL a shell command gives a network command: a curl or wget
+URL argument (curl's `--url` included), the `-Uri` or first positional argument
+of `Invoke-WebRequest` or `Invoke-RestMethod`, and the first string argument of
+an HTTP client call such as `fetch` or `requests.get` in code that `node -e`,
+`python -c` or another interpreter runs. That URL also has to sit in a part of
+the command, split at newlines, `;`, `&` and `|` even inside quotes, that names
+a network command. Other option values, such as credentials, headers, cookies,
+and request bodies, are never read. It counts each tool call once per domain,
+even when that call names the same domain more than once, and keeps only
+lowercased hostnames and counts, never URL paths, queries, or request bodies. A
+network command that is only mentioned, for example
+`echo curl https://example.com`, can still appear. Text inside a command is read
+as commands only where a program runs it: what `bash -c`, `ssh` or `eval` is
+given, a heredoc fed to `bash` or `python`, and output piped into one. A heredoc
+that `cat` or `tee` writes into a script file, one whose name ends in an
+extension such as `.sh` or `.py` or that starts with a `#!` line, is read as
+that script. A heredoc that `cat` prints or writes into another file, a script's
+arguments, and a network command's own heredoc, its request body, are data and
+are not read. A URL that no network command is given, such as one held in a
+variable or written in a shell comment, is not seen. Requests made without a URL
+in the tool call do not appear. The list covers only the turns currently loaded
+on long threads. Local, private, shared, reserved, and single-label hosts are
+left out. IP literals are classified by the IANA special-purpose registries'
+globally reachable column. Addresses marked as not globally reachable, IPv4
+multicast, and IPv6 outside global unicast are left out. More-specific reachable
+allocations take precedence over broader exclusions. IPv4-mapped IPv6 and the
+well-known NAT64 prefix follow the IPv4 classification.
 
 ## Export a thread
 

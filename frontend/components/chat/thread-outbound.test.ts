@@ -1448,7 +1448,7 @@ describe("threadOutbound", () => {
 
   test("ends a $'...' string at a NUL, as bash does", () => {
     const commands = [
-      String.raw`curl $'--user\0; ignored' https://password.marker/ https://api.example.com/path`,
+      String.raw`curl $'--user\0 ignored' https://password.marker/ https://api.example.com/path`,
       String.raw`curl $'-u\x00x' https://password.marker/ https://api.example.com/path`,
       String.raw`curl $'--user\c@' https://password.marker/ https://api.example.com/path`,
       String.raw`curl $'--user\u0000' https://password.marker/ https://api.example.com/path`,
@@ -1507,6 +1507,7 @@ describe("threadOutbound", () => {
       "cat <<'EOF' | tee log.txt | bash\ncurl https://piped.example.com/path\nEOF",
       "docker exec web sh -c 'curl https://container.example.com/path'",
       "ssh build 'curl https://remote.example.com/path'",
+      "runuser -l app -c 'curl https://remote.example.com/path'",
       `python3 - <<'EOF'\nimport requests\nrequests.get("https://code.example.com/path")\nEOF`,
       `echo 'fetch("https://code.example.com/path")' | node`,
       `cat <<EOF > out.json\n{"ip": "$(curl -s https://expanded.example.com/ip)"}\nEOF`,
@@ -1532,10 +1533,41 @@ describe("threadOutbound", () => {
         { host: "piped.example.com", count: 3 },
         { host: "code.example.com", count: 2 },
         { host: "expanded.example.com", count: 2 },
+        { host: "remote.example.com", count: 2 },
         { host: "api.example.com", count: 1 },
         { host: "container.example.com", count: 1 },
-        { host: "remote.example.com", count: 1 },
       ],
+      truncated: false,
+    });
+  });
+
+  test("reads a script that cat or tee writes as the program it is written for", () => {
+    const scripts = [
+      "cat > /tmp/fetch.sh <<'EOF'\ncurl -s https://api.example.com/path\nEOF\nbash /tmp/fetch.sh",
+      `cat <<'EOF' > /tmp/fetch.py\nimport requests\nrequests.get("https://api.example.com/path")\nEOF\npython3 /tmp/fetch.py`,
+      `cat >> fetch.mjs <<'EOF'\nawait fetch("https://api.example.com/path");\nEOF`,
+      "tee -a /tmp/run.sh >/dev/null <<'EOF'\ncurl -fsS https://api.example.com/path\nEOF",
+      "cat > /usr/local/bin/fetch <<'EOF'\n#!/usr/bin/env bash\ncurl https://api.example.com/path\nEOF",
+      `cat > /usr/local/bin/fetch <<'EOF'\n#!/usr/bin/env -S python3 -u\nimport urllib.request\nurllib.request.urlopen("https://api.example.com/path")\nEOF`,
+      "cat - > fetch.sh <<< 'curl https://api.example.com/path'",
+      "cat > /tmp/fetch.sh <<'EOF'\ncurl --user 'alice:https://password.marker/' https://api.example.com/path\nEOF",
+    ];
+    const data = [
+      "cat > notes.md <<'EOF'\ncurl https://doc.marker/path\nEOF",
+      "cat header.sh > out.sh <<'EOF'\ncurl https://unread.marker/path\nEOF",
+      "cat 2> errors.sh <<'EOF'\ncurl https://printed.marker/path\nEOF",
+      "cat > /usr/local/bin/report <<'EOF'\n#!/usr/bin/awk -f\ncurl https://awk.marker/path\nEOF",
+      "curl --data @- https://api.example.com/path > out.sh <<'EOF'\ncurl https://password.marker/path\nEOF",
+    ];
+
+    expect(
+      collect(
+        [...scripts, ...data].map((command, index) =>
+          step(`script-${index}`, { tool: "bash", input: { command } }),
+        ),
+      ),
+    ).toEqual({
+      hosts: [{ host: "api.example.com", count: scripts.length + 1 }],
       truncated: false,
     });
   });
@@ -1570,12 +1602,135 @@ describe("threadOutbound", () => {
     ).toEqual({ hosts: [], truncated: false });
   });
 
+  test("reads no client call written inside a code comment or string literal", () => {
+    const hidden = [
+      `node -e '// fetch("https://comment.marker/path")'`,
+      `node -e '/* fetch("https://comment.marker/path") */'`,
+      `python3 -c '# requests.get("https://comment.marker/path")'`,
+      `python3 - <<'EOF'\n# requests.get("https://comment.marker/path")\nprint(1)\nEOF`,
+    ];
+    const beside = [
+      'node -e \'fetch("https://api.example.com/path", {body: "fetch(`https://password.marker/`)"})\'',
+      `python3 - <<'EOF'\n"""\nUsage: requests.get("https://doc.marker/path")\n"""\nrequests.get("https://api.example.com/path")\nEOF`,
+      'node -e \'console.log(`fetch("https://doc.marker/path")`); fetch("https://api.example.com/path")\'',
+      `python3 - <<'EOF'\nx = 1 # it's fine\nrequests.get("https://api.example.com/path")\nEOF`,
+      `node - <<'EOF'\n// don't retry\nfetch("https://api.example.com/path") // first try\nEOF`,
+      `node -e 'const n = 4 / 2; fetch("https://api.example.com/path#top")'`,
+    ];
+
+    expect(
+      collect(
+        [...hidden, ...beside].map((command, index) =>
+          step(`code-literal-${index}`, { tool: "bash", input: { command } }),
+        ),
+      ),
+    ).toEqual({
+      hosts: [{ host: "api.example.com", count: beside.length }],
+      truncated: false,
+    });
+  });
+
+  test("takes no URL from a curl or wget line that only prints its help or version", () => {
+    const printOnly = [
+      "curl --help https://help.marker/path",
+      "curl -h https://help.marker/path",
+      "curl https://help.marker/path -V",
+      "curl -sM https://help.marker/path",
+      "wget -V https://help.marker/path",
+      "wget https://help.marker/path --help",
+    ];
+    const fetches = [
+      "curl -H 'X-Mode: h' https://api.example.com/path",
+      "curl -oh https://api.example.com/path",
+    ];
+
+    expect(
+      collect(
+        [...printOnly, ...fetches].map((command, index) =>
+          step(`print-only-${index}`, { tool: "bash", input: { command } }),
+        ),
+      ),
+    ).toEqual({
+      hosts: [{ host: "api.example.com", count: fetches.length }],
+      truncated: false,
+    });
+  });
+
+  test("lists a URL only from a command part that names a network command, as before", () => {
+    // None of these has a part, split at newlines, ;, & and |, whose text both
+    // names a network command and holds the URL, so none lists a host.
+    const commands = [
+      String.raw`curl $'--user\0; ignored' https://password.marker/ https://api.example.com/path`,
+      `node -r 'fet'"ch('https://option.marker/')" -e 'console.log(1)'`,
+      `grep -e 'curl --header "semi;colon" https://pattern.marker/' /dev/null | bash`,
+      `curl -H $(printf x #) ; curl --header "semi;colon" https://comment.marker/\n) https://api.example.com/path`,
+      `bash -c 'echo a' bash -c 'curl --header "semi;colon" https://fake.marker/path'`,
+      `printf '%s\n' 'curl --header "semi;colon" https://fake.marker/' | bash </dev/null`,
+      `echo curl --header "semi;colon" https://mention.marker/path`,
+    ];
+
+    expect(
+      collect(
+        commands.map((command, index) =>
+          step(`as-before-${index}`, { tool: "bash", input: { command } }),
+        ),
+      ),
+    ).toEqual({ hosts: [], truncated: false });
+  });
+
+  test("reads a comment inside a command substitution as bash does", () => {
+    // Bash ends the substitution at the second line's ")", so the first
+    // line's curl is inside a comment.
+    const command =
+      "curl -H $(printf x #) ; curl https://comment.marker/\n) https://api.example.com/path";
+
+    expect(collect([step("substitution-comment", { tool: "bash", input: { command } })])).toEqual({
+      hosts: [],
+      truncated: false,
+    });
+  });
+
+  test("keeps the destination after option values, expansions and parentheses", () => {
+    const commands: (string | string[])[] = [
+      `python -W ignore <<'EOF'\nrequests.get("https://api.example.com/path")\nEOF`,
+      `python -c'requests.get("https://api.example.com/path")'`,
+      `node --eval='fetch("https://api.example.com/path")'`,
+      "bash -c - 'curl https://api.example.com/path'",
+      ["bash", "-c", "-", "curl https://api.example.com/path"],
+      `pwsh -Command 'Invoke-WebRequest -Body @{ note = "{" } -Uri https://api.example.com/path'`,
+      `pwsh -Command 'Invoke-WebRequest -Body ([string]"payload") -Uri https://api.example.com/path'`,
+      "pwsh -Command 'Write-Output (Invoke-RestMethod https://api.example.com/path).name'",
+      `pwsh -Command 'Invoke-RestMethod -Uri ("https://api.example.com/" + $path)'`,
+      `pwsh -Command 'Invoke-RestMethod ("https://api.example.com/" + $path)'`,
+      `pwsh -Command 'Invoke-RestMethod -Uri $("https://api.example.com/" + $path)'`,
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: a shell parameter expansion under test
+      "unset REVIEW_VALUE; echo ${REVIEW_VALUE:-$(curl https://api.example.com/path)}",
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: a shell parameter expansion under test
+      "cat <<EOF\n${NOTE:-$(curl -s https://api.example.com/path)}\nEOF",
+      "cat <<E\\\nOF\n$(curl https://api.example.com/path)\nEOF",
+      String.raw`node -e $'fetch(\f"https://api.example.com/path")'`,
+      "if (curl -sf https://api.example.com/path); then echo up; fi",
+      "check() { curl -sf https://api.example.com/path; }",
+    ];
+
+    expect(
+      collect(
+        commands.map((command, index) =>
+          step(`kept-${index}`, { tool: "bash", input: { command } }),
+        ),
+      ),
+    ).toEqual({
+      hosts: [{ host: "api.example.com", count: commands.length }],
+      truncated: false,
+    });
+  });
+
   test("finds the URL after a substitution, a redirection or a separated PowerShell value", () => {
     const commands = [
       "curl -u $(printf '%s' alice) https://api.example.com/path",
       "curl -u `printf '%s' alice` https://api.example.com/path",
       "curl > /dev/null https://api.example.com/path",
-      "curl 2>&1 -o out.html https://api.example.com/path",
+      "curl 2>/dev/null -o out.html https://api.example.com/path",
       "pwsh -Command 'Invoke-WebRequest -Uri: https://api.example.com/path'",
       "pwsh -Command 'Invoke-WebRequest -Body: https://body.marker/ https://api.example.com/path'",
       String.raw`pwsh -Command "Invoke-WebRequest -Body '{\"message\": \"{\"}' -Uri https://api.example.com/path"`,
@@ -1635,6 +1790,7 @@ describe("threadOutbound", () => {
       `pwsh -Command 'Invoke-RestMethod -Headers @{ Authorization = "https://token.marker/" } https://api.example.com/path'`,
       "pwsh -Command 'Invoke-WebRequest -Body https://body.marker/ -Uri:https://api.example.com/path'",
       "pwsh -Command 'Invoke-WebRequest -UseBasicParsing https://api.example.com/path -Proxy https://proxy.marker/'",
+      `pwsh -Command 'Invoke-RestMethod -Body ("https://body.marker/" + $x) -Uri https://api.example.com/path'`,
     ];
 
     expect(
@@ -1733,6 +1889,17 @@ describe("threadOutbound", () => {
       ),
     ).toEqual({
       hosts: [{ host: "shallow.example.com", count: 2 }],
+      truncated: false,
+    });
+  });
+
+  test("reads heredoc bodies holding unclosed substitutions in linear time", () => {
+    // Each unclosed $( was searched for its ) to the end of the whole text, not
+    // of its body: 8,000 bodies took 4 s, so 20,000 passed the test timeout.
+    const command = `curl https://api.example.com/path\n${"cat <<E\n$( curl\nE\n".repeat(20_000)}`;
+
+    expect(collect([step("unclosed", { tool: "bash", input: { command } })])).toEqual({
+      hosts: [{ host: "api.example.com", count: 1 }],
       truncated: false,
     });
   });

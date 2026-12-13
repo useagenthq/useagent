@@ -1,12 +1,14 @@
 // Shell command text read into simple commands, closely enough to tell what
-// each command is given: its words, its redirection targets, the heredoc
-// bodies and here-strings it reads, and whether its output is piped on.
+// each command is given: its words, its redirection targets (and which of them
+// its output is written into), the heredoc bodies and here-strings it reads,
+// and whether its output is piped on.
 // Blanks, quotes, $'...' and $"..." strings, backslash escapes, continuations
 // and comments are followed, and each expansion is taken whole into its word:
 // ${...}, $(...), <(...), >(...) and backticks, the span of each command
-// substitution kept so a caller can read it again. Each word keeps the text
-// offset of every character of its value, so a caller can go back to where it
-// was written.
+// substitution kept, one inside ${...} too, so a caller can read it again. A
+// parenthesis opened inside a command, as a PowerShell (expression) is, is
+// taken the same way as $(...). Each word keeps the text offset of every
+// character of its value, so a caller can go back to where it was written.
 
 /** The command text keeps each backslash-newline continuation as this
  *  character; a shell word runs on across it. */
@@ -20,6 +22,9 @@ const COMMAND_BREAKS = new Set(["\n", ";", "&", "|", "(", ")"]);
 const DOUBLE_QUOTE_ESCAPES = new Set(['"', "\\", "$", "`"]);
 // A redirection operator, read from its first < or >.
 const REDIRECTION_RE = /<<<|<<-|<<|<>|<&|>>|>&|>\||[<>]/uy;
+// The operators that write a descriptor, the output when none is written, into
+// a file.
+const OUTPUT_OPERATORS = new Set([">", ">>", ">|"]);
 // Digits written right before a redirection operator name its descriptor.
 const DESCRIPTOR_RE = /^\d+$/u;
 const LEADING_TABS_RE = /^\t+/u;
@@ -67,12 +72,13 @@ export interface ShellHeredoc {
 }
 
 /** A simple command: its words (name and arguments), the words its
- *  redirections write to or read from, what it reads on stdin from the text
- *  itself (heredocs and here-strings), and whether its output is piped into
- *  the next command. */
+ *  redirections write to or read from, and of those the files its output is
+ *  written into, what it reads on stdin from the text itself (heredocs and
+ *  here-strings), and whether its output is piped into the next command. */
 export interface ShellCommand {
   readonly words: readonly ShellWord[];
   readonly targets: readonly ShellWord[];
+  readonly outputs: readonly ShellWord[];
   readonly heredocs: readonly ShellHeredoc[];
   readonly hereStrings: readonly ShellWord[];
   readonly piped: boolean;
@@ -81,13 +87,14 @@ export interface ShellCommand {
 interface CommandInProgress {
   readonly words: ShellWord[];
   readonly targets: ShellWord[];
+  readonly outputs: ShellWord[];
   readonly heredocs: ShellHeredoc[];
   readonly hereStrings: ShellWord[];
   piped: boolean;
 }
 
 /** What the next word is to the command it is in. */
-type WordRole = "argument" | "target" | "hereString" | "heredoc" | "tabbedHeredoc";
+type WordRole = "argument" | "target" | "output" | "hereString" | "heredoc" | "tabbedHeredoc";
 const OPERATOR_ROLES = new Map<string, WordRole>([
   ["<<", "heredoc"],
   ["<<-", "tabbedHeredoc"],
@@ -112,26 +119,34 @@ function ansiCEscape(after: string): readonly [string, number] | null {
   return [char, hexRe ? digits.length + 1 : digits.length];
 }
 
-/** The index of the `quote` closing quoted text that starts at `from`, or the
- *  text's length; with `escapes`, as in a $'...' string or a backtick
- *  substitution, a backslash escapes the next character. */
-function closingQuote(text: string, from: number, quote: string, escapes: boolean): number {
-  for (let at = from; at < text.length; at += 1) {
+/** The index of the `quote` closing quoted text that starts at `from`, or `to`
+ *  (the text's length unless given) when none does before it; with `escapes`,
+ *  as in a $'...' string or a backtick substitution, a backslash escapes the
+ *  next character. */
+function closingQuote(
+  text: string,
+  from: number,
+  quote: string,
+  escapes: boolean,
+  to = text.length,
+): number {
+  for (let at = from; at < to; at += 1) {
     if (text[at] === quote) return at;
     if (escapes && text[at] === "\\") at += 1;
   }
-  return text.length;
+  return to;
 }
 
 /** The index of the character closing an expansion whose text starts at
- *  `from`: ")" for a command substitution, "}" for a parameter expansion; the
- *  text's length when none does. Quotes, escapes and nested expansions,
- *  parentheses and braces inside it are followed. */
-function expansionEnd(text: string, from: number, closer: ")" | "}"): number {
+ *  `from`: ")" for a command substitution, "}" for a parameter expansion; `to`
+ *  (the text's length unless given) when none does before it. Quotes, escapes,
+ *  comments and nested expansions, parentheses and braces inside it are
+ *  followed. */
+function expansionEnd(text: string, from: number, closer: ")" | "}", to = text.length): number {
   // What closes each context the scan is in, innermost last: ")" or "}" for
   // an expansion or a nested parenthesis or brace, '"' for double quotes.
   const closers: string[] = [closer];
-  for (let at = from; at < text.length; at += 1) {
+  for (let at = from; at < to; at += 1) {
     const char = text[at];
     const next = text[at + 1];
     const inner = closers.at(-1);
@@ -145,32 +160,54 @@ function expansionEnd(text: string, from: number, closer: ")" | "}"): number {
       at += 1;
     } else if (inner !== '"') {
       if (char === '"') closers.push('"');
-      else if (char === "'") at = closingQuote(text, at + 1, "'", text[at - 1] === "$");
+      else if (char === "'") at = closingQuote(text, at + 1, "'", text[at - 1] === "$", to);
       else if (char === "(" && inner === ")") closers.push(")");
       else if (char === "{" && inner === "}") closers.push("}");
+      else if (
+        char === "#" &&
+        inner === ")" &&
+        (SHELL_BLANKS.has(text[at - 1]) || COMMAND_BREAKS.has(text[at - 1]))
+      ) {
+        // A # starting a word in the commands starts a comment, which runs to
+        // its line's end, any ")" in it too.
+        while (at + 1 < to && text[at + 1] !== "\n" && text[at + 1] !== CONTINUATION_MARK) {
+          at += 1;
+        }
+      }
     }
   }
-  return text.length;
+  return to;
 }
 
-/** The spans of the command substitutions in the [from, to) body of a heredoc
- *  whose delimiter is unquoted: quotes there are literal, and a backslash
- *  escapes the next character. */
-function bodySubstitutions(text: string, from: number, to: number): [number, number][] {
+/** The spans of the command substitutions the shell runs in the [from, to)
+ *  text of a heredoc body whose delimiter is unquoted, or of a ${...}
+ *  expansion: a backslash escapes the next character, and only in an
+ *  expansion outside double quotes, `quoted` false, does a '...' string keep
+ *  them literal. Each is looked for inside [from, to) alone, so reading many
+ *  bodies stays linear. */
+function nestedSubstitutions(
+  text: string,
+  from: number,
+  to: number,
+  quoted: boolean,
+): [number, number][] {
   const spans: [number, number][] = [];
+  let doubleQuoted = quoted;
   for (let at = from; at < to; at += 1) {
     const char = text[at];
     const next = text[at + 1];
     if (char === "\\") {
       at += 1;
+    } else if (char === '"' && !quoted) {
+      doubleQuoted = !doubleQuoted;
+    } else if (char === "'" && !doubleQuoted) {
+      at = closingQuote(text, at + 1, "'", false, to);
     } else if (char === "$" && next === "(") {
-      const close = Math.min(expansionEnd(text, at + 2, ")"), to);
+      const close = expansionEnd(text, at + 2, ")", to);
       spans.push([at + 2, close]);
       at = close;
-    } else if (char === "$" && next === "{") {
-      at = expansionEnd(text, at + 2, "}");
     } else if (char === "`") {
-      const close = Math.min(closingQuote(text, at + 1, "`", true), to);
+      const close = closingQuote(text, at + 1, "`", true, to);
       spans.push([at + 1, close]);
       at = close;
     }
@@ -184,6 +221,7 @@ export function readShell(text: string, offsetOf: (index: number) => number): Sh
   const newCommand = (): CommandInProgress => ({
     words: [],
     targets: [],
+    outputs: [],
     heredocs: [],
     hereStrings: [],
     piped: false,
@@ -219,11 +257,14 @@ export function readShell(text: string, offsetOf: (index: number) => number): Sh
     if (start < 0) return;
     const word: ShellWord = { value, offsets, start, end, substitutions };
     if (role === "argument") command.words.push(word);
-    else if (role === "target") command.targets.push(word);
-    else if (role === "hereString") command.hereStrings.push(word);
+    else if (role === "target" || role === "output") {
+      command.targets.push(word);
+      if (role === "output") command.outputs.push(word);
+    } else if (role === "hereString") command.hereStrings.push(word);
     else {
-      // Any quoting in the delimiter leaves the body literal.
-      const expands = text.slice(start, end) === value;
+      // Any quoting in the delimiter leaves the body literal; a continuation
+      // inside it does not.
+      const expands = text.slice(start, end).replaceAll(CONTINUATION_MARK, "") === value;
       opened.push({ delimiter: value, stripTabs: role === "tabbedHeredoc", expands, command });
     }
     role = "argument";
@@ -255,7 +296,8 @@ export function readShell(text: string, offsetOf: (index: number) => number): Sh
       }
       reader.heredocs.push({
         body: [bodyStart, bodyEnd],
-        substitutions: expands ? bodySubstitutions(text, bodyStart, bodyEnd) : [],
+        // Quotes in the body are literal, as inside double quotes.
+        substitutions: expands ? nestedSubstitutions(text, bodyStart, bodyEnd, true) : [],
       });
     }
     opened.length = 0;
@@ -283,6 +325,13 @@ export function readShell(text: string, offsetOf: (index: number) => number): Sh
     substitutions.push([bodyStart, close]);
     return takeThrough(from, close);
   };
+  // Takes a ${...} expansion written from `from`, keeping the spans of the
+  // command substitutions in it.
+  const takeParameterExpansion = (from: number, quoted: boolean): number => {
+    const close = expansionEnd(text, from + 2, "}");
+    substitutions = substitutions.concat(nestedSubstitutions(text, from + 2, close, quoted));
+    return takeThrough(from, close);
+  };
   // Double-quoted text from `from`, after the opening quote; returns the index
   // after the closing quote. An expansion inside it is taken whole, its own
   // quotes included.
@@ -297,7 +346,7 @@ export function readShell(text: string, offsetOf: (index: number) => number): Sh
       } else if (char === "$" && next === "(") {
         at = takeSubstitution(at, at + 2, expansionEnd(text, at + 2, ")"));
       } else if (char === "$" && next === "{") {
-        at = takeThrough(at, expansionEnd(text, at + 2, "}"));
+        at = takeParameterExpansion(at, true);
       } else if (char === "`") {
         at = takeSubstitution(at, at + 1, closingQuote(text, at + 1, "`", true));
       } else {
@@ -346,17 +395,24 @@ export function readShell(text: string, offsetOf: (index: number) => number): Sh
       }
       index = endLine(end);
     } else if ((char === "<" || char === ">") && next !== "(") {
-      if (start >= 0 && DESCRIPTOR_RE.test(value)) dropWord();
+      const descriptor = start >= 0 && DESCRIPTOR_RE.test(value) ? Number(value) : null;
+      if (descriptor !== null) dropWord();
       else endWord(index);
       REDIRECTION_RE.lastIndex = index;
       const operator = REDIRECTION_RE.exec(text)?.[0] ?? char;
-      role = OPERATOR_ROLES.get(operator) ?? "target";
+      const output = OUTPUT_OPERATORS.has(operator) && (descriptor ?? 1) === 1;
+      role = OPERATOR_ROLES.get(operator) ?? (output ? "output" : "target");
       index += operator.length;
     } else if (char === "&" && next === ">") {
       // &> and &>> send both outputs to the next word.
       endWord(index);
-      role = "target";
+      role = "output";
       index += text[index + 2] === ">" ? 3 : 2;
+    } else if (char === "(" && (start >= 0 || command.words.length > 0)) {
+      // A parenthesis inside a command, as in a PowerShell (expression), an
+      // array or a function's name(), is taken like $(...) into the word.
+      if (start < 0) start = index;
+      index = takeSubstitution(index, index + 1, expansionEnd(text, index + 1, ")"));
     } else if (COMMAND_BREAKS.has(char)) {
       endWord(index);
       // A pipe, not ||, sends this command's output, or a subshell's just
@@ -378,7 +434,7 @@ export function readShell(text: string, offsetOf: (index: number) => number): Sh
       } else if (char === "$" && next === '"') {
         index = readDoubleQuoted(index + 2);
       } else if (char === "$" && next === "{") {
-        index = takeThrough(index, expansionEnd(text, index + 2, "}"));
+        index = takeParameterExpansion(index, false);
       } else if (next === "(" && (char === "$" || char === "<" || char === ">")) {
         index = takeSubstitution(index, index + 2, expansionEnd(text, index + 2, ")"));
       } else if (char === "`") {

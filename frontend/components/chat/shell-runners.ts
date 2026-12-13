@@ -1,10 +1,13 @@
 // Which words of a simple command, and whether its stdin, another program
 // runs. A shell (sh, bash, zsh and the like) runs the operand after its -c
 // option as shell commands, or else, when it is given no script, its stdin. An
-// interpreter (node, python and the like) runs the word after -e, -c, --eval
-// and the like as code, or else, when it is given no script, its stdin. A
-// command runner (ssh, eval, watch, PowerShell, cmd and the like) runs every
-// word it is given, and its stdin, as shell commands. Every other word is data.
+// interpreter (node, python and the like) runs the code given with -e, -c,
+// --eval and the like, as the next word or attached as in python -c'...', and
+// its stdin is read as code whatever else it is given, as an option's value
+// can look like a script. A command runner (ssh, eval, watch, PowerShell, cmd
+// and the like) runs every word it is given, and its stdin, as shell commands.
+// Every other word is data. A script file is run by the program its #! line
+// names, or else the one its name's extension stands for.
 
 import type { ShellWord } from "./shell-words";
 
@@ -17,7 +20,7 @@ const SHELL_RE = /^(?:(?:ba|c|da|fi|k|mk|tc|z)?sh|ash)$/u;
 const INTERPRETER_RE =
   /^(?:bun|deno|node(?:js)?|perl|php|py|pypy[\d.]*|python[\d.]*|ruby|ts-node|tsx)$/u;
 const COMMAND_RUNNER_RE =
-  /^(?:cmd|entr|eval|flock|nix-shell|parallel|powershell|pwsh|screen|script|ssh|su|tmux|watch)$/u;
+  /^(?:cmd|entr|eval|flock|nix-shell|parallel|powershell|pwsh|runuser|screen|script|ssh|su|tmux|watch)$/u;
 // A word written as a command's name: bare (after at most one backslash) or
 // wholly inside one pair of quotes, so quote-joined pieces such as 'cur''l'
 // never name one.
@@ -26,18 +29,37 @@ const EXE_SUFFIX_RE = /\.exe$/u;
 // An interpreter option followed by inline code: -c, -e, -E, -p or -r, alone
 // or ending a bundle as in perl -ne, and --eval or --print.
 const INLINE_CODE_OPTION_RE = /^(?:-[A-Za-z]*[cepEr]|--eval|--print)$/u;
+// One of them with its code attached, as in python -c'...' or node --eval=...:
+// the code starts after the match.
+const ATTACHED_CODE_RE = /^(?:-[A-Za-z]*?[cepEr]|--(?:eval|print)=)(?=[\s\S])/u;
 // The long shell options followed by a value; -o and -O are the short ones.
 const SHELL_VALUE_OPTIONS = new Set(["--init-file", "--rcfile"]);
+// A script's #! line: the program that runs it, and the first word after that
+// program's options, the program env runs.
+const SHEBANG_RE = /^#![ \t]*(\S+)(?:[ \t]+(?:-\S*[ \t]+)*([^\s-]\S*))?/u;
+// Script file name extensions, by how the program that runs one reads it.
+const SHELL_SCRIPT_RE = /\.(?:bash|ksh|ps1|sh|zsh)$/iu;
+const CODE_SCRIPT_RE = /\.(?:[cm]?[jt]s|[jt]sx|php|pl|py|rb)$/iu;
+
+/** A program's name from its path: lowercased, without its directory or .exe
+ *  suffix. */
+function programName(path: string): string {
+  return path
+    .slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1)
+    .toLowerCase()
+    .replace(EXE_SUFFIX_RE, "");
+}
 
 /** The command a word names when written as a name, lowercased and without
  *  its directory or .exe suffix; null for any other word. */
 export function writtenName(word: ShellWord, text: string): string | null {
-  if (!WRITTEN_NAME_RE.test(text.slice(word.start, word.end))) return null;
-  const { value } = word;
-  return value
-    .slice(Math.max(value.lastIndexOf("/"), value.lastIndexOf("\\")) + 1)
-    .toLowerCase()
-    .replace(EXE_SUFFIX_RE, "");
+  return WRITTEN_NAME_RE.test(text.slice(word.start, word.end)) ? programName(word.value) : null;
+}
+
+/** Where the code starts in a word an interpreter runs as code: after the
+ *  option it is attached to, if any. */
+export function codeStart(value: string): number {
+  return ATTACHED_CODE_RE.exec(value)?.[0].length ?? 0;
 }
 
 function programOf(name: string | null): Program | null {
@@ -45,6 +67,25 @@ function programOf(name: string | null): Program | null {
   if (SHELL_RE.test(name)) return "shell";
   if (INTERPRETER_RE.test(name)) return "interpreter";
   return COMMAND_RUNNER_RE.test(name) ? "commandRunner" : null;
+}
+
+/** How a script written into `files` is run, `script` being its text: by the
+ *  program its #! line names, else by the one a file name's extension stands
+ *  for; null when that is no shell, interpreter or command runner. */
+export function scriptRunner(script: string, files: readonly string[]): Runner | null {
+  const shebang = SHEBANG_RE.exec(script);
+  if (shebang) {
+    const [, path, envPath] = shebang;
+    const named = programName(path) === "env" ? envPath : path;
+    const program = named === undefined ? null : programOf(programName(named));
+    if (program === null) return null;
+    return program === "interpreter" ? "code" : "shell";
+  }
+  for (const file of files) {
+    if (SHELL_SCRIPT_RE.test(file)) return "shell";
+    if (CODE_SCRIPT_RE.test(file)) return "code";
+  }
+  return null;
 }
 
 export interface CommandReading {
@@ -99,16 +140,13 @@ export function commandReading(
     } else if (program === "interpreter") {
       // Options are read through every word, as one may follow another's
       // value; deno eval takes its code after the subcommand.
-      reading.push(null);
-      if (name === "eval" || INLINE_CODE_OPTION_RE.test(value)) {
-        next = "code";
-        stdin = null;
-      } else if (!value.startsWith("-")) {
-        stdin = null;
-      }
+      const inline = INLINE_CODE_OPTION_RE.test(value);
+      reading.push(!inline && ATTACHED_CODE_RE.test(value) ? "code" : null);
+      if (name === "eval" || inline) next = "code";
     } else if (program === "shell" && options) {
       const isOption = !operandNext && value.length > 1 && (value[0] === "-" || value[0] === "+");
-      if (!operandNext && value === "--") {
+      // A lone - ends the options as -- does.
+      if (!operandNext && (value === "--" || value === "-")) {
         operandNext = true;
         reading.push(null);
       } else if (isOption && value.startsWith("--")) {
