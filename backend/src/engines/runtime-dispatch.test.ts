@@ -63,6 +63,43 @@ describe("runtime command dispatch", () => {
     await expect(waiting).rejects.toThrow("turn aborted");
   });
 
+  test("a send fence runs after a one-shot socket opens, and a refusal leaves the command unsent", async () => {
+    const steps: string[] = [];
+    const oneShot = socket(async () => { steps.push("send"); return { sequence: 10 }; });
+    const open = async () => { steps.push("open"); return oneShot; };
+    const refusal = new Error("fenced");
+    await expect(dispatchRuntimeCommand(sandbox, command, new AbortController().signal, {
+      open: open as never,
+      beforeSend: async () => { steps.push("fence"); throw refusal; },
+    })).rejects.toBe(refusal);
+    expect(steps).toEqual(["open", "fence"]);
+    expect(oneShot.closed).toBe(1);
+
+    steps.length = 0;
+    await expect(dispatchRuntimeCommand(sandbox, command, new AbortController().signal, {
+      open: open as never,
+      beforeSend: async () => { steps.push("fence"); },
+    })).resolves.toEqual({ sequence: 10 });
+    expect(steps).toEqual(["open", "fence", "send"]);
+  });
+
+  test("a send fence runs before a turn's own socket sends, and a refusal does not fall back", async () => {
+    const sent: unknown[] = [];
+    const withdraw = registerRuntimeTurnSocket(sandbox.id, "t1", socket(async (_tag, payload) => {
+      sent.push(payload);
+      return { sequence: 11 };
+    }));
+    try {
+      await expect(dispatchRuntimeCommand(sandbox, command, new AbortController().signal, {
+        open: (async () => { throw new Error("must not open"); }) as never,
+        beforeSend: async () => { throw new Error("fenced"); },
+      })).rejects.toThrow("fenced");
+      expect(sent).toEqual([]);
+    } finally {
+      withdraw();
+    }
+  });
+
   test("an invalid receipt is an error", async () => {
     await expect(dispatchRuntimeCommand(sandbox, command, new AbortController().signal, {
       open: (async () => socket(async () => ({}))) as never,

@@ -45,7 +45,7 @@ export async function answerSafeOpsRequest(
     readonly signal: AbortSignal;
     readonly expectedSandbox: ExpectedSandboxBinding | null;
     /** Lifecycle ownership: checked before the reply starts and again by the
-     *  reply immediately before its dispatch. */
+     *  reply at the send itself, after any socket open. */
     readonly canReply: () => boolean | Promise<boolean>;
   },
   answeredRequests: Set<string>,

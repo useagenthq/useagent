@@ -99,7 +99,12 @@ describe("recovered approval policy ownership", () => {
         stopped = true;
         return v2PendingCommandApproval("approval-1", "ls -la");
       }) as unknown as RuntimeApprovalReplyDependencies["request"],
-      dispatch: async (_sandbox, command) => { dispatched.push(command); return { sequence: 2 }; },
+      // Like the real dispatch: the send fence runs before the command is written.
+      dispatch: async (_sandbox, command, _signal, options) => {
+        await options?.beforeSend?.();
+        dispatched.push(command);
+        return { sequence: 2 };
+      },
     });
 
     expect(stopped).toBe(true);

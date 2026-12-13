@@ -8,9 +8,8 @@ description: Ask before commands that can change important system state.
 Choose **Safe operations** from a run's Permissions menu. Non-destructive
 commands from a short list run; everything else, including edits, asks. The control plane automatically accepts file
 reads and only the literal, argument-checked commands listed below when they do
-not match a risky rule. The list is non-destructive rather than read-only:
-`mkdir` and `touch` create folders and empty files, but nothing on it deletes a
-file or changes file contents. It records each automatic acceptance in the run log.
+not match a risky rule. Nothing on the list creates, changes, or deletes a file.
+It records each automatic acceptance in the run log.
 
 Everything uncertain remains pending for a member. This includes matching or
 unreadable commands, unknown programs, JSON and other non-plain command details,
@@ -38,7 +37,7 @@ points remain pending.
 The accepted program allowlist is: `ls`, `pwd`, `cat`, `head`, `tail`,
 `wc`, `grep`, `egrep`, `fgrep`, `echo`, `printf`, `stat`, `du`, `df`,
 `which`, `uname`, `whoami`, `id`, `hostname`, `printenv`, bare `env`, `true`,
-`false`, `test`, `[`, `sleep`, `mkdir`, `touch`, `realpath`, `readlink`,
+`false`, `test`, `[`, `sleep`, `realpath`, `readlink`,
 `dirname`, `basename`, `comm`, `cmp`, `diff`, `jq`, and `find`.
 `hostname` accepts no operands. Programs with output-file or command-execution
 options, including `file`, `cp`, `mv`, `ln`, `sort`, `uniq`, `tree`, `rg`, `date`,
@@ -49,15 +48,17 @@ can make even a listing command run a program: `core.fsmonitor` runs whenever
 Git reads the index (`status`, `diff`, `blame`, `ls-files`, any `:path`
 revision), `gpg.program` verifies signatures for `log`, `show`, `stash list`
 and `tag --format=%(signature)` when `log.showSignature` or that format asks,
-diffs run `diff.external` and textconv drivers, and on a terminal branch and
-tag listings page through `core.pager` (any other command too, once
-`pager.<command>` is set).
+diffs run `diff.external` and textconv drivers, and on a terminal most commands
+page through `core.pager`: branch and tag listings by default, others once
+`pager.<command>` is set.
 
-Arguments are checked too. `printf -v`, diff output options, and the find actions
-`-delete`, `-exec`, `-execdir`, `-ok`, `-okdir`, `-fls`, and `-fprint*` remain
-pending. `mkdir` and `touch` remain pending for any path inside a Git directory
-(`.git`, or a bare `name.git`), because an empty file there, such as
-`index.lock`, changes the repository.
+`mkdir` and `touch` ask too. A folder or an empty file inside a Git directory,
+such as `index.lock`, changes the repository, and a path's spelling cannot show
+where it lands: a symlink or the working directory can lead into `.git`.
+
+Arguments are checked too. `printf -v` and printf `%n` conversions (both assign
+a shell variable), diff output options, and the find actions `-delete`, `-exec`,
+`-execdir`, `-ok`, `-okdir`, `-fls`, and `-fprint*` remain pending.
 
 Any write redirect remains pending unless its target is exactly `/dev/null`.
 This includes `>`, `>>`, `>|`, `&>`, `&>>`, file-targeted `>&`, and `<>`. An

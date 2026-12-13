@@ -44,8 +44,12 @@ function receipt(value: unknown): { readonly sequence: number } {
   return { sequence: sequence as number };
 }
 
-export interface RuntimeDispatchDependencies {
-  readonly open: typeof openRuntimeSocket;
+export interface RuntimeDispatchOptions {
+  readonly open?: typeof openRuntimeSocket;
+  /** Runs immediately before the command is written to a socket, after any
+   *  socket open, with nothing awaited in between: a throw leaves the command
+   *  unsent. An automatic approval answer checks Stop and run ownership here. */
+  readonly beforeSend?: () => Promise<void>;
 }
 
 /**
@@ -59,10 +63,11 @@ export async function dispatchRuntimeCommand(
   sandbox: SandboxHandle,
   command: RuntimeCommand & { readonly threadId: string },
   signal: AbortSignal,
-  dependencies: RuntimeDispatchDependencies = { open: openRuntimeSocket },
+  options: RuntimeDispatchOptions = {},
 ): Promise<{ readonly sequence: number }> {
   const live = turnSockets.get(socketKey(sandbox.id, command.threadId));
   if (live) {
+    if (options.beforeSend) await options.beforeSend();
     try {
       return receipt(await answered(live.call(RUNTIME_RPC.dispatchCommand, command), signal));
     } catch (error) {
@@ -71,8 +76,9 @@ export async function dispatchRuntimeCommand(
       if (answered || signal.aborted) throw error;
     }
   }
-  const socket = await dependencies.open({ sandbox, signal });
+  const socket = await (options.open ?? openRuntimeSocket)({ sandbox, signal });
   try {
+    if (options.beforeSend) await options.beforeSend();
     return receipt(await answered(socket.call(RUNTIME_RPC.dispatchCommand, command), signal));
   } finally {
     socket.close();

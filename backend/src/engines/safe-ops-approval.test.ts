@@ -35,9 +35,9 @@ describe("Safe operations approval policy", () => {
     "echo a#b",
     "ls -la",
     "cat file",
-    "mkdir -p out",
-    "mkdir -p .github/workflows",
-    "touch notes.txt .gitignore",
+    "printf '%s\\n' hello",
+    "printf '50%%\\n'",
+    "printf '%-8s %5.2f\\n' total 3",
     "env",
     "ls > /dev/null",
     "ls 2>/dev/null",
@@ -99,15 +99,33 @@ describe("Safe operations approval policy", () => {
   });
 
   test.each([
+    "mkdir -p out",
+    "mkdir -p .github/workflows",
+    "touch notes.txt .gitignore",
     "touch .git/index.lock",
     "mkdir -p .git/rebase-merge",
-    "touch .git/hooks/pre-commit",
     "touch .git",
-    "mkdir sub/.git",
     "touch ../mirror.git/refs/heads/x",
-    "touch .GIT/index.lock",
-    "touch -r .git/HEAD notes.txt",
-  ])("keeps mkdir and touch pending inside a Git directory: %s", (detail) => {
+    // A symlink to .git, a working directory inside it, or a bare repository
+    // without the suffix: the spelling does not show the Git directory.
+    "touch meta/index.lock",
+    "touch index.lock",
+    "mkdir -p /srv/repo/rebase-merge",
+  ])("keeps mkdir and touch pending because a path's spelling cannot show it stays out of Git state: %s", (detail) => {
+    expect(commandIsFullyUnderstood(detail)).toBe(false);
+    expect(safeOpsApprovalDecision(request("pending", "command", detail))).toBeNull();
+  });
+
+  test.each([
+    "printf '%n' review_counter",
+    "printf 'ab%n' review_counter",
+    "printf '%5n' x",
+    "printf '%ln' x",
+    "printf -- '%n' x",
+    "printf '%-*.*hhn' 1 2 x",
+    "printf \"%'n\" x",
+    "printf '%s%n' a x",
+  ])("keeps printf pending when a %%n conversion would assign a variable: %s", (detail) => {
     expect(commandIsFullyUnderstood(detail)).toBe(false);
     expect(safeOpsApprovalDecision(request("pending", "command", detail))).toBeNull();
   });

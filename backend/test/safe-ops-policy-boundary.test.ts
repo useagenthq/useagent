@@ -17,6 +17,7 @@ import { providerSessionBinding } from "@useagent/agent-harness/canonical";
 import { providerProtocolIdentity } from "@useagent/agent-harness/control";
 import { t3ProviderDrivers } from "../src/engines/t3-provider-driver";
 import { approvalEventId, type RuntimeApprovalReplyDependencies } from "../src/engines/runtime-approval";
+import { dispatchRuntimeCommand } from "../src/engines/runtime-dispatch";
 
 function approvalSnapshot(runId: string) {
   const threadId = `useagent-thread-${runId}`;
@@ -153,27 +154,39 @@ async function parkedPolicyRun() {
   return { runId, event };
 }
 
-test("a real Stop that lands while the recovered reply reads the runtime sends no accept", async () => {
+test.each(["reads the runtime", "opens its socket"] as const)("a real Stop that lands while the recovered reply %s sends no accept", async (moment) => {
   const { runId, event } = await parkedPolicyRun();
-  const dispatched: unknown[] = [];
+  const sent: unknown[] = [];
   const stops: unknown[] = [];
+  const stop = async () => { stops.push(await stopRun({ orgId: `org-${runId}`, actorId: null, runId })); };
   const logged = spyOn(console, "error").mockImplementation(() => {});
   try {
     await runDueReconciles(async () => ({ status: "in_progress", events: [event] }), async () => {}, {
       eventExists: async () => false,
-      resolveSandbox: async () => ({} as never),
+      resolveSandbox: async () => ({ id: `sandbox-${runId}` } as never),
       request: (async () => {
-        stops.push(await stopRun({ orgId: `org-${runId}`, actorId: null, runId }));
+        if (moment === "reads the runtime") await stop();
         return v2PendingCommandApproval("approval-1", "ls -la");
       }) as unknown as RuntimeApprovalReplyDependencies["request"],
-      dispatch: async (_sandbox, command) => { dispatched.push(command); return { sequence: 2 }; },
+      // The real dispatch, on a one-shot socket whose open is faked.
+      dispatch: (sandbox, command, signal, options) => dispatchRuntimeCommand(sandbox, command, signal, {
+        ...options,
+        open: (async () => {
+          if (moment === "opens its socket") await stop();
+          return {
+            call: async (_tag: string, payload: unknown) => { sent.push(payload); return { sequence: 2 }; },
+            stream: async () => {},
+            close: () => {},
+          };
+        }) as never,
+      }),
     });
   } finally {
     logged.mockRestore();
   }
 
   expect(stops).toEqual([{ status: "cancelling", replay: false, children: 0 }]);
-  expect(dispatched).toEqual([]);
+  expect(sent).toEqual([]);
   expect(await db.select().from(providerEvents)
     .where(eq(providerEvents.id, approvalEventId(runId, "approval-1", "responded")))).toEqual([]);
   const [run] = await db.select({ status: runs.status }).from(runs).where(eq(runs.id, runId));

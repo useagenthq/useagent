@@ -157,7 +157,8 @@ export async function replyToRuntimeApproval(input: {
   /** The run's permission policy: a read-only run never lets a command or file change through. */
   readonly permissionMode: PermissionMode;
   /** An automatic answer's lifecycle fence (Stop, settlement, recovery ownership),
-   *  checked again after the runtime read and immediately before the dispatch. */
+   *  checked at the send itself: after the runtime read and any socket open,
+   *  immediately before the answer is written. */
   readonly canReply?: () => boolean | Promise<boolean>;
 }, dependencies: Partial<RuntimeApprovalReplyDependencies> = {}): Promise<{ alreadyAnswered: boolean }> {
   const resolveSandbox = dependencies.resolveSandbox ?? resolveRuntimeApprovalSandbox;
@@ -202,19 +203,23 @@ export async function replyToRuntimeApproval(input: {
       payload: { requestId: input.requestId, decision },
     }, { required: true });
   }
-  if (input.canReply) {
-    // Stop or a lost owner can land while the reads above are in flight, and a
-    // live turn socket sends even on an aborted signal: drop the answer here.
-    signal.throwIfAborted();
-    if (!(await input.canReply())) {
-      throw new RuntimeApprovalError(
-        "approval_reply_fenced",
-        409,
-        "the run stopped or changed owner before this automatic answer was sent",
-      );
-    }
-    signal.throwIfAborted();
-  }
+  // Stop or a lost owner can land during the reads above or while dispatch opens
+  // a socket, and a socket sends even on an aborted signal, so an automatic
+  // answer checks its fence at the send itself.
+  const canReply = input.canReply;
+  const fence = canReply ? {
+    beforeSend: async () => {
+      signal.throwIfAborted();
+      if (!(await canReply())) {
+        throw new RuntimeApprovalError(
+          "approval_reply_fenced",
+          409,
+          "the run stopped or changed owner before this automatic answer was sent",
+        );
+      }
+      signal.throwIfAborted();
+    },
+  } : {};
   await dispatch(sandbox, {
     ...buildV2RuntimeRequestRespond({
       commandId: `${SANDBOX_NAME_PREFIX}-approval-${crypto.randomUUID()}`,
@@ -223,7 +228,7 @@ export async function replyToRuntimeApproval(input: {
       decision,
     }),
     threadId: input.sessionId,
-  }, signal);
+  }, signal, fence);
   await recordEvent({
     id: respondedEventId,
     runId: input.runId,

@@ -1151,7 +1151,12 @@ describe("T3 run adapter gate", () => {
               else settled = true;
               return approvalTurn(11);
             }) as unknown as RuntimeApprovalReplyDependencies["request"],
-            dispatch: async (_sandbox, command) => { dispatched.push(command); return { sequence: 12 }; },
+            // Like the real dispatch: the send fence runs before the command is written.
+            dispatch: async (_sandbox, command, _signal, options) => {
+              await options?.beforeSend?.();
+              dispatched.push(command);
+              return { sequence: 12 };
+            },
             recordEvent: (async () => {}) as unknown as RuntimeApprovalReplyDependencies["recordEvent"],
           }),
           safeOpsRetryDelay: async () => {},

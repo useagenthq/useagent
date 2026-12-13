@@ -6,28 +6,32 @@ const MAX_DEPTH = 6;
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*\+?=/;
 // Git is not on the list: repository config (core.fsmonitor, gpg.program with
 // log.showSignature, diff.external, textconv drivers, core.pager) can make even
-// a listing Git command run a program.
+// a listing Git command run a program. Nor are mkdir and touch: a folder or empty
+// file inside a Git directory changes the repository, and a path's spelling
+// cannot show where it lands (a symlink or the working directory can lead there).
 const ALLOWED_PROGRAMS = new Set([
   "ls", "pwd", "cat", "head", "tail", "wc", "grep", "egrep", "fgrep",
   "echo", "printf", "stat", "du", "df", "which", "uname", "whoami", "id",
-  "hostname", "printenv", "true", "false", "test", "[", "sleep", "mkdir", "touch",
+  "hostname", "printenv", "true", "false", "test", "[", "sleep",
   "realpath", "readlink", "dirname", "basename", "comm", "cmp", "diff", "jq", "find",
 ]);
 const FIND_ACTION = /^(?:-delete|-exec|-execdir|-ok|-okdir|-fls|-fprint.*)$/;
-/** A path segment naming a Git directory (`.git`, or a bare `name.git`): empty
- * files and folders there still change repository state, such as index.lock. */
-const GIT_DIRECTORY_SEGMENT = /(?:^|\/)[^/]*\.git(?:\/|$)/i;
+/** A printf `%n` conversion with any flags, width, precision or length (Bash's
+ *  `#'-+ 0`, `*`, digits, `.`, `hjlLtz`): Bash assigns the count printed so far
+ *  to the variable its argument names, as `printf -v` does. */
+const PRINTF_ASSIGNMENT = /%[-+ #0'*.\d]*[hjlLtz]*n/;
 const basename = (program: string) => program.slice(program.lastIndexOf("/") + 1);
 
 function programArgumentsAreUnderstood(program: string, words: readonly string[]): boolean {
   const args = words.slice(1);
   if (!ALLOWED_PROGRAMS.has(program)) return false;
-  if (program === "printf") return !args.some((arg) => arg === "-v" || /^-v.+/.test(arg));
+  if (program === "printf") {
+    return !args.some((arg) => arg === "-v" || /^-v.+/.test(arg) || PRINTF_ASSIGNMENT.test(arg));
+  }
   if (program === "hostname") return args.length === 0;
   if (program === "find") return !args.some((arg) => FIND_ACTION.test(arg));
   if (program === "diff") return !args.some((arg) => arg === "-o" || /^-o.+/.test(arg) ||
     arg === "--output" || arg.startsWith("--output="));
-  if (program === "mkdir" || program === "touch") return !args.some((arg) => GIT_DIRECTORY_SEGMENT.test(arg));
   return true;
 }
 

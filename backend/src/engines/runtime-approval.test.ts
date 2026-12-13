@@ -7,6 +7,7 @@ import {
   type RuntimeApprovalReplyDependencies,
   validateRuntimeApprovalDecision,
 } from "./runtime-approval";
+import { dispatchRuntimeCommand } from "./runtime-dispatch";
 import type { RuntimeThreadSnapshot } from "./runtime-orchestration";
 import { v2PendingCommandApproval } from "./runtime-v2.test-support";
 import { SANDBOX_NAME_PREFIX } from "../sandboxes/sandbox-names";
@@ -102,13 +103,22 @@ describe("T3 native approvals", () => {
     expect(resolved).toBe(false);
   });
 
-  describe("an automatic answer's fence before the dispatch", () => {
+  describe("an automatic answer's fence at the send", () => {
     const threadId = `${SANDBOX_NAME_PREFIX}-thread-thread-1`;
     const pendingThread = v2PendingCommandApproval("approval-1", "ls -la");
+    type Moment = "read" | "open";
 
-    /** Replies once; `duringRead` runs while the reply reads the runtime thread. */
-    async function replyWhile(duringRead: () => void, canReply: () => boolean, signal: AbortSignal) {
-      const dispatched: unknown[] = [];
+    /** Replies once through the real dispatch on a one-shot socket; `act` runs at
+     *  `moment`: while the reply reads the runtime thread, or while dispatch opens
+     *  the socket. */
+    async function replyWhile(moment: Moment, act: () => void, canReply: () => boolean, signal: AbortSignal) {
+      const sent: unknown[] = [];
+      const socket = {
+        closed: 0,
+        call: async (_tag: string, payload: unknown) => { sent.push(payload); return { sequence: 3 }; },
+        stream: async () => {},
+        close: () => { socket.closed += 1; },
+      };
       const ledger = new Set<string>();
       const outcome = await replyToRuntimeApproval({
         runId: "run-1",
@@ -122,33 +132,44 @@ describe("T3 native approvals", () => {
         canReply,
       }, {
         eventExists: async (id) => ledger.has(id),
-        resolveSandbox: async () => ({} as never),
-        request: (async () => { duringRead(); return pendingThread; }) as unknown as RuntimeApprovalReplyDependencies["request"],
-        dispatch: async (_sandbox, command) => { dispatched.push(command); return { sequence: 3 }; },
+        resolveSandbox: async () => ({ id: "sandbox-fence" } as never),
+        request: (async () => {
+          if (moment === "read") act();
+          return pendingThread;
+        }) as unknown as RuntimeApprovalReplyDependencies["request"],
+        dispatch: (sandbox, command, dispatchSignal, options) => dispatchRuntimeCommand(sandbox, command, dispatchSignal, {
+          ...options,
+          open: (async () => {
+            if (moment === "open") act();
+            return socket;
+          }) as never,
+        }),
         recordEvent: (async (event: { readonly id: string }) => { ledger.add(event.id); }) as unknown as RuntimeApprovalReplyDependencies["recordEvent"],
       }).then(() => "sent", (error: unknown) => error);
-      return { outcome, dispatched };
+      return { outcome, sent, closed: socket.closed };
     }
 
     test("sends an answer whose run still owns it", async () => {
-      const { outcome, dispatched } = await replyWhile(() => {}, () => true, new AbortController().signal);
+      const { outcome, sent, closed } = await replyWhile("read", () => {}, () => true, new AbortController().signal);
       expect(outcome).toBe("sent");
-      expect(dispatched).toEqual([expect.objectContaining({ requestId: "approval-1", decision: "accept" })]);
+      expect(sent).toEqual([expect.objectContaining({ requestId: "approval-1", decision: "accept" })]);
+      expect(closed).toBe(1);
     });
 
-    test("drops an answer whose run settled or changed owner during the read", async () => {
+    test.each<Moment>(["read", "open"])("drops an answer whose run settled or changed owner during the %s", async (moment) => {
       let owned = true;
-      const { outcome, dispatched } = await replyWhile(() => { owned = false; }, () => owned, new AbortController().signal);
+      const { outcome, sent, closed } = await replyWhile(moment, () => { owned = false; }, () => owned, new AbortController().signal);
       expect(outcome).toMatchObject({ code: "approval_reply_fenced", status: 409 });
-      expect(dispatched).toEqual([]);
+      expect(sent).toEqual([]);
+      expect(closed).toBe(1);
     });
 
-    test("drops an answer whose run was stopped during the read", async () => {
+    test.each<Moment>(["read", "open"])("drops an answer whose run was stopped during the %s", async (moment) => {
       const controller = new AbortController();
       const stop = new Error("Stopped by user");
-      const { outcome, dispatched } = await replyWhile(() => controller.abort(stop), () => true, controller.signal);
+      const { outcome, sent } = await replyWhile(moment, () => controller.abort(stop), () => true, controller.signal);
       expect(outcome).toBe(stop);
-      expect(dispatched).toEqual([]);
+      expect(sent).toEqual([]);
     });
   });
 
