@@ -39,10 +39,11 @@ function programArgumentsAreUnderstood(program: string, words: readonly string[]
 }
 
 /** Bash opens `/dev/tcp/HOST/PORT` and `/dev/udp/HOST/PORT` redirect targets as
- * network sockets, so input is read automatically only from the null device or
- * a plain, unquoted path outside /dev. */
+ * network sockets, matching the target after expansion, so input is read
+ * automatically only from the null device or a plain, unquoted path outside /dev
+ * that no tilde expansion can move (`~+` is the working directory). */
 function inputTargetIsPlainFile(target: string, plain: boolean): boolean {
-  return target === "/dev/null" || (plain && !target.startsWith("/dev/"));
+  return target === "/dev/null" || (plain && !target.startsWith("/dev/") && !target.startsWith("~"));
 }
 
 function redirectsAreUnderstood(

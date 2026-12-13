@@ -137,6 +137,8 @@ export function scanSafeOpsCommand(command: string): ScanResult {
     separatorBefore = separator;
   };
   const finishRedirect = (operator: string) => {
+    // Bash stores the descriptor a redirect opens in an unquoted `{name}` written just before it.
+    if (wordStarted && !wordHasSyntax && word.startsWith("{") && word.endsWith("}")) unsupported = true;
     if (wordStarted && /^\d+$/.test(word)) {
       word = "";
       wordStarted = false;

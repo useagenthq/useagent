@@ -8,7 +8,8 @@ import { runtimeThreadView } from "../src/engines/runtime-v2-view";
 import { v2Item, v2PendingCommandApproval, v2Projection, v2Run, v2Snapshot } from "../src/engines/runtime-v2.test-support";
 import { drainProviderEvents } from "../src/runs/provider-events";
 import { createSecretRedactor } from "../src/secrets/redact";
-import { acceptRunCancel } from "../src/commands/cancel";
+import { acceptRunCancel, hasRunCancelIntent } from "../src/commands/cancel";
+import { sqlStateOf } from "../src/db/pg-errors";
 import { runTakesAutomaticAnswer } from "../src/runs/automatic-answer-fence";
 import { canAnswerRecoveredApproval } from "../src/runs/recovered-approval-ownership";
 import { claimDueReconciles, deleteReconcile, enqueueReconcile } from "../src/runs/reconcile-queue";
@@ -19,6 +20,7 @@ import { providerProtocolIdentity } from "@useagent/agent-harness/control";
 import { t3ProviderDrivers } from "../src/engines/t3-provider-driver";
 import {
   approvalEventId,
+  automaticAnswerTransaction,
   type AutomaticAnswerFence,
   replyToRuntimeApproval,
   type RuntimeApprovalReplyDependencies,
@@ -161,22 +163,48 @@ async function lockBlockedBy(pid: number, settled: () => boolean): Promise<boole
   return false;
 }
 
+/** One automatic reply on a one-shot socket whose `call` is `write`, with a ledger kept in memory. */
+function replyOnSocket(input: {
+  readonly runId: string;
+  readonly canReply: AutomaticAnswerFence;
+  readonly signal: AbortSignal;
+  readonly write: (payload: unknown) => Promise<unknown>;
+}) {
+  const ledger = new Set<string>();
+  const outcome = replyToRuntimeApproval({
+    runId: input.runId, threadId: input.runId, sessionId: `${SANDBOX_NAME_PREFIX}-thread-thread-1`,
+    requestId: "approval-1", decision: "accept", signal: input.signal, expectedSandbox: null,
+    permissionMode: "safe-operations", canReply: input.canReply,
+  }, {
+    eventExists: async (id) => ledger.has(id),
+    resolveSandbox: async () => ({ id: `sandbox-${input.runId}` } as never),
+    request: (async () => v2PendingCommandApproval("approval-1", "ls -la")) as unknown as RuntimeApprovalReplyDependencies["request"],
+    dispatch: (sandbox, command, signal, options) => dispatchRuntimeCommand(sandbox, command, signal, {
+      ...options,
+      open: (async () => ({
+        call: async (_tag: string, payload: unknown) => input.write(payload),
+        stream: async () => {},
+        close: () => {},
+      })) as never,
+    }),
+    recordEvent: (async (event: { readonly id: string }) => { ledger.add(event.id); }) as unknown as RuntimeApprovalReplyDependencies["recordEvent"],
+  }).then(() => "sent" as const, (error: unknown) => error);
+  return { outcome, ledger };
+}
+
 test.each(["live", "recovered"] as const)("a Stop that arrives after the %s fence passes waits until the accept is out", async (path) => {
   const { runId, orgId, claim } = await claimedRecovery();
   const fence: AutomaticAnswerFence = path === "live"
     ? (exec) => runTakesAutomaticAnswer(orgId, runId, exec)
     : (exec) => canAnswerRecoveredApproval({ orgId, runId, leaseUntil: claim.leaseUntil }, new AbortController(), exec);
   const sent: unknown[] = [];
-  const ledger = new Set<string>();
   let stop: Promise<unknown> = Promise.resolve();
   let stopSettled = false;
   let stopSettledAtSend: boolean | null = null;
   let stopWaitedOnFence = false;
 
-  await replyToRuntimeApproval({
-    runId, threadId: runId, sessionId: `${SANDBOX_NAME_PREFIX}-thread-thread-1`, requestId: "approval-1",
-    decision: "accept", signal: new AbortController().signal, expectedSandbox: null,
-    permissionMode: "safe-operations",
+  const { outcome } = replyOnSocket({
+    runId, signal: new AbortController().signal,
     canReply: async (exec = db) => {
       const owned = await fence(exec);
       // Stop starts once the fence has read the run: it must wait for the answer's transaction.
@@ -185,29 +213,41 @@ test.each(["live", "recovered"] as const)("a Stop that arrives after the %s fenc
       stopWaitedOnFence = await lockBlockedBy(backend!.pid, () => stopSettled);
       return owned;
     },
-  }, {
-    eventExists: async (id) => ledger.has(id),
-    resolveSandbox: async () => ({ id: `sandbox-${runId}` } as never),
-    request: (async () => v2PendingCommandApproval("approval-1", "ls -la")) as unknown as RuntimeApprovalReplyDependencies["request"],
-    dispatch: (sandbox, command, signal, options) => dispatchRuntimeCommand(sandbox, command, signal, {
-      ...options,
-      open: (async () => ({
-        call: async (_tag: string, payload: unknown) => {
-          stopSettledAtSend = stopSettled;
-          sent.push(payload);
-          return { sequence: 2 };
-        },
-        stream: async () => {},
-        close: () => {},
-      })) as never,
-    }),
-    recordEvent: (async (event: { readonly id: string }) => { ledger.add(event.id); }) as unknown as RuntimeApprovalReplyDependencies["recordEvent"],
+    write: async (payload) => {
+      stopSettledAtSend = stopSettled;
+      sent.push(payload);
+      return { sequence: 2 };
+    },
   });
 
+  expect(await outcome).toBe("sent");
   expect(stopWaitedOnFence).toBe(true);
   expect(stopSettledAtSend).toBe(false);
   expect(sent).toEqual([expect.objectContaining({ requestId: "approval-1", decision: "accept" })]);
   expect(await stop).toMatchObject({ status: "cancelling" });
+});
+
+test("a runtime that never answers holds no lock after the write: Stop goes through while the answer waits", async () => {
+  const { runId, orgId } = await claimedRecovery();
+  const controller = new AbortController();
+  const wrote = Promise.withResolvers<void>();
+  const { outcome } = replyOnSocket({
+    runId, signal: controller.signal,
+    canReply: (exec) => runTakesAutomaticAnswer(orgId, runId, exec),
+    write: () => {
+      wrote.resolve();
+      return new Promise(() => {});
+    },
+  });
+  await wrote.promise;
+
+  const stop = await Promise.race([
+    stopRun({ orgId, actorId: null, runId }),
+    Bun.sleep(5_000).then(() => "Stop is still waiting on the answer"),
+  ]);
+  expect(stop).toMatchObject({ status: "cancelling" });
+  controller.abort(new Error("test over"));
+  expect(await outcome).toBeInstanceOf(Error);
 });
 
 async function parkedPolicyRun() {
@@ -275,6 +315,80 @@ test.each(["reads the runtime", "opens its socket"] as const)("a real Stop that 
     .where(eq(providerEvents.id, approvalEventId(runId, "approval-1", "responded")))).toEqual([]);
   const [run] = await db.select({ status: runs.status }).from(runs).where(eq(runs.id, runId));
   expect(run?.status).toBe("failed");
+});
+
+test("a recovered answer whose fence waits past its bound rolls back unsent, leaves the request pending and lets Stop through", async () => {
+  const { runId, event } = await parkedPolicyRun();
+  const orgId = `org-${runId}`;
+  const sent: unknown[] = [];
+  const release = Promise.withResolvers<void>();
+  const holding = Promise.withResolvers<number>();
+  const fencePid = Promise.withResolvers<number>();
+  let holder: Promise<void> = Promise.resolve();
+  let answerSettled = false;
+  const bounded = automaticAnswerTransaction(2_000);
+  const logged = spyOn(console, "error").mockImplementation(() => {});
+  let failures: unknown[][] = [];
+  try {
+    const tick = runDueReconciles(async () => ({ status: "in_progress", events: [event] }), async () => {}, {
+      eventExists: async () => false,
+      // The queue is shared with other test files: only this run's reply reaches a runtime.
+      resolveSandbox: async (threadId) => {
+        if (threadId !== runId) throw new Error("another test's run");
+        return { id: `sandbox-${runId}` } as never;
+      },
+      request: (async () => {
+        // The tick holds its claim; another writer now locks the claim row, so the fence waits on it.
+        holder = db.transaction(async (tx) => {
+          await tx.select({ runId: reconcileQueue.runId }).from(reconcileQueue)
+            .where(eq(reconcileQueue.runId, runId)).for("update");
+          const [backend] = await tx.execute(sql`select pg_backend_pid() as pid`) as unknown as Array<{ pid: number }>;
+          holding.resolve(backend!.pid);
+          await release.promise;
+        });
+        await holding.promise;
+        return v2PendingCommandApproval("approval-1", "ls -la");
+      }) as unknown as RuntimeApprovalReplyDependencies["request"],
+      dispatch: (sandbox, command, signal, options) => dispatchRuntimeCommand(sandbox, command, signal, {
+        ...options,
+        open: (async () => ({
+          call: async (_tag: string, payload: unknown) => { sent.push(payload); return { sequence: 2 }; },
+          stream: async () => {},
+          close: () => {},
+        })) as never,
+      }),
+      transaction: (work) => bounded(async (tx) => {
+        const [backend] = await tx.execute(sql`select pg_backend_pid() as pid`) as unknown as Array<{ pid: number }>;
+        fencePid.resolve(backend!.pid);
+        return work(tx);
+      }).finally(() => { answerSettled = true; }),
+    });
+
+    expect(await lockBlockedBy(await holding.promise, () => answerSettled)).toBe(true);
+    const stop = stopRun({ orgId, actorId: null, runId });
+    expect(await lockBlockedBy(await fencePid.promise, () => answerSettled)).toBe(true);
+    // The bound ends the fence's wait: Stop records its intent while the claim row is still held.
+    while (!(await hasRunCancelIntent(orgId, runId))) await Bun.sleep(5);
+    release.resolve();
+    await holder;
+    await tick;
+    expect(await stop).toMatchObject({ status: "cancelling" });
+    failures = logged.mock.calls.filter(([message]) => String(message).includes(`permission policy answer for approval-1 on run ${runId}`));
+  } finally {
+    release.resolve();
+    logged.mockRestore();
+  }
+
+  expect(sent).toEqual([]);
+  // 57014: the statement timeout cancelled the fence's wait for the claim row.
+  expect(failures.map(([, error]) => sqlStateOf(error))).toEqual(["57014"]);
+  // The stored request stays unmarked, so it shows as pending to a member.
+  const stored = await db.select().from(providerEvents).where(eq(providerEvents.runId, runId));
+  const requested = stored.find((row) => row.id === event.id);
+  expect(JSON.parse(requested!.payload!)).toEqual({
+    id: "approval-1", sessionID: "session-1", requestKind: "command", detail: "ls -la",
+  });
+  expect(stored.some((row) => row.id === approvalEventId(runId, "approval-1", "responded"))).toBe(false);
 });
 
 test("a failed recovered reply leaves the stored request unmarked and pending through the real reconcile entry point", async () => {

@@ -49,6 +49,10 @@ describe("Safe operations approval policy", () => {
     "grep -n coproc notes.txt",
     "test -f README.md",
     "test -n x",
+    "cat < ./notes.txt",
+    "cat < notes.txt~",
+    "echo {fd}",
+    "ls {fd} >/dev/null",
   ])("accepts a fully understood plain command without a listed operation: %s", (detail) => {
     expect(safeOpsApprovalDecision(request("plain", "command", detail))).toBe("accept");
   });
@@ -97,7 +101,25 @@ describe("Safe operations approval policy", () => {
     String.raw`cat < /dev/tc\p/example.com/80`,
     "cat < /dev/stdin",
     "cat < 'notes.txt'",
+    "cat < ~+/stdin",
+    "cat < ~/notes.txt",
+    "cat < ~-/notes.txt",
+    "cat <~root/notes.txt",
   ])("keeps an input redirect pending unless it reads a plain file: %s", (detail) => {
+    expect(commandIsFullyUnderstood(detail)).toBe(false);
+    expect(safeOpsApprovalDecision(request("pending", "command", detail))).toBeNull();
+  });
+
+  test.each([
+    "true {review_fd}>/dev/null",
+    "true {review_fd}</dev/null",
+    "ls {fd}>>/dev/null",
+    "ls {fd}>|/dev/null",
+    "ls {fd}<>/dev/null",
+    "ls {fd}>&2",
+    "ls {fd}>&-",
+    "ls; ls {fd}>/dev/null",
+  ])("keeps a named descriptor redirect pending: Bash assigns the descriptor to the variable: %s", (detail) => {
     expect(commandIsFullyUnderstood(detail)).toBe(false);
     expect(safeOpsApprovalDecision(request("pending", "command", detail))).toBeNull();
   });

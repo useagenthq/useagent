@@ -1,4 +1,5 @@
 import type { PermissionMode } from "@useagent/agent-client/wire";
+import { sql } from "drizzle-orm";
 import { db, type DbTx, type Executor } from "../db/client";
 import { SANDBOX_NAME_PREFIX } from "../sandboxes/sandbox-names";
 import { resolvePreviewSandbox } from "../runs/preview-proxy";
@@ -75,6 +76,27 @@ export function approvalEventId(
  *  takes for update), so Stop either lands before that check and the answer is
  *  dropped, or waits until the answer is out. */
 export type AutomaticAnswerFence = (exec?: Executor) => boolean | Promise<boolean>;
+
+/** The longest any one statement of an automatic answer's transaction runs, lock
+ *  waits included. Once the fence holds the run row for share, Stop's update lock
+ *  on that row waits for this transaction to end. Its statements are key lookups
+ *  and row locks that take milliseconds; ten seconds is far above that. A
+ *  statement that runs out rolls the answer back unsent and leaves the request
+ *  pending. */
+const AUTOMATIC_ANSWER_STATEMENT_TIMEOUT_MS = 10_000;
+
+/** The transaction an automatic answer is written from, each statement in it
+ *  bounded by `statementTimeoutMs`. Nothing else in it waits: the write only
+ *  queues the frame on an open socket, and the runtime's reply is awaited after
+ *  the commit. */
+export function automaticAnswerTransaction(
+  statementTimeoutMs = AUTOMATIC_ANSWER_STATEMENT_TIMEOUT_MS,
+): RuntimeApprovalReplyDependencies["transaction"] {
+  return (work) => db.transaction(async (tx) => {
+    await tx.execute(sql`select set_config('statement_timeout', ${`${statementTimeoutMs}ms`}, true)`);
+    return work(tx);
+  });
+}
 
 /** What the reply path talks to; a test hands in fakes for the runtime and the ledger. */
 export interface RuntimeApprovalReplyDependencies {
@@ -175,7 +197,7 @@ export async function replyToRuntimeApproval(input: {
   const dispatch = dependencies.dispatch ?? dispatchRuntimeCommand;
   const recordEvent = dependencies.recordEvent ?? recordProviderEvent;
   const eventExists = dependencies.eventExists ?? providerEventExists;
-  const transaction = dependencies.transaction ?? ((work) => db.transaction(work));
+  const transaction = dependencies.transaction ?? automaticAnswerTransaction();
   const respondedEventId = approvalEventId(input.runId, input.requestId, "responded");
   if (await eventExists(respondedEventId)) return { alreadyAnswered: true };
 

@@ -64,8 +64,10 @@ assign a variable or run a command), diff output options, and the find actions
 Any write redirect remains pending unless its target is exactly `/dev/null`.
 This includes `>`, `>>`, `>|`, `&>`, `&>>`, file-targeted `>&`, and `<>`. An
 input redirect (`<`) runs only from `/dev/null` or a plain, unquoted path
-outside `/dev`: Bash opens `/dev/tcp/HOST/PORT` and `/dev/udp/HOST/PORT` as
-network connections.
+outside `/dev` that does not start with `~`: Bash opens `/dev/tcp/HOST/PORT`
+and `/dev/udp/HOST/PORT` as network connections, and tilde expansion can turn
+a path into one. A redirect written `{name}>` or `{name}<` remains pending,
+because Bash stores the descriptor it opens in that variable.
 
 The source of truth is `backend/src/engines/safe-ops-understanding.ts` for the
 allowlist and `backend/src/engines/safe-ops.ts` for risky rules.
