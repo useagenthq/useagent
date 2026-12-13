@@ -242,10 +242,11 @@ function csvCellValue(raw: string): string | number {
  * cell values only). */
 export function csvToWorkbook(csv: string, name = "Sheet 1"): Workbook {
   const rows = parseArtifactCsv(csv);
+  const boundedRows = rows.slice(0, SHEET_MAX_ROWS);
   const cells: Record<string, SheetCell> = {};
   let colCount = 1;
-  for (let r = 0; r < rows.length; r += 1) {
-    const row = rows[r] ?? [];
+  for (let r = 0; r < boundedRows.length; r += 1) {
+    const row = boundedRows[r]?.slice(0, SHEET_MAX_COLS) ?? [];
     if (row.length > colCount) colCount = row.length;
     for (let c = 0; c < row.length; c += 1) {
       const raw = row[c] ?? "";
@@ -257,8 +258,8 @@ export function csvToWorkbook(csv: string, name = "Sheet 1"): Workbook {
     id: "sheet-1",
     name,
     cells,
-    rowCount: Math.max(1, Math.min(SHEET_MAX_ROWS, rows.length)),
-    colCount: Math.max(1, Math.min(SHEET_MAX_COLS, colCount)),
+    rowCount: Math.max(1, boundedRows.length),
+    colCount: Math.max(1, colCount),
   };
   return { schemaVersion: SPREADSHEET_SCHEMA_VERSION, sheets: [sheet], activeSheetId: sheet.id };
 }
