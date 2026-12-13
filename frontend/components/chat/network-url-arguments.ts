@@ -4,23 +4,25 @@
 // Invoke-RestMethod, and the first string argument of an HTTP client call such
 // as fetch or requests.get. No option's value is read, so a credential, header,
 // cookie or request body is never taken for a URL. A word of another command
-// that holds shell syntax (bash -c '...', node -e '...') and a heredoc body are
-// read again as text of their own, so a network command written there still
-// counts; one written inside a network command's own option value does not.
+// that holds shell syntax (bash -c '...', node -e '...'), a heredoc body and a
+// command substitution inside double quotes are read again as text of their
+// own, so a network command written there still counts; one written inside a
+// network command's own option value as plain text does not.
 
-/** The command text keeps each backslash-newline continuation as this
- *  character; a shell word runs on across it. */
-export const CONTINUATION_MARK = String.fromCharCode(0);
+import { readShell, type ShellWord } from "./shell-words";
 
-const SHELL_BLANKS = new Set([" ", "\t"]);
-// Each ends a word and the simple command it is in. Redirections are among
-// them, so a redirect target is never read as an argument.
-const SHELL_BREAKS = new Set(["\n", ";", "&", "|", "(", ")", "<", ">", "`"]);
-// What a backslash escapes inside double quotes.
-const DOUBLE_QUOTE_ESCAPES = new Set(['"', "\\", "$", "`"]);
 // A word holding one of these reads as more than itself when read again.
 const SHELL_SYNTAX_RE = /[ \t\n;&|()<>`'"\\]/u;
 const URL_START_RE = /^https?:\/\//iu;
+// curl 8.3 and later also read any option as --expand-<name>.
+const CURL_EXPAND_RE = /^expand-/u;
+// Text read again inside text read again nests a few levels in real commands
+// (ssh, then bash -c, then python -c, then a heredoc). Past this depth it is
+// left unread: each depth reads the text at most once more, so the bound keeps
+// the reading linear and its recursion shallow for any input.
+const MAX_NESTED_READS = 16;
+
+type OffsetOf = (index: number) => number;
 
 // The options that curl 8.7.1 (`curl --help all`) and GNU Wget 1.24.5 (its
 // getopt table, hidden aliases included) refuse without a value.
@@ -77,125 +79,6 @@ const POWERSHELL_SWITCHES = new Set(
 const CLIENT_CALL_URL_RE =
   /(?:\b(?:fetch|urlopen)|\b(?:requests|httpx)\.(?:get|head|post|put|patch|delete|request)|\baxios(?:\.(?:get|head|post|put|patch|delete|request))?|\bhttps?\.(?:get|request))\s*\(\s*(?:(["'])(?:get|head|post|put|patch|delete|options)\1\s*,\s*)?(?:[bfru]{1,2})?["'`](?=https?:\/\/)/giu;
 
-/** A shell word: its value once quotes and escapes are removed, the command
- *  text offset of each value character, and the span of its source in the
- *  text read. */
-interface ShellWord {
-  readonly value: string;
-  readonly offsets: readonly number[];
-  readonly start: number;
-  readonly end: number;
-}
-
-interface ShellText {
-  /** Simple commands, each the words up to a separator. */
-  readonly commands: readonly (readonly ShellWord[])[];
-  /** Heredoc bodies, as [start, end) spans of the text read. */
-  readonly bodies: readonly (readonly [number, number])[];
-}
-
-/** Reads shell text into simple commands of words, following quotes, escapes
- *  and heredocs closely enough to tell a command's arguments apart. `offsetOf`
- *  maps an index of `text` to its offset in the command text. */
-function readShell(text: string, offsetOf: (index: number) => number): ShellText {
-  const commands: ShellWord[][] = [];
-  const bodies: [number, number][] = [];
-  const heredocs: { readonly delimiter: string; readonly stripTabs: boolean }[] = [];
-  let words: ShellWord[] = [];
-  let value = "";
-  let offsets: number[] = [];
-  let start = -1;
-  // Set by << or <<-: the next word is a heredoc delimiter, not an argument.
-  let delimiterStripsTabs: boolean | null = null;
-
-  const take = (index: number) => {
-    value += text[index];
-    offsets.push(offsetOf(index));
-  };
-  const endWord = (end: number) => {
-    if (start < 0) return;
-    if (delimiterStripsTabs === null) words.push({ value, offsets, start, end });
-    else heredocs.push({ delimiter: value, stripTabs: delimiterStripsTabs });
-    delimiterStripsTabs = null;
-    value = "";
-    offsets = [];
-    start = -1;
-  };
-  const endCommand = () => {
-    if (words.length > 0) commands.push(words);
-    words = [];
-  };
-  // The bodies of the heredocs opened on a line follow it in order, each up to
-  // a line holding only its delimiter (after leading tabs, for <<-).
-  const skipBodies = (from: number): number => {
-    let at = from;
-    for (const { delimiter, stripTabs } of heredocs) {
-      const bodyStart = at;
-      let bodyEnd = text.length;
-      while (at < text.length) {
-        const newline = text.indexOf("\n", at);
-        const lineEnd = newline < 0 ? text.length : newline;
-        const line = text.slice(at, lineEnd);
-        const lineStart = at;
-        at = lineEnd + 1;
-        if ((stripTabs ? line.replace(/^\t+/u, "") : line) === delimiter) {
-          bodyEnd = lineStart;
-          break;
-        }
-      }
-      bodies.push([bodyStart, bodyEnd]);
-    }
-    heredocs.length = 0;
-    return at;
-  };
-
-  let index = 0;
-  while (index < text.length) {
-    const char = text[index];
-    if (char === CONTINUATION_MARK) {
-      index += 1;
-    } else if (SHELL_BLANKS.has(char)) {
-      endWord(index);
-      index += 1;
-    } else if (SHELL_BREAKS.has(char)) {
-      endWord(index);
-      endCommand();
-      if (text.startsWith("<<<", index)) {
-        index += 3;
-      } else if (text.startsWith("<<", index)) {
-        delimiterStripsTabs = text[index + 2] === "-";
-        index += delimiterStripsTabs ? 3 : 2;
-      } else {
-        index = char === "\n" && heredocs.length > 0 ? skipBodies(index + 1) : index + 1;
-      }
-    } else {
-      if (start < 0) start = index;
-      if (char === "'") {
-        const close = text.indexOf("'", index + 1);
-        const end = close < 0 ? text.length : close;
-        for (let at = index + 1; at < end; at += 1) take(at);
-        index = end + 1;
-      } else if (char === '"') {
-        let at = index + 1;
-        for (; at < text.length && text[at] !== '"'; at += 1) {
-          if (text[at] === "\\" && DOUBLE_QUOTE_ESCAPES.has(text[at + 1])) at += 1;
-          if (text[at] !== CONTINUATION_MARK) take(at);
-        }
-        index = at + 1;
-      } else if (char === "\\") {
-        if (index + 1 < text.length) take(index + 1);
-        index += 2;
-      } else {
-        take(index);
-        index += 1;
-      }
-    }
-  }
-  endWord(text.length);
-  endCommand();
-  return { commands, bodies };
-}
-
 type NetworkTool = "curl" | "wget" | "powershell";
 
 function networkTool(word: string): NetworkTool | null {
@@ -224,7 +107,7 @@ function cliUrlArguments(tool: "curl" | "wget", args: readonly ShellWord[]): She
     const { value } = args[index];
     if (value === "--") return [...urls, ...args.slice(index + 1)];
     if (value.startsWith("--")) {
-      const name = value.slice(2);
+      const name = tool === "curl" ? value.slice(2).replace(CURL_EXPAND_RE, "") : value.slice(2);
       if (tool === "curl" && name === "url" && index + 1 < args.length) urls.push(args[index + 1]);
       if (longOptionTakesValue(tool, name)) index += 1;
     } else if (value.startsWith("-") && value.length > 1) {
@@ -287,40 +170,49 @@ function powershellUrlArguments(args: readonly ShellWord[]): ShellWord[] {
 }
 
 /** Adds to `starts` the command text offset of each URL argument in `text`,
- *  reading again as text of its own each heredoc body and each word of another
- *  command that holds shell syntax. */
+ *  reading again as text of its own each heredoc body, each word of another
+ *  command that holds shell syntax, and each command substitution inside
+ *  double quotes of a word not read again whole. `depth` counts the readings
+ *  `text` is inside. */
 function addUrlArgumentStarts(
   text: string,
-  offsetOf: (index: number) => number,
+  offsetOf: OffsetOf,
   starts: Set<number>,
+  depth: number,
 ): void {
-  const { commands, bodies } = readShell(text, offsetOf);
-  // A client call counts where its code is read as text of its own: never
-  // inside a network command's arguments, a heredoc body or a word read again.
-  const readElsewhere = new Uint8Array(text.length);
+  const { commands, bodies, comments } = readShell(text, offsetOf);
+  // A client call counts only in code read here: not in a network command's
+  // arguments, in text read again, or in a comment.
+  const notCode = new Uint8Array(text.length);
+  for (const [start, end] of comments) notCode.fill(1, start, end);
+  const readAgain = (start: number, end: number, inner: string, innerOffsetOf: OffsetOf) => {
+    notCode.fill(1, start, end);
+    if (depth < MAX_NESTED_READS) addUrlArgumentStarts(inner, innerOffsetOf, starts, depth + 1);
+  };
+  const readSpanAgain = ([start, end]: readonly [number, number]) =>
+    readAgain(start, end, text.slice(start, end), (index) => offsetOf(start + index));
   for (const words of commands) {
     const toolIndex = words.findIndex((word) => networkTool(word.value) !== null);
     const tool = toolIndex < 0 ? null : networkTool(words[toolIndex].value);
-    for (const word of tool === null ? words : words.slice(0, toolIndex)) {
-      if (!SHELL_SYNTAX_RE.test(word.value)) continue;
-      readElsewhere.fill(1, word.start, word.end);
-      addUrlArgumentStarts(word.value, (index) => word.offsets[index], starts);
+    for (const [position, word] of words.entries()) {
+      if ((tool === null || position < toolIndex) && SHELL_SYNTAX_RE.test(word.value)) {
+        readAgain(word.start, word.end, word.value, (index) => word.offsets[index]);
+      } else {
+        for (const span of word.substitutions) readSpanAgain(span);
+      }
     }
     if (tool === null) continue;
-    readElsewhere.fill(1, words[toolIndex].start, words[words.length - 1].end);
+    notCode.fill(1, words[toolIndex].start, words[words.length - 1].end);
     const args = words.slice(toolIndex + 1);
     const urls = tool === "powershell" ? powershellUrlArguments(args) : cliUrlArguments(tool, args);
     for (const url of urls) {
       if (URL_START_RE.test(url.value)) starts.add(url.offsets[0]);
     }
   }
-  for (const [start, end] of bodies) {
-    readElsewhere.fill(1, start, end);
-    addUrlArgumentStarts(text.slice(start, end), (index) => offsetOf(start + index), starts);
-  }
+  for (const body of bodies) readSpanAgain(body);
   for (const match of text.matchAll(CLIENT_CALL_URL_RE)) {
     const index = match.index + match[0].length;
-    if (readElsewhere[index] === 0) starts.add(offsetOf(index));
+    if (notCode[index] === 0) starts.add(offsetOf(index));
   }
 }
 
@@ -328,6 +220,6 @@ function addUrlArgumentStarts(
  *  CONTINUATION_MARK, where a network command's URL arguments start, in order. */
 export function networkUrlArgumentStarts(text: string): number[] {
   const starts = new Set<number>();
-  addUrlArgumentStarts(text, (index) => index, starts);
+  addUrlArgumentStarts(text, (index) => index, starts, 0);
   return [...starts].toSorted((a, b) => a - b);
 }

@@ -1338,6 +1338,7 @@ describe("threadOutbound", () => {
       "curl -F 'password=https://password.marker/' https://api.example.com/path",
       "curl -d https://body.marker/ https://api.example.com/path",
       "curl https://alice:password@userinfo.marker/ https://api.example.com/path",
+      "curl --expand-user https://password.marker/ https://api.example.com/path",
     ];
 
     expect(
@@ -1445,6 +1446,39 @@ describe("threadOutbound", () => {
     });
   });
 
+  test("reads comments, $'...' strings and quoted command substitutions as the shell does", () => {
+    const commands = [
+      String.raw`curl -u $'alice\' https://password.marker/' https://api.example.com/path`,
+      `curl $"-u" https://password.marker/ https://api.example.com/path`,
+      "curl https://api.example.com/path # retry with https://comment.marker/ later",
+      `curl https://api.example.com/path # was fetch("https://comment.marker/")`,
+      "curl https://api.example.com/path a\\\\\n-u https://next-line.marker/",
+      `curl -d "$(jq -n --arg text "deploy done https://body.marker/run" '{text: $text}')" https://api.example.com/path`,
+      `curl -H "Authorization: Bearer $(cat "token file")" https://api.example.com/path`,
+      String.raw`bash -c $'curl -s\x20-u https://password.marker/ https://api.example.com/path'`,
+    ];
+
+    expect(
+      collect([
+        ...commands.map((command, index) =>
+          step(`shell-syntax-${index}`, { tool: "bash", input: { command } }),
+        ),
+        step("quoted-substitution", {
+          tool: "bash",
+          input: {
+            command: `curl -d "$(curl -s https://auth.example.com/token)" https://api.example.com/path`,
+          },
+        }),
+      ]),
+    ).toEqual({
+      hosts: [
+        { host: "api.example.com", count: commands.length + 1 },
+        { host: "auth.example.com", count: 1 },
+      ],
+      truncated: false,
+    });
+  });
+
   test("reads PowerShell's -Uri or first positional argument and no other parameter value", () => {
     const commands = [
       `pwsh -Command 'Invoke-RestMethod -Uri https://api.example.com/path -Headers @{ Authorization = "Bearer https://token.marker/" }'`,
@@ -1518,6 +1552,37 @@ describe("threadOutbound", () => {
     const command = `curl ${"https://a".repeat(60_000)} https://${"a.".repeat(100_000)}<redacted> https://[${"0:".repeat(100_000)}`;
     expect(collect([step("hostile", { tool: "bash", input: { command } })])).toEqual({
       hosts: [],
+      truncated: false,
+    });
+  });
+
+  test("reads deeply nested substitutions and heredocs in linear time", () => {
+    // Reading each nested level again doubled the work per level: 20 levels
+    // took 4 s. Text nested past the reading bound is left unread instead.
+    const substitutions = (depth: number, host: string) =>
+      `${'x "$(a '.repeat(depth)}curl https://${host}/path${')"'.repeat(depth)}`;
+    const heredocs = (depth: number, host: string) => {
+      let command = `curl https://${host}/path`;
+      for (let level = 0; level < depth; level += 1) {
+        command = `bash <<E${level}\n${command}\nE${level}`;
+      }
+      return command;
+    };
+    const commands = [
+      substitutions(3, "shallow.example.com"),
+      heredocs(3, "shallow.example.com"),
+      substitutions(20_000, "deep.example.com"),
+      heredocs(20_000, "deep.example.com"),
+    ];
+
+    expect(
+      collect(
+        commands.map((command, index) =>
+          step(`nested-${index}`, { tool: "bash", input: { command } }),
+        ),
+      ),
+    ).toEqual({
+      hosts: [{ host: "shallow.example.com", count: 2 }],
       truncated: false,
     });
   });

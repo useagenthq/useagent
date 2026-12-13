@@ -14,14 +14,16 @@
 // argument, a space, tab, newline or the end. A network command only mentioned,
 // as in `echo curl https://example.com`, still counts, as does one on a heredoc
 // body line. A URL no network command is given, such as a heredoc or
-// inline-script variable, and traffic made without a visible URL are not seen.
+// inline-script variable, a URL in a shell comment, and traffic made without a
+// visible URL are not seen.
 // Single-label and reserved DNS names are left out. IP literals follow the
 // IANA special-purpose registries' globally reachable column: entries marked
 // false, IPv4 multicast, and IPv6 outside global unicast are left out.
 // More-specific reachable allocations take precedence over broad exclusions.
 // IPv4-mapped IPv6 and the well-known NAT64 prefix follow the IPv4 table.
 
-import { CONTINUATION_MARK, networkUrlArgumentStarts } from "./network-url-arguments";
+import { networkUrlArgumentStarts } from "./network-url-arguments";
+import { CONTINUATION_MARK } from "./shell-words";
 import { summarizeToolStep, toolStepNames } from "./tool-summary";
 import { type ApiStep, asRecord, parseStepCode } from "./types";
 
