@@ -55,6 +55,11 @@ describe("Safe operations approval policy", () => {
     "ls {fd} >/dev/null",
     "( (ls) )",
     "diff -u before.txt after.txt",
+    String.raw`grep "a\.b" notes.txt`,
+    String.raw`echo "a\"b \\ \$HOME"`,
+    String.raw`ls > /dev/nul\l`,
+    "echo a~b",
+    `echo "~"`,
   ])("accepts a fully understood plain command without a listed operation: %s", (detail) => {
     expect(safeOpsApprovalDecision(request("plain", "command", detail))).toBe("accept");
   });
@@ -145,6 +150,31 @@ describe("Safe operations approval policy", () => {
     "diff -ul before.txt after.txt",
     "diff -lu before.txt after.txt",
   ])("keeps diff pagination pending: diff runs pr for it: %s", (detail) => {
+    expect(commandIsFullyUnderstood(detail)).toBe(false);
+    expect(safeOpsApprovalDecision(request("pending", "command", detail))).toBeNull();
+  });
+
+  test.each([
+    String.raw`echo x > "/dev/nul\l"`,
+    String.raw`echo x >"/dev/n\ull"`,
+    String.raw`ls 2> "/dev/\null"`,
+    String.raw`ls &>> "/dev/null\ "`,
+  ])("keeps a write redirect pending when Bash keeps a backslash inside double quotes: %s", (detail) => {
+    expect(commandIsFullyUnderstood(detail)).toBe(false);
+    expect(safeOpsApprovalDecision(request("pending", "command", detail))).toBeNull();
+  });
+
+  test.each([
+    "printf ~+",
+    "printf ~-",
+    "printf a=~+",
+    "printf %s:~+",
+    "find . ~-",
+    "test ~- x",
+    "diff ~- after.txt",
+    "ls ~",
+    "cat ~/notes.txt",
+  ])("keeps tilde expansion pending: Bash fills it from HOME, PWD or OLDPWD: %s", (detail) => {
     expect(commandIsFullyUnderstood(detail)).toBe(false);
     expect(safeOpsApprovalDecision(request("pending", "command", detail))).toBeNull();
   });

@@ -16,7 +16,7 @@ unreadable commands, unknown programs, JSON and other non-plain command details,
 details cut at the runtime limit, every interpreter and task-runner invocation,
 SSH sessions and remote commands, every awk-family
 program, unknown request kinds, and every file change. Command substitution,
-parameter and brace expansion, arithmetic commands (`((...))`),
+parameter, tilde and brace expansion, arithmetic commands (`((...))`),
 assignments, `eval`, shell functions, aliases, here-input, line continuations,
 command launchers, rebinding builtins, `coproc`, `xargs`, `env -S`, every Git command,
 sed scripts, and unquoted filename globs (`*`, `?`, and `[...]`) also remain pending.
@@ -65,9 +65,8 @@ and `--paginate` run its output through `pr`), and the find actions
 Any write redirect remains pending unless its target is exactly `/dev/null`.
 This includes `>`, `>>`, `>|`, `&>`, `&>>`, file-targeted `>&`, and `<>`. An
 input redirect (`<`) runs only from `/dev/null` or a plain, unquoted path
-outside `/dev` that does not start with `~`: Bash opens `/dev/tcp/HOST/PORT`
-and `/dev/udp/HOST/PORT` as network connections, and tilde expansion can turn
-a path into one. A redirect written `{name}>` or `{name}<` remains pending,
+outside `/dev`: Bash opens `/dev/tcp/HOST/PORT` and `/dev/udp/HOST/PORT` as
+network connections. A redirect written `{name}>` or `{name}<` remains pending,
 because Bash stores the descriptor it opens in that variable.
 
 The source of truth is `backend/src/engines/safe-ops-understanding.ts` for the

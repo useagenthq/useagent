@@ -180,6 +180,11 @@ export function scanSafeOpsCommand(command: string): ScanResult {
     if (escaped) { if (!wordTruncatedAtNul) word += char; wordStarted = true; wordHasSyntax = true; escaped = false; continue; }
     if (char === "\\" && quote !== "'") {
       if (command[index + 1] === "\n") { unsupported = true; index += 1; continue; }
+      // Inside double quotes Bash keeps a backslash unless it escapes $, `, " or \.
+      if (quote === '"' && !["$", "`", '"', "\\"].includes(command[index + 1] ?? "")) {
+        if (!wordTruncatedAtNul) word += char;
+        continue;
+      }
       escaped = true;
       wordStarted = true;
       wordHasSyntax = true;
@@ -307,6 +312,9 @@ export function scanSafeOpsCommand(command: string): ScanResult {
       finishRedirect(char);
       continue;
     }
+    // Bash fills an unquoted `~` that starts a word, or follows `=` or `:` in an
+    // assignment-shaped one, from HOME, PWD or OLDPWD: a variable expansion.
+    if (char === "~" && (!wordStarted || /[=:]$/.test(word))) { wordHasExpansion = true; wordHasSyntax = true; }
     if (!wordTruncatedAtNul) word += char;
     wordStarted = true;
     unquotedWord += char;
