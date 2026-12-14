@@ -120,6 +120,7 @@ function tokenize(input: string): Token[] {
     }
     if (ch === '"') {
       let value = "";
+      let closed = false;
       i += 1;
       while (i < n) {
         if (input[i] === '"' && input[i + 1] === '"') {
@@ -129,11 +130,13 @@ function tokenize(input: string): Token[] {
         }
         if (input[i] === '"') {
           i += 1;
+          closed = true;
           break;
         }
         value += input[i];
         i += 1;
       }
+      if (!closed) throw new FormulaSyntaxError("unterminated string literal");
       tokens.push({ t: "str", value });
       continue;
     }

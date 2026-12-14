@@ -198,6 +198,16 @@ describe("errors", () => {
     expect(display({ A1: { v: "", f: "=1+" } }, "A1")).toBe("#ERR!");
   });
 
+  test("an unterminated string literal is #ERR!", () => {
+    expect(display({ A1: { v: "", f: '="Quarterly report' } }, "A1")).toBe("#ERR!");
+    expect(display({ A1: { v: "", f: '="a""b' } }, "A1")).toBe("#ERR!");
+    expect(display({ A1: { v: "", f: '="a""' } }, "A1")).toBe("#ERR!");
+  });
+
+  test("a terminated string may contain a doubled quote", () => {
+    expect(display({ A1: { v: "", f: '="a""b"' } }, "A1")).toBe('a"b');
+  });
+
   test("an error in a range propagates through SUM", () => {
     const cells = { A1: { v: "", f: "=1/0" }, B1: { v: "", f: "=SUM(A1:A2)" } };
     expect(display(cells, "B1")).toBe("#DIV/0!");
