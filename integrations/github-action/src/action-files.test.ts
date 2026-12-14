@@ -20,6 +20,10 @@ test("action metadata pins Bun, installs its lockfile, and passes inputs through
   expect(action).toContain("run: bun install --frozen-lockfile");
   expect(action).toContain("USEAGENT_API_KEY: ${{ inputs.api-key }}");
   expect(action).toContain("USEAGENT_PROMPT: ${{ inputs.prompt }}");
+  expect(action).toContain("USEAGENT_PR_REVIEW: ${{ inputs.pr-review }}");
+  expect(action).toContain("USEAGENT_FIX_CI: ${{ inputs.fix-ci }}");
+  expect(action).toContain("USEAGENT_MAX_REVIEW_FINDINGS: ${{ inputs.max-review-findings }}");
+  expect(action).toContain("USEAGENT_MAX_CI_FIX_ATTEMPTS: ${{ inputs.max-ci-fix-attempts }}");
   expect(action).toContain("USEAGENT_TIMEOUT_MINUTES: ${{ inputs.timeout-minutes }}");
   expect(action).toContain("GITHUB_EVENT_PATH: ${{ github.event_path }}");
 
@@ -64,4 +68,21 @@ test("package and documented files exist", () => {
   expect(commentExample).not.toContain("startsWith(github.event.comment.body, '/useagent')");
   expect(commentExample).toContain('"OWNER", "MEMBER", "COLLABORATOR"');
   expect(commentExample).toContain("useagenthq/useagent/integrations/github-action@main");
+
+  const prReviewExample = readRequired("examples/pr-review.yml");
+  expect(prReviewExample).toContain('pr-review: "true"');
+  expect(prReviewExample).toContain("github.event.pull_request.head.repo.full_name == github.repository");
+  expect(prReviewExample).toContain("!github.event.pull_request.head.repo.fork");
+  expect(prReviewExample).toContain("useagenthq/useagent/integrations/github-action@main");
+
+  const fixCiExample = readRequired("examples/fix-ci.yml");
+  expect(fixCiExample).toContain('fix-ci: "true"');
+  expect(fixCiExample).toContain("github.event.workflow_run.conclusion == 'failure'");
+  expect(fixCiExample).toContain("github.event.workflow_run.head_repository.full_name == github.repository");
+  expect(fixCiExample).toContain("!github.event.workflow_run.head_repository.fork");
+  expect(fixCiExample).toContain("useagenthq/useagent/integrations/github-action@main");
+
+  for (const docFile of ["action.yml", "README.md", "examples/pr-review.yml", "examples/fix-ci.yml"]) {
+    expect(readRequired(docFile)).not.toContain("—");
+  }
 });
