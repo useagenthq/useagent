@@ -410,11 +410,11 @@ const TurnBlock = memo(function TurnBlock({
           onOpenProductChild={onOpenProductChild}
         />
 
-        {/* Hover copy, fork and answer time on the settled answer; the durable summary IS the answer markdown on both render paths. */}
+        {/* Hover copy, fork (only for an engine this page knows: the new-thread composer cannot start any other) and answer time on the settled answer; the durable summary IS the answer markdown on both render paths. */}
         {!live && (
           <div className="flex items-center gap-1.5 opacity-0 transition-opacity pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/turn:opacity-100">
             {summary && <MessageCopyButton text={summary} />}
-            <ForkFromHereButton runId={run.id} onFork={onFork} />
+            {isEngineId(run.engine) && <ForkFromHereButton runId={run.id} onFork={onFork} />}
             <AnsweredAt iso={run.updated_at} />
           </div>
         )}
