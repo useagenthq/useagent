@@ -285,6 +285,12 @@ describe("protocol 2 thread view", () => {
     expect(runtimeApprovalRequest(pending.thread.activities[0]!, "s")).toEqual({
       id: "req-1", sessionID: "s", requestKind: "command", detail: "rm -rf build",
     });
+    // Only the blanks Bash ignores around a command are trimmed: a carriage return stays in the word.
+    const spaced = runtimeThreadView(v2Snapshot(1, v2Projection({
+      turnItems: [{ ...approval, prompt: " \techo x >/dev/null\r\n" }],
+      runtimeRequests: [{ id: "req-1", kind: "command", status: "pending" }],
+    })));
+    expect(runtimeApprovalRequest(spaced.thread.activities[0]!, "s")?.detail).toBe("echo x >/dev/null\r");
     expect(runtimeQuestionRequest(pending.thread.activities[1]!, "s")?.questions[0]).toMatchObject({ question: "Pick one", header: "Color" });
     const answered = runtimeThreadView(v2Snapshot(2, v2Projection({
       turnItems: [approval],

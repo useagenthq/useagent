@@ -82,6 +82,15 @@ function decodeAnsiCEscape(command: string, slashAt: number): {
   return { value: escaped, end: slashAt + 1, known: false };
 }
 
+/** Bash separates words only with spaces and tabs, and commands with newlines:
+ *  any other blank, a carriage return or a no-break space included, is part of
+ *  a word. A command keeps its meaning with these trimmed from its ends. */
+const isShellBlank = (char: string) => char === " " || char === "\t" || char === "\n";
+
+export function trimShellBlanks(text: string): string {
+  return text.replace(/^[ \t\n]+|[ \t\n]+$/g, "");
+}
+
 export function scanSafeOpsCommand(command: string): ScanResult {
   const commands: ParsedCommand[] = [];
   const nested: string[] = [];
@@ -284,7 +293,7 @@ export function scanSafeOpsCommand(command: string): ScanResult {
       else malformed = true;
       continue;
     }
-    if (/\s/.test(char)) {
+    if (isShellBlank(char)) {
       if (char === "\n") finishCommand(index, "\n");
       else finishWord();
       continue;

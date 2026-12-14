@@ -1,5 +1,6 @@
 import type { ExpectedSandboxBinding } from "../sandboxes/expected-binding";
 import { matchSafeOps } from "./safe-ops";
+import { trimShellBlanks } from "./safe-ops-scanner";
 import { commandIsFullyUnderstood } from "./safe-ops-understanding";
 import {
   type AutomaticAnswerFence,
@@ -17,10 +18,10 @@ function isCutDetail(detail: string): boolean {
 }
 
 function commandIsPlainAndOutsidePolicy(detail: string): boolean {
-  const trimmed = detail.trim();
+  const trimmed = trimShellBlanks(detail);
   if (!trimmed || isCutDetail(detail) || trimmed.startsWith("{") || trimmed.startsWith("[")) return false;
   const labelled = LABELLED_DETAIL.exec(trimmed);
-  const candidates = labelled ? [labelled[1]!.trim()] : [trimmed];
+  const candidates = labelled ? [trimShellBlanks(labelled[1]!)] : [trimmed];
   if (candidates.some((candidate) => !candidate || candidate.startsWith("{") || candidate.startsWith("["))) {
     return false;
   }

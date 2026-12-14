@@ -23,6 +23,7 @@
 import type { SecretRedactor } from "../secrets/redact";
 import type { RuntimeActivity, RuntimeMessage, RuntimeThreadSnapshot } from "./runtime-orchestration";
 import { fileChangeTextBytes, withoutFileChangeText } from "./runtime-step-io";
+import { trimShellBlanks } from "./safe-ops-scanner";
 import { v2RunSettled, type V2Projection, type V2Run, type V2ThreadSnapshot, type V2TurnItem } from "./runtime-v2-wire";
 
 type Rec = Readonly<Record<string, unknown>>;
@@ -212,6 +213,13 @@ function detailText(value: unknown): string | undefined {
   return raw?.trim() || undefined;
 }
 
+/** An approval prompt, which Safe operations reads as a command: only the blanks
+ *  Bash ignores around a command are trimmed, so a carriage return or a no-break
+ *  space stays in the word it belongs to. Blank reads as absent. */
+function promptText(value: unknown): string | undefined {
+  return typeof value === "string" ? trimShellBlanks(value) || undefined : detailText(value);
+}
+
 /** `server.tool` (Codex MCP) and `mcp__server__tool` (Claude) name a server; anything else is a bare tool. */
 export function v2ToolIdentity(toolName: string | undefined): { server: string | null; tool: string | null } {
   if (!toolName) return { server: null, tool: null };
@@ -377,7 +385,7 @@ function requestActivities(item: V2TurnItem, projection: V2Projection): RuntimeA
   const question = item.type === "user_input_request";
   const requested = activity(item, question ? "user-input.requested" : "approval.requested", "requested", question
     ? { requestId: item.requestId, questions: item.questions }
-    : { requestId: item.requestId, requestKind: item.requestKind, ...(detailText(item.prompt) ? { detail: detailText(item.prompt) } : {}) },
+    : { requestId: item.requestId, requestKind: item.requestKind, ...(promptText(item.prompt) ? { detail: promptText(item.prompt) } : {}) },
   "approval");
   if (!resolved) return [requested];
   return [requested, activity(item, question ? "user-input.resolved" : "approval.resolved", "resolved", {

@@ -60,6 +60,8 @@ describe("Safe operations approval policy", () => {
     String.raw`ls > /dev/nul\l`,
     "echo a~b",
     `echo "~"`,
+    "ls -la\n",
+    " \tls -la \n",
   ])("accepts a fully understood plain command without a listed operation: %s", (detail) => {
     expect(safeOpsApprovalDecision(request("plain", "command", detail))).toBe("accept");
   });
@@ -176,6 +178,19 @@ describe("Safe operations approval policy", () => {
     "cat ~/notes.txt",
   ])("keeps tilde expansion pending: Bash fills it from HOME, PWD or OLDPWD: %s", (detail) => {
     expect(commandIsFullyUnderstood(detail)).toBe(false);
+    expect(safeOpsApprovalDecision(request("pending", "command", detail))).toBeNull();
+  });
+
+  test.each([
+    "echo x >/dev/null\r",
+    "echo x >/dev/null\r\n",
+    "echo x >/dev/null\u000b",
+    "echo x >/dev/null\f",
+    "echo x >/dev/null\u00a0",
+    "echo x >\u00a0/dev/null",
+    "ls\u00a0-la",
+    "Bash: echo x >/dev/null\r",
+  ])("reads only spaces, tabs and newlines as Bash separators, so other blanks stay in the word: %s", (detail) => {
     expect(safeOpsApprovalDecision(request("pending", "command", detail))).toBeNull();
   });
 
