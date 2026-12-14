@@ -370,6 +370,18 @@ export interface SkillFolderFiles {
   filesTruncated: boolean;
 }
 
+interface SkillFolderGroup {
+  files: string[];
+  pathCount: number;
+  seenPaths: Set<string>;
+}
+
+/** One folder segment of a skill folder path; `group` is set where a skill folder ends. */
+interface SkillFolderNode {
+  children: Map<string, SkillFolderNode>;
+  group: SkillFolderGroup | null;
+}
+
 /** Group a bounded repository tree by its nearest skill folder. Files
  * owned by a nested skill are excluded from every ancestor skill. */
 export function indexSkillFolderFiles(
@@ -378,31 +390,51 @@ export function indexSkillFolderFiles(
   treeTruncated: boolean,
   skillBoundaryPaths: readonly string[] = [],
 ): Map<string, SkillFolderFiles> {
-  const groups = new Map<
-    string,
-    { files: string[]; pathCount: number; seenPaths: Set<string> }
-  >();
+  const groups = new Map<string, SkillFolderGroup>();
+  // Skill folders as a tree of path segments. A path's owner is the deepest skill folder met
+  // walking down its own folders, so the work is linear in the path text; testing every
+  // ancestor prefix instead hashes each one, which held the event loop for seconds on a
+  // deeply nested tree.
+  const root: SkillFolderNode = { children: new Map(), group: null };
   const allSkillPaths = [
     ...new Set([...treePaths.filter(isSkillPath), ...skillBoundaryPaths, ...skillPaths]),
   ];
   for (const skillPath of allSkillPaths) {
     const separator = skillPath.lastIndexOf("/");
     const folder = separator === -1 ? "" : skillPath.slice(0, separator);
-    if (!groups.has(folder)) groups.set(folder, { files: [], pathCount: 0, seenPaths: new Set() });
+    if (groups.has(folder)) continue;
+    const group: SkillFolderGroup = { files: [], pathCount: 0, seenPaths: new Set() };
+    groups.set(folder, group);
+    let node = root;
+    for (const segment of folder ? folder.split("/") : []) {
+      let child = node.children.get(segment);
+      if (!child) {
+        child = { children: new Map(), group: null };
+        node.children.set(segment, child);
+      }
+      node = child;
+    }
+    node.group = group;
   }
 
   const addPath = (path: string, force = false): void => {
-    let separator = path.lastIndexOf("/");
-    let folder = separator === -1 ? "" : path.slice(0, separator);
-    while (!groups.has(folder)) {
-      if (!folder) break;
-      separator = folder.lastIndexOf("/");
-      folder = separator === -1 ? "" : folder.slice(0, separator);
+    const folderEnd = path.lastIndexOf("/");
+    let node = root;
+    let group = root.group;
+    let prefixLength = 0;
+    for (let start = 0; start <= folderEnd; ) {
+      const next = path.indexOf("/", start);
+      const child = node.children.get(path.slice(start, next));
+      if (!child) break;
+      node = child;
+      if (child.group) {
+        group = child.group;
+        prefixLength = next + 1;
+      }
+      start = next + 1;
     }
-    const group = groups.get(folder);
     if (!group) return;
-    const prefix = folder ? `${folder}/` : "";
-    const relativePath = path.slice(prefix.length);
+    const relativePath = path.slice(prefixLength);
     const alreadySeen = group.seenPaths.has(relativePath);
     if (!alreadySeen) {
       group.seenPaths.add(relativePath);
