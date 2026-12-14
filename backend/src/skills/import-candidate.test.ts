@@ -201,6 +201,54 @@ describe("buildSkillCandidate", () => {
     });
   });
 
+  test("indexes a folder chain 4,000 levels deep at the path text limit within a second", () => {
+    // About 8 MiB of path text, the clone's bound. A skill at the bottom of the same chain makes
+    // every file's lookup pass all 4,000 folders; testing each ancestor prefix took seconds.
+    const chain = "a/".repeat(4000);
+    const nestedSkill = `${chain}b/SKILL.md`;
+    const treePaths = ["SKILL.md", nestedSkill];
+    for (let i = 0; i < 1000; i++) treePaths.push(`${chain}file${i}.md`);
+
+    const startedAt = performance.now();
+    const indexed = indexSkillFolderFiles(["SKILL.md", nestedSkill], treePaths, true);
+    const elapsed = performance.now() - startedAt;
+
+    const root = indexed.get("SKILL.md");
+    expect(root?.files).toHaveLength(20);
+    expect(root?.files).toContain("SKILL.md");
+    expect(root?.files).toContain(`${chain}file0.md`);
+    expect(root?.filesTruncated).toBe(true);
+    expect(indexed.get(nestedSkill)).toEqual({ files: ["SKILL.md"], filesTruncated: true });
+    expect(elapsed).toBeLessThan(1000);
+  });
+
+  test("indexes a thousand skill folder chains 4,000 levels deep in bounded memory", () => {
+    // Symlinked skill files count toward the clone's 8 MiB of path text but not its skill cap,
+    // so one tree can end a thousand separate chains 4,000 folders deep with one each. A tree
+    // node per folder segment took over 1.5 GiB of memory here.
+    const chain = "a/".repeat(4000);
+    const boundaries: string[] = [];
+    for (let i = 0, characters = 0; ; i++) {
+      const path = `c${i}/${chain}SKILL.md`;
+      if (characters + path.length > 8 * 1024 * 1024) break;
+      boundaries.push(path);
+      characters += path.length;
+    }
+    const treePaths = ["SKILL.md", "README.md", `c0/${chain}notes.md`];
+
+    const before = process.memoryUsage().rss;
+    const indexed = indexSkillFolderFiles(["SKILL.md"], treePaths, true, boundaries);
+    const grown = process.memoryUsage().rss - before;
+
+    expect(boundaries.length).toBeGreaterThan(1000);
+    // The note sits in a symlinked skill's folder, so the root skill does not list it.
+    expect(indexed.get("SKILL.md")).toEqual({
+      files: ["README.md", "SKILL.md"],
+      filesTruncated: true,
+    });
+    expect(grown).toBeLessThan(256 * 1024 * 1024);
+  });
+
   test.each([
     {
       label: "comma-separated scalar",

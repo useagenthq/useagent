@@ -370,6 +370,65 @@ export interface SkillFolderFiles {
   filesTruncated: boolean;
 }
 
+interface SkillFolderGroup {
+  files: string[];
+  pathCount: number;
+  seenPaths: Set<string>;
+}
+
+/** A run of folder segments in the tree of skill folders; `group` is set where one ends. */
+interface SkillFolderNode {
+  /** The segments from the parent node down to this one, joined by "/". */
+  label: string;
+  /** Child nodes by the first segment of their label. */
+  children: Map<string, SkillFolderNode>;
+  group: SkillFolderGroup | null;
+}
+
+const SLASH = 0x2f;
+
+/** Add a skill folder to the tree, splitting a node where the folder leaves its label. */
+function addSkillFolder(root: SkillFolderNode, folder: string, group: SkillFolderGroup): void {
+  let node = root;
+  // `start` is where the part of the folder below `node` begins.
+  for (let start = 0; start < folder.length; ) {
+    const segmentEnd = folder.indexOf("/", start);
+    const segment = segmentEnd === -1 ? folder.slice(start) : folder.slice(start, segmentEnd);
+    const child = node.children.get(segment);
+    if (!child) {
+      node.children.set(segment, { label: folder.slice(start), children: new Map(), group });
+      return;
+    }
+    const shared = sharedSegmentsLength(child.label, folder, start);
+    if (shared < child.label.length) {
+      const rest = child.label.slice(shared + 1);
+      const restEnd = rest.indexOf("/");
+      const tail: SkillFolderNode = { label: rest, children: child.children, group: child.group };
+      child.label = child.label.slice(0, shared);
+      child.children = new Map([[restEnd === -1 ? rest : rest.slice(0, restEnd), tail]]);
+      child.group = null;
+    }
+    node = child;
+    start += shared + 1;
+  }
+  node.group = group;
+}
+
+/** How much of `label` the folder repeats from `start`, counted in whole segments. */
+function sharedSegmentsLength(label: string, folder: string, start: number): number {
+  let shared = 0;
+  for (let i = 0; ; i++) {
+    const labelEnded = i === label.length;
+    const folderEnded = start + i === folder.length;
+    const code = labelEnded ? SLASH : label.charCodeAt(i);
+    if (code !== (folderEnded ? SLASH : folder.charCodeAt(start + i))) return shared;
+    if (code === SLASH) {
+      if (labelEnded || folderEnded) return i;
+      shared = i;
+    }
+  }
+}
+
 /** Group a bounded repository tree by its nearest skill folder. Files
  * owned by a nested skill are excluded from every ancestor skill. */
 export function indexSkillFolderFiles(
@@ -378,31 +437,46 @@ export function indexSkillFolderFiles(
   treeTruncated: boolean,
   skillBoundaryPaths: readonly string[] = [],
 ): Map<string, SkillFolderFiles> {
-  const groups = new Map<
-    string,
-    { files: string[]; pathCount: number; seenPaths: Set<string> }
-  >();
+  const groups = new Map<string, SkillFolderGroup>();
+  // Skill folders as a tree whose nodes hold runs of folder segments, split only where two
+  // skill folders part, so it has at most two nodes per skill folder. A path's owner is the
+  // deepest skill folder met walking down its own folders, which is linear in the path text.
+  // Testing every ancestor prefix instead hashes each one, which held the event loop for
+  // seconds on a deeply nested tree; a node per segment took over a gigabyte of memory for a
+  // thousand deep folder chains.
+  const root: SkillFolderNode = { label: "", children: new Map(), group: null };
   const allSkillPaths = [
     ...new Set([...treePaths.filter(isSkillPath), ...skillBoundaryPaths, ...skillPaths]),
   ];
   for (const skillPath of allSkillPaths) {
     const separator = skillPath.lastIndexOf("/");
     const folder = separator === -1 ? "" : skillPath.slice(0, separator);
-    if (!groups.has(folder)) groups.set(folder, { files: [], pathCount: 0, seenPaths: new Set() });
+    if (groups.has(folder)) continue;
+    const group: SkillFolderGroup = { files: [], pathCount: 0, seenPaths: new Set() };
+    groups.set(folder, group);
+    addSkillFolder(root, folder, group);
   }
 
   const addPath = (path: string, force = false): void => {
-    let separator = path.lastIndexOf("/");
-    let folder = separator === -1 ? "" : path.slice(0, separator);
-    while (!groups.has(folder)) {
-      if (!folder) break;
-      separator = folder.lastIndexOf("/");
-      folder = separator === -1 ? "" : folder.slice(0, separator);
+    const folderEnd = path.lastIndexOf("/");
+    let node = root;
+    let group = root.group;
+    let prefixLength = 0;
+    for (let start = 0; start <= folderEnd; ) {
+      const child = node.children.get(path.slice(start, path.indexOf("/", start)));
+      if (!child) break;
+      // The child's whole label must be among the path's folders, ending at one of its "/".
+      const end = start + child.label.length;
+      if (path.charCodeAt(end) !== SLASH || !path.startsWith(child.label, start)) break;
+      node = child;
+      start = end + 1;
+      if (child.group) {
+        group = child.group;
+        prefixLength = start;
+      }
     }
-    const group = groups.get(folder);
     if (!group) return;
-    const prefix = folder ? `${folder}/` : "";
-    const relativePath = path.slice(prefix.length);
+    const relativePath = path.slice(prefixLength);
     const alreadySeen = group.seenPaths.has(relativePath);
     if (!alreadySeen) {
       group.seenPaths.add(relativePath);
