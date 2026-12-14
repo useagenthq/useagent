@@ -183,6 +183,14 @@ export function SessionDetailsRail({
             No outside domains found in tool calls
           </p>
         )}
+        {outbound.partlyRead && (
+          <p
+            data-testid="details-network-partly-read"
+            className="text-caption-1-regular text-text-tertiary"
+          >
+            Some very long tool calls were read only in part.
+          </p>
+        )}
       </Section>
     </div>
   );

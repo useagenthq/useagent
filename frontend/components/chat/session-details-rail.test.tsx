@@ -190,4 +190,35 @@ describe("SessionDetailsRail", () => {
     expect(html).toContain(">host-50.example.com<");
     expect(html).not.toContain(">host-51.example.com<");
   });
+
+  test("says when a long tool call was read only in part", () => {
+    const longCall = step("long", {
+      tool: "bash",
+      input: { command: `curl https://early.example.com/path\necho ${"x".repeat(70_000)}` },
+    });
+    const html = renderToStaticMarkup(
+      <SessionDetailsRail root={run()} newest={run()} turns={[turn({ steps: [longCall] })]} />,
+    );
+
+    expect(html).toContain('data-testid="details-network-partly-read"');
+    expect(html).toContain("Some very long tool calls were read only in part.");
+    expect(html).toContain(">early.example.com<");
+  });
+
+  test("says nothing about partial reading when every call was read whole", () => {
+    const html = renderToStaticMarkup(
+      <SessionDetailsRail
+        root={run()}
+        newest={run()}
+        turns={[
+          turn({
+            steps: [
+              step("short", { tool: "bash", input: { command: "curl https://a.example.com/" } }),
+            ],
+          }),
+        ]}
+      />,
+    );
+    expect(html).not.toContain("details-network-partly-read");
+  });
 });

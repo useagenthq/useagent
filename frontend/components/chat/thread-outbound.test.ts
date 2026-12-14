@@ -1,5 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test";
-import { threadOutbound } from "./thread-outbound";
+import { MAX_COMMAND_READ_CHARS, threadOutbound } from "./thread-outbound";
 import type { ApiStep } from "./types";
 
 function step(id: string, code: Record<string, unknown> | null, codeJson?: string): ApiStep {
@@ -1853,18 +1853,21 @@ describe("threadOutbound", () => {
   });
 
   test("reads long hostile command text in linear time", () => {
-    // Quadratic reading of the first word takes about 20 s here, past the test
-    // timeout; linear reading takes milliseconds.
+    // Quadratic reading of the first word took about 20 s on this text, past the
+    // test timeout. It is now also longer than the read limit, so only its start
+    // is read and the result says so.
     const command = `curl ${"https://a".repeat(60_000)} https://${"a.".repeat(100_000)}<redacted> https://[${"0:".repeat(100_000)}`;
     expect(collect([step("hostile", { tool: "bash", input: { command } })])).toEqual({
       hosts: [],
       truncated: false,
+      partlyRead: true,
     });
   });
 
   test("reads deeply nested substitutions and heredocs in linear time", () => {
     // Reading each nested level again doubled the work per level: 20 levels
-    // took 4 s. Text nested past the reading bound is left unread instead.
+    // took 4 s. Text nested past the reading bound is left unread instead, and
+    // the two deep commands are also longer than the read limit.
     const substitutions = (depth: number, host: string) =>
       `${'x "$(a '.repeat(depth)}curl https://${host}/path${')"'.repeat(depth)}`;
     const heredocs = (depth: number, host: string) => {
@@ -1890,23 +1893,27 @@ describe("threadOutbound", () => {
     ).toEqual({
       hosts: [{ host: "shallow.example.com", count: 2 }],
       truncated: false,
+      partlyRead: true,
     });
   });
 
   test("reads heredoc bodies holding unclosed substitutions in linear time", () => {
     // Each unclosed $( was searched for its ) to the end of the whole text, not
-    // of its body: 8,000 bodies took 4 s, so 20,000 passed the test timeout.
+    // of its body: 8,000 bodies took 4 s, so 20,000 passed the test timeout. The
+    // text is now also longer than the read limit, so only its start is read.
     const command = `curl https://api.example.com/path\n${"cat <<E\n$( curl\nE\n".repeat(20_000)}`;
 
     expect(collect([step("unclosed", { tool: "bash", input: { command } })])).toEqual({
       hosts: [{ host: "api.example.com", count: 1 }],
       truncated: false,
+      partlyRead: true,
     });
   });
 
   test("reads a word of many expansions in linear time", () => {
     // Each ${...} copied the substitutions the word held so far: 130,000 pairs
-    // (1 MB) took about 14 s, past the test timeout.
+    // (1 MB) took about 14 s, past the test timeout. The text is now also longer
+    // than the read limit, so only its start is read.
     // biome-ignore lint/suspicious/noTemplateCurlyInString: a shell parameter expansion under test
     const expansions = "$(b)${c}".repeat(130_000);
     const command = `curl https://api.example.com/path\necho ${expansions}`;
@@ -1914,6 +1921,7 @@ describe("threadOutbound", () => {
     expect(collect([step("expansions", { tool: "bash", input: { command } })])).toEqual({
       hosts: [{ host: "api.example.com", count: 1 }],
       truncated: false,
+      partlyRead: true,
     });
   });
 
@@ -2289,5 +2297,47 @@ describe("threadOutbound", () => {
       hosts: [{ host: "after.example.com", count: 1 }],
       truncated: false,
     });
+  });
+});
+
+describe("threadOutbound on commands longer than the read limit", () => {
+  const bash = (id: string, command: string) => step(id, { tool: "bash", input: { command } });
+
+  test("lists a URL before the limit and says the call was read only in part", () => {
+    const command = `curl https://early.example.com/path\necho ${"x".repeat(MAX_COMMAND_READ_CHARS)}`;
+    expect(collect([bash("long-early", command)])).toEqual({
+      hosts: [{ host: "early.example.com", count: 1 }],
+      truncated: false,
+      partlyRead: true,
+    });
+  });
+
+  test("does not list a URL after the limit", () => {
+    const command = `echo ${"x".repeat(MAX_COMMAND_READ_CHARS)}\ncurl https://late.example.com/path`;
+    expect(collect([bash("long-late", command)])).toEqual({
+      hosts: [],
+      truncated: false,
+      partlyRead: true,
+    });
+  });
+
+  test("does not list a URL whose host the limit cuts", () => {
+    const head = "echo \ncurl https://cut.exa";
+    const command = `echo ${"x".repeat(MAX_COMMAND_READ_CHARS - head.length)}\ncurl https://cut.example.com/path`;
+    expect(command.slice(0, MAX_COMMAND_READ_CHARS).endsWith("https://cut.exa")).toBe(true);
+    expect(collect([bash("long-cut", command)])).toEqual({
+      hosts: [],
+      truncated: false,
+      partlyRead: true,
+    });
+  });
+
+  test("reads an 8 MB nested command without stalling the page", () => {
+    const depth = 2_666_666;
+    const command = `echo ${"$(".repeat(depth)}curl https://api.example.com/path${")".repeat(depth)}`;
+    const started = performance.now();
+    const result = collect([bash("long-nested", command)]);
+    expect(performance.now() - started).toBeLessThan(1000);
+    expect(result.partlyRead).toBe(true);
   });
 });

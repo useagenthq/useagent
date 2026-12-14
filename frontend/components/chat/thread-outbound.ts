@@ -40,6 +40,8 @@ export interface ThreadOutbound {
   readonly hosts: readonly OutboundHost[];
   /** More distinct hosts were named than the returned list can show. */
   readonly truncated: boolean;
+  /** Present when a tool call was longer than MAX_COMMAND_READ_CHARS, so only its start was read. */
+  readonly partlyRead?: true;
 }
 
 /** What the outbound summary needs of a turn; the conversation's Turn satisfies it. */
@@ -48,6 +50,12 @@ export interface OutboundTurn {
 }
 
 export const MAX_THREAD_OUTBOUND_HOSTS = 50;
+
+/** How much of one tool call's command the URL reader reads. The reader is linear but runs
+ *  on the render thread at about 0.6 s per MB of nested input, so an 8 MB command froze the
+ *  page for 5 s. A command that names a URL is far shorter than this in practice; a longer
+ *  one is read up to here, and the rail says that some calls were read only in part. */
+export const MAX_COMMAND_READ_CHARS = 64 * 1024;
 
 const URL_TOOLS = new Set(["webfetch", "web_fetch", "fetch", "websearch", "web_search"]);
 const NETWORK_COMMAND_RE =
@@ -328,14 +336,21 @@ function commandText(command: string, raw: unknown): string {
     .join(" ");
 }
 
+interface CommandUrls {
+  readonly urls: readonly string[];
+  readonly partlyRead: boolean;
+}
+
 function commandUrls(
   step: ApiStep,
   code: Record<string, unknown> | null,
   input: Record<string, unknown> | null,
-): string[] {
+): CommandUrls {
   const command = summarizeToolStep(step).command;
-  if (!command) return [];
-  const text = commandText(command, input?.command ?? code?.command).replace(
+  if (!command) return { urls: [], partlyRead: false };
+  const full = commandText(command, input?.command ?? code?.command);
+  const partlyRead = full.length > MAX_COMMAND_READ_CHARS;
+  const text = (partlyRead ? full.slice(0, MAX_COMMAND_READ_CHARS) : full).replace(
     CONTINUATION_RE,
     CONTINUATION_MARK,
   );
@@ -354,6 +369,8 @@ function commandUrls(
       URL_TOKEN_RE.lastIndex = start;
       const token = URL_TOKEN_RE.exec(text)?.[0] ?? "";
       tokenEnd = start + token.length;
+      // A URL running into the cut end may have lost its tail, so it is not read.
+      if (partlyRead && tokenEnd >= text.length) continue;
       const before = text.charAt(start - 1);
       if (before === CONTINUATION_MARK || !PLAIN_TOKEN_RE.test(token)) continue;
       const { open, linePaired } = quoteStateAt(start);
@@ -367,29 +384,37 @@ function commandUrls(
       if (argumentStarts.has(start)) urls.push(`https://${authority}`);
     }
   }
-  return urls;
+  return { urls, partlyRead };
 }
 
 interface CachedStepHosts {
   readonly codeJson: string | null;
   readonly hosts: ReadonlySet<string>;
+  /** The step's command was longer than MAX_COMMAND_READ_CHARS, so only its start was read. */
+  readonly partlyRead: boolean;
+}
+
+interface TurnHosts {
+  readonly counts: ReadonlyMap<string, number>;
+  readonly partlyRead: boolean;
 }
 
 const stepHostCache = new WeakMap<ApiStep, CachedStepHosts>();
-const turnHostCountCache = new WeakMap<readonly ApiStep[], ReadonlyMap<string, number>>();
+const turnHostsCache = new WeakMap<readonly ApiStep[], TurnHosts>();
 
 interface ThreadOutboundMemo {
   readonly turns: readonly OutboundTurn[];
   readonly stepArrays: readonly (readonly ApiStep[])[];
   readonly prefixCounts: ReadonlyMap<string, number>;
+  readonly prefixPartlyRead: boolean;
   readonly result: ThreadOutbound;
 }
 
 let threadOutboundMemo: ThreadOutboundMemo | null = null;
 
-function stepHosts(step: ApiStep): ReadonlySet<string> {
+function stepHosts(step: ApiStep): CachedStepHosts {
   const cached = stepHostCache.get(step);
-  if (cached?.codeJson === step.code_json) return cached.hosts;
+  if (cached?.codeJson === step.code_json) return cached;
 
   const code = asRecord(parseStepCode(step));
   const input = asRecord(code?.input);
@@ -399,38 +424,60 @@ function stepHosts(step: ApiStep): ReadonlySet<string> {
     const host = outsideHostname(direct);
     if (host) hosts.add(host);
   }
-  for (const value of commandUrls(step, code, input)) {
+  const read = commandUrls(step, code, input);
+  for (const value of read.urls) {
     const host = outsideHostname(value);
     if (host) hosts.add(host);
   }
-  stepHostCache.set(step, { codeJson: step.code_json, hosts });
-  return hosts;
+  const entry = { codeJson: step.code_json, hosts, partlyRead: read.partlyRead };
+  stepHostCache.set(step, entry);
+  return entry;
 }
 
-function turnHostCounts(steps: readonly ApiStep[]): ReadonlyMap<string, number> {
-  const cached = turnHostCountCache.get(steps);
+function turnHosts(steps: readonly ApiStep[]): TurnHosts {
+  const cached = turnHostsCache.get(steps);
   if (cached) return cached;
 
   const counts = new Map<string, number>();
+  let partlyRead = false;
   for (const step of steps) {
-    for (const host of stepHosts(step)) counts.set(host, (counts.get(host) ?? 0) + 1);
+    const read = stepHosts(step);
+    for (const host of read.hosts) counts.set(host, (counts.get(host) ?? 0) + 1);
+    partlyRead ||= read.partlyRead;
   }
-  turnHostCountCache.set(steps, counts);
-  return counts;
+  const entry = { counts, partlyRead };
+  turnHostsCache.set(steps, entry);
+  return entry;
 }
 
 function addCounts(target: Map<string, number>, source: ReadonlyMap<string, number>): void {
   for (const [host, count] of source) target.set(host, (target.get(host) ?? 0) + count);
 }
 
-function sortedResult(counts: ReadonlyMap<string, number>): ThreadOutbound {
+function sortedResult(counts: ReadonlyMap<string, number>, partlyRead: boolean): ThreadOutbound {
   const all = [...counts.entries()]
     .map(([host, count]) => ({ host, count }))
     .sort((a, b) => b.count - a.count || (a.host < b.host ? -1 : a.host > b.host ? 1 : 0));
   return {
     hosts: all.slice(0, MAX_THREAD_OUTBOUND_HOSTS),
     truncated: all.length > MAX_THREAD_OUTBOUND_HOSTS,
+    ...(partlyRead ? { partlyRead: true as const } : {}),
   };
+}
+
+function withLastTurn(
+  prefixCounts: ReadonlyMap<string, number>,
+  prefixPartlyRead: boolean,
+  last: readonly ApiStep[] | undefined,
+): ThreadOutbound {
+  const counts = new Map(prefixCounts);
+  let partlyRead = prefixPartlyRead;
+  if (last) {
+    const read = turnHosts(last);
+    addCounts(counts, read.counts);
+    partlyRead ||= read.partlyRead;
+  }
+  return sortedResult(counts, partlyRead);
 }
 
 function canExtendMemo(stepArrays: readonly (readonly ApiStep[])[]): boolean {
@@ -460,38 +507,43 @@ export function threadOutbound(turns: readonly OutboundTurn[]): ThreadOutbound {
     return previous.result;
   }
   let prefixCounts: ReadonlyMap<string, number>;
-  let result: ThreadOutbound;
+  let prefixPartlyRead: boolean;
 
   if (canExtendMemo(stepArrays)) {
     const previous = threadOutboundMemo as ThreadOutboundMemo;
     if (stepArrays.length === previous.stepArrays.length) {
       prefixCounts = previous.prefixCounts;
+      prefixPartlyRead = previous.prefixPartlyRead;
     } else {
       const nextPrefix = new Map(previous.prefixCounts);
+      let nextPartlyRead = previous.prefixPartlyRead;
       const previousLast = previous.stepArrays.at(-1);
-      if (previousLast) addCounts(nextPrefix, turnHostCounts(previousLast));
+      if (previousLast) {
+        const read = turnHosts(previousLast);
+        addCounts(nextPrefix, read.counts);
+        nextPartlyRead ||= read.partlyRead;
+      }
       for (let index = previous.stepArrays.length; index < stepArrays.length - 1; index += 1) {
-        addCounts(nextPrefix, turnHostCounts(stepArrays[index]));
+        const read = turnHosts(stepArrays[index]);
+        addCounts(nextPrefix, read.counts);
+        nextPartlyRead ||= read.partlyRead;
       }
       prefixCounts = nextPrefix;
+      prefixPartlyRead = nextPartlyRead;
     }
-
-    const counts = new Map(prefixCounts);
-    const last = stepArrays.at(-1);
-    if (last) addCounts(counts, turnHostCounts(last));
-    result = sortedResult(counts);
   } else {
     const nextPrefix = new Map<string, number>();
+    let nextPartlyRead = false;
     for (let index = 0; index < stepArrays.length - 1; index += 1) {
-      addCounts(nextPrefix, turnHostCounts(stepArrays[index]));
+      const read = turnHosts(stepArrays[index]);
+      addCounts(nextPrefix, read.counts);
+      nextPartlyRead ||= read.partlyRead;
     }
     prefixCounts = nextPrefix;
-    const counts = new Map(prefixCounts);
-    const last = stepArrays.at(-1);
-    if (last) addCounts(counts, turnHostCounts(last));
-    result = sortedResult(counts);
+    prefixPartlyRead = nextPartlyRead;
   }
 
-  threadOutboundMemo = { turns, stepArrays, prefixCounts, result };
+  const result = withLastTurn(prefixCounts, prefixPartlyRead, stepArrays.at(-1));
+  threadOutboundMemo = { turns, stepArrays, prefixCounts, prefixPartlyRead, result };
   return result;
 }
