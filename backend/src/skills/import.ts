@@ -376,10 +376,57 @@ interface SkillFolderGroup {
   seenPaths: Set<string>;
 }
 
-/** One folder segment of a skill folder path; `group` is set where a skill folder ends. */
+/** A run of folder segments in the tree of skill folders; `group` is set where one ends. */
 interface SkillFolderNode {
+  /** The segments from the parent node down to this one, joined by "/". */
+  label: string;
+  /** Child nodes by the first segment of their label. */
   children: Map<string, SkillFolderNode>;
   group: SkillFolderGroup | null;
+}
+
+const SLASH = 0x2f;
+
+/** Add a skill folder to the tree, splitting a node where the folder leaves its label. */
+function addSkillFolder(root: SkillFolderNode, folder: string, group: SkillFolderGroup): void {
+  let node = root;
+  // `start` is where the part of the folder below `node` begins.
+  for (let start = 0; start < folder.length; ) {
+    const segmentEnd = folder.indexOf("/", start);
+    const segment = segmentEnd === -1 ? folder.slice(start) : folder.slice(start, segmentEnd);
+    const child = node.children.get(segment);
+    if (!child) {
+      node.children.set(segment, { label: folder.slice(start), children: new Map(), group });
+      return;
+    }
+    const shared = sharedSegmentsLength(child.label, folder, start);
+    if (shared < child.label.length) {
+      const rest = child.label.slice(shared + 1);
+      const restEnd = rest.indexOf("/");
+      const tail: SkillFolderNode = { label: rest, children: child.children, group: child.group };
+      child.label = child.label.slice(0, shared);
+      child.children = new Map([[restEnd === -1 ? rest : rest.slice(0, restEnd), tail]]);
+      child.group = null;
+    }
+    node = child;
+    start += shared + 1;
+  }
+  node.group = group;
+}
+
+/** How much of `label` the folder repeats from `start`, counted in whole segments. */
+function sharedSegmentsLength(label: string, folder: string, start: number): number {
+  let shared = 0;
+  for (let i = 0; ; i++) {
+    const labelEnded = i === label.length;
+    const folderEnded = start + i === folder.length;
+    const code = labelEnded ? SLASH : label.charCodeAt(i);
+    if (code !== (folderEnded ? SLASH : folder.charCodeAt(start + i))) return shared;
+    if (code === SLASH) {
+      if (labelEnded || folderEnded) return i;
+      shared = i;
+    }
+  }
 }
 
 /** Group a bounded repository tree by its nearest skill folder. Files
@@ -391,11 +438,13 @@ export function indexSkillFolderFiles(
   skillBoundaryPaths: readonly string[] = [],
 ): Map<string, SkillFolderFiles> {
   const groups = new Map<string, SkillFolderGroup>();
-  // Skill folders as a tree of path segments. A path's owner is the deepest skill folder met
-  // walking down its own folders, so the work is linear in the path text; testing every
-  // ancestor prefix instead hashes each one, which held the event loop for seconds on a
-  // deeply nested tree.
-  const root: SkillFolderNode = { children: new Map(), group: null };
+  // Skill folders as a tree whose nodes hold runs of folder segments, split only where two
+  // skill folders part, so it has at most two nodes per skill folder. A path's owner is the
+  // deepest skill folder met walking down its own folders, which is linear in the path text.
+  // Testing every ancestor prefix instead hashes each one, which held the event loop for
+  // seconds on a deeply nested tree; a node per segment took over a gigabyte of memory for a
+  // thousand deep folder chains.
+  const root: SkillFolderNode = { label: "", children: new Map(), group: null };
   const allSkillPaths = [
     ...new Set([...treePaths.filter(isSkillPath), ...skillBoundaryPaths, ...skillPaths]),
   ];
@@ -405,16 +454,7 @@ export function indexSkillFolderFiles(
     if (groups.has(folder)) continue;
     const group: SkillFolderGroup = { files: [], pathCount: 0, seenPaths: new Set() };
     groups.set(folder, group);
-    let node = root;
-    for (const segment of folder ? folder.split("/") : []) {
-      let child = node.children.get(segment);
-      if (!child) {
-        child = { children: new Map(), group: null };
-        node.children.set(segment, child);
-      }
-      node = child;
-    }
-    node.group = group;
+    addSkillFolder(root, folder, group);
   }
 
   const addPath = (path: string, force = false): void => {
@@ -423,15 +463,17 @@ export function indexSkillFolderFiles(
     let group = root.group;
     let prefixLength = 0;
     for (let start = 0; start <= folderEnd; ) {
-      const next = path.indexOf("/", start);
-      const child = node.children.get(path.slice(start, next));
+      const child = node.children.get(path.slice(start, path.indexOf("/", start)));
       if (!child) break;
+      // The child's whole label must be among the path's folders, ending at one of its "/".
+      const end = start + child.label.length;
+      if (path.charCodeAt(end) !== SLASH || !path.startsWith(child.label, start)) break;
       node = child;
+      start = end + 1;
       if (child.group) {
         group = child.group;
-        prefixLength = next + 1;
+        prefixLength = start;
       }
-      start = next + 1;
     }
     if (!group) return;
     const relativePath = path.slice(prefixLength);

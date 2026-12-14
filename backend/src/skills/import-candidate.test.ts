@@ -222,6 +222,33 @@ describe("buildSkillCandidate", () => {
     expect(elapsed).toBeLessThan(1000);
   });
 
+  test("indexes a thousand skill folder chains 4,000 levels deep in bounded memory", () => {
+    // Symlinked skill files count toward the clone's 8 MiB of path text but not its skill cap,
+    // so one tree can end a thousand separate chains 4,000 folders deep with one each. A tree
+    // node per folder segment took over 1.5 GiB of memory here.
+    const chain = "a/".repeat(4000);
+    const boundaries: string[] = [];
+    for (let i = 0, characters = 0; ; i++) {
+      const path = `c${i}/${chain}SKILL.md`;
+      if (characters + path.length > 8 * 1024 * 1024) break;
+      boundaries.push(path);
+      characters += path.length;
+    }
+    const treePaths = ["SKILL.md", "README.md", `c0/${chain}notes.md`];
+
+    const before = process.memoryUsage().rss;
+    const indexed = indexSkillFolderFiles(["SKILL.md"], treePaths, true, boundaries);
+    const grown = process.memoryUsage().rss - before;
+
+    expect(boundaries.length).toBeGreaterThan(1000);
+    // The note sits in a symlinked skill's folder, so the root skill does not list it.
+    expect(indexed.get("SKILL.md")).toEqual({
+      files: ["README.md", "SKILL.md"],
+      filesTruncated: true,
+    });
+    expect(grown).toBeLessThan(256 * 1024 * 1024);
+  });
+
   test.each([
     {
       label: "comma-separated scalar",
