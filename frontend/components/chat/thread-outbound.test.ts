@@ -1904,6 +1904,19 @@ describe("threadOutbound", () => {
     });
   });
 
+  test("reads a word of many expansions in linear time", () => {
+    // Each ${...} copied the substitutions the word held so far: 130,000 pairs
+    // (1 MB) took about 14 s, past the test timeout.
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: a shell parameter expansion under test
+    const expansions = "$(b)${c}".repeat(130_000);
+    const command = `curl https://api.example.com/path\necho ${expansions}`;
+
+    expect(collect([step("expansions", { tool: "bash", input: { command } })])).toEqual({
+      hosts: [{ host: "api.example.com", count: 1 }],
+      truncated: false,
+    });
+  });
+
   test("counts a host once per call and across separate calls", () => {
     expect(
       collect([

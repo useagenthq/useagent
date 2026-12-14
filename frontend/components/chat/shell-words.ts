@@ -329,7 +329,7 @@ export function readShell(text: string, offsetOf: (index: number) => number): Sh
   // command substitutions in it.
   const takeParameterExpansion = (from: number, quoted: boolean): number => {
     const close = expansionEnd(text, from + 2, "}");
-    substitutions = substitutions.concat(nestedSubstitutions(text, from + 2, close, quoted));
+    for (const span of nestedSubstitutions(text, from + 2, close, quoted)) substitutions.push(span);
     return takeThrough(from, close);
   };
   // Double-quoted text from `from`, after the opening quote; returns the index
