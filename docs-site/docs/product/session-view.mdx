@@ -99,22 +99,22 @@ an HTTP client call such as `fetch` or `requests.get` in code that `node -e`,
 `python -c` or another interpreter runs. That URL also has to sit in a part of
 the command, split at newlines, `;`, `&` and `|` even inside quotes, that names
 a network command. Option values it recognizes, such as credentials, headers,
-cookies, and request bodies, are skipped. It counts each tool call once per domain,
-even when that call names the same domain more than once, and keeps only
+cookies, and request bodies, are skipped. It counts each tool call once per
+domain, even when that call names the same domain more than once, and keeps only
 lowercased hostnames and counts, never URL paths, queries, or request bodies. A
 network command that is only mentioned, for example
-`echo curl https://example.com`, can still appear. Text inside a command is read
-as commands only where a program runs it: what `bash -c`, `ssh` or `eval` is
-given, a heredoc fed to `bash` or `python`, and output piped into one. A heredoc
-that `cat` or `tee` writes into a script file, one whose name ends in an
-extension such as `.sh` or `.py` or that starts with a `#!` line, is read as
-that script. A heredoc that `cat` prints or writes into another file, a script's
-arguments, and a network command's own heredoc, its request body, are data and
-are not read. A URL that no network command is given, such as one held in a
-variable or written in a shell comment, is not seen. Requests made without a URL
-in the tool call do not appear. These rules cover common shell, PowerShell, and
-client-call forms, not every one: an unusual form, such as an option the reader
-does not know, can add a domain the call did not fetch or leave one out. The list covers only the turns currently loaded
+`echo curl https://example.com`, can still appear. It also reads text that a
+program runs as commands, for example what `bash -c`, `ssh` or `eval` is given, a
+heredoc fed to `bash` or `python`, output piped into `bash`, and a heredoc that
+`cat > run.sh` writes. A heredoc that `cat` prints or writes into a file such as
+`notes.txt`, a curl or wget request body, and a heredoc that curl or wget reads
+as its body are treated as data. In `url=https://example.com; curl "$url"` the
+URL is not read, because the reader does not follow variables, and a URL in a
+shell comment such as `# see https://example.com` is not read either. Requests
+made without a URL in the tool call do not appear. These rules cover common
+shell, PowerShell, and client-call forms, not every one: an unusual form, such
+as an option the reader does not know, can add a domain the call did not fetch
+or leave one out. The list covers only the turns currently loaded
 on long threads. Local, private, shared, reserved, and single-label hosts are
 left out. IP literals are classified by the IANA special-purpose registries'
 globally reachable column. Addresses marked as not globally reachable, IPv4
