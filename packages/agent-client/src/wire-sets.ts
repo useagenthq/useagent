@@ -60,6 +60,14 @@ export const ENGINE_IDS = [
   "claude-sdk",
 ] as const;
 export type EngineId = (typeof ENGINE_IDS)[number];
+/** An engine id as a client reads it from the wire: one of ENGINE_IDS, or one
+ *  a newer backend added that this client does not know yet. */
+export type WireEngineId = EngineId | (string & {});
+const ENGINE_ID_SET: ReadonlySet<string> = new Set(ENGINE_IDS);
+/** Whether this client knows the engine a run names. */
+export function isEngineId(id: string): id is EngineId {
+  return ENGINE_ID_SET.has(id);
+}
 
 /** Execution-graph statuses a native child summary can carry (mirrors the
  *  backend `agent_executions.status` enum). */

@@ -8,7 +8,7 @@ import {
   RiToolsLine,
 } from "@remixicon/react";
 import { AnimatePresence, MotionConfig, motion } from "motion/react";
-import type { RunResourceSelection } from "@useagent/agent-client/wire";
+import { isEngineId, type RunResourceSelection } from "@useagent/agent-client/wire";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { type Agent, AgentChip, ChooseAgentPopover } from "@/components/chat/agent-command";
 import type { CommandCatalogState } from "@/components/chat/canonical-timeline";
@@ -30,7 +30,7 @@ import {
   SlashCommandPopover,
   slashInsertText,
 } from "@/components/chat/slash-command";
-import type { EngineId, MemoryScope, PermissionMode } from "@/components/chat/types";
+import type { MemoryScope, PermissionMode, WireEngineId } from "@/components/chat/types";
 import { Loader } from "@/components/prompt-kit/loader";
 import { PromptInput, PromptInputTextarea } from "@/components/prompt-kit/prompt-input";
 import { BackgroundStatusPill } from "@/components/session-ui/background-status-pill";
@@ -54,7 +54,7 @@ type Variant = "hero" | "compact";
  */
 export type ComposerSubmit = (
   prompt: string,
-  engine: EngineId,
+  engine: WireEngineId,
   model: string,
   idempotencyKey: string,
   memoryScope: MemoryScope,
@@ -77,8 +77,8 @@ export type ComposerProps = {
   /** Opening words of the computed placeholder ("Reply to Agent"); ignored when
    *  `placeholder` is explicit. */
   placeholderLead?: string;
-  engine?: EngineId;
-  defaultEngine?: EngineId;
+  engine?: WireEngineId;
+  defaultEngine?: WireEngineId;
   pending?: boolean;
   /** Disable prompt submission while a structured multi-question request must
    * be completed in its card. Unlike `pending`, this is not a loading state. */
@@ -255,7 +255,7 @@ export function Composer({
   // a thread is pinned to one engine - and the no-sandbox Chat surface). Engine
   // SELECTION for a new task lives in NewTaskComposer. Kept as state so `engineProp`
   // can still override it without changing the call sites.
-  const [engineState] = useState<EngineId>(defaultEngine);
+  const [engineState] = useState<WireEngineId>(defaultEngine);
   const [model, setModel] = useState(defaultModel);
   const [reasoningEffort, setReasoningEffort] = useState<string | null>(defaultReasoningEffort);
   const [modelAvailable, setModelAvailable] = useState(true);
@@ -721,8 +721,8 @@ export function Composer({
                 !hero && "col-start-3 row-start-2",
               )}
             >
-              {/* One engine now — the meaningful per-message choice is the MODEL. */}
-              {enableModelPicker && (
+              {/* One engine now: the per-message choice is the MODEL, and an engine this client does not know has none. */}
+              {enableModelPicker && isEngineId(engine) && (
                 <CatalogModelPicker
                   engine={engine}
                   model={model}

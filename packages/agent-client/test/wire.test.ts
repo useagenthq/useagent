@@ -167,6 +167,17 @@ describe("run/step wire boundary decoders", () => {
     expect(decodeApiRunSummary({ ...summary, latest_cancelled: "no" })).toBeNull();
   });
 
+  test("keeps a run on an engine this client does not know, with the id as sent", () => {
+    // A newer backend adds engines before a tab opened earlier reloads.
+    const engine = "engine-from-a-newer-backend";
+    expect(decodeApiRun({ ...run, engine })?.engine).toBe(engine);
+    expect(decodeApiRunSummary({ ...summary, engine })?.engine).toBe(engine);
+    for (const malformed of ["", 7, null, undefined]) {
+      expect(decodeApiRun({ ...run, engine: malformed })).toBeNull();
+      expect(decodeApiRunSummary({ ...summary, engine: malformed })).toBeNull();
+    }
+  });
+
   test("rejects unknown statuses and step kinds instead of typing them", () => {
     expect(decodeApiRun({ ...run, status: "done" })).toBeNull();
     expect(decodeApiRunSummary({ ...summary, status: "done" })).toBeNull();

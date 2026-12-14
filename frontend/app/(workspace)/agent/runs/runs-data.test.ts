@@ -127,6 +127,13 @@ describe("fetchSidebarRuns", () => {
     expect(await fetchSidebarRuns()).toEqual([summary("run-2")]);
   });
 
+  test("keeps a thread on an engine this client does not know", async () => {
+    const newer = { ...summary("run-1"), engine: "engine-from-a-newer-backend" };
+    spyOn(backend, "backendFetch").mockResolvedValue(new Response(JSON.stringify({ runs: [newer] })));
+
+    expect(await fetchSidebarRuns()).toEqual([newer]);
+  });
+
   test("keeps legacy summary rows that omit the latest projection", async () => {
     const {
       latest_run_id: _latestRunId,

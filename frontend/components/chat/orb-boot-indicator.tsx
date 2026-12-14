@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import type { OrbState } from "@/components/base/thinking-orb";
 import { OrbPill } from "@/components/chat/orb-pill";
-import { engineLabel, stalledStageElapsed, type EngineId, type RunStatus } from "@/components/chat/types";
+import { engineLabel, stalledStageElapsed, type RunStatus, type WireEngineId } from "@/components/chat/types";
 
 /**
  * Boot-phase indicator for the session view. Shown only while a run is queued or
@@ -19,7 +19,7 @@ export function OrbBootIndicator({
   engine,
   status,
 }: {
-  engine: EngineId;
+  engine: WireEngineId;
   status: RunStatus;
 }) {
   const provisioning = engine === "daytona";
@@ -42,7 +42,7 @@ export function OrbBootIndicator({
   );
 }
 
-export function bootIndicatorLabel(engine: EngineId, status: RunStatus): string {
+export function bootIndicatorLabel(engine: WireEngineId, status: RunStatus): string {
   if (status === "queued") return "Queued";
   return engine === "daytona" ? "Starting the computer" : `Booting ${engineLabel(engine)}`;
 }

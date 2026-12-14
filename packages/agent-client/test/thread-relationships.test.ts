@@ -99,11 +99,17 @@ describe("thread relationship wire contract", () => {
     ).toBeNull();
   });
 
+  test("keeps a child on an engine this client does not know, with the id as sent", () => {
+    const engine = "engine-from-a-newer-backend";
+    expect(decodeThreadRelationship({ ...relationship, engine })?.engine).toBe(engine);
+  });
+
   test("rejects malformed identity, enums, and missing derived status", () => {
     expect(decodeThreadRelationship({ ...relationship, thread_id: "" })).toBeNull();
     expect(decodeThreadRelationship({ ...relationship, kind: "native" })).toBeNull();
     expect(decodeThreadRelationship({ ...relationship, status: "idle" })).toBeNull();
-    expect(decodeThreadRelationship({ ...relationship, engine: "unknown" })).toBeNull();
+    expect(decodeThreadRelationship({ ...relationship, engine: "" })).toBeNull();
+    expect(decodeThreadRelationship({ ...relationship, engine: 7 })).toBeNull();
     expect(decodeThreadRelationship({ ...relationship, latest_run_id: null })).toBeNull();
     expect(decodeThreadRelationship({ ...relationship, latest_duration_ms: -1 })).toBeNull();
   });

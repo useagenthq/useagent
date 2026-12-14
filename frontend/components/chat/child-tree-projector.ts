@@ -1,4 +1,4 @@
-import type { EngineId } from "./types";
+import type { WireEngineId } from "./types";
 import type { MergedChildFidelity } from "./canonical-children";
 import type { CanonicalEventLike } from "./canonical-timeline";
 import type {
@@ -68,7 +68,7 @@ export interface ProjectChildTreeInput {
   readonly canonicalEvents?: readonly CanonicalEventLike[];
   readonly runLive: boolean;
   /** The engine of the run whose native children these are; a native child runs under its parent's engine. */
-  readonly engine?: EngineId | null;
+  readonly engine?: WireEngineId | null;
 }
 
 const ACTIVE = new Set<ChildStatus>(["pending", "running", "waiting"]);

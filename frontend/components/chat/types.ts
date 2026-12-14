@@ -15,11 +15,12 @@ import {
   type RunStatus,
   type RunUpload,
   type StepKind,
+  type WireEngineId,
 } from "@useagent/agent-client/wire";
 import { stripForkWrapper } from "./fork-prompt";
 import { providerDisplayName } from "./provider-display";
 
-export type { ApiRun, ApiStep, EngineId, MemoryScope, PermissionMode, RunStatus, RunUpload, StepKind };
+export type { ApiRun, ApiStep, EngineId, MemoryScope, PermissionMode, RunStatus, RunUpload, StepKind, WireEngineId };
 
 /** `GET /api/runs/:id?thread=1` → the whole conversation, oldest → newest. */
 export interface ThreadResponse {
