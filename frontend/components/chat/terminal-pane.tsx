@@ -7,7 +7,7 @@ import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { cx as cn } from "@/utils/cx";
 import { InteractiveTerminal } from "@/components/chat/interactive-terminal";
 import { compressTerminalLog } from "@/components/chat/terminal-log-model";
-import { type ApiStep, type EngineId, engineLabel } from "@/components/chat/types";
+import { type ApiStep, engineLabel, type WireEngineId } from "@/components/chat/types";
 
 /**
  * The bottom pane of the session's editor|terminal split: a cursor-style dark
@@ -32,7 +32,7 @@ export const TerminalPane = memo(function TerminalPane({
 }: {
   steps: ApiStep[];
   live: boolean;
-  engine: EngineId;
+  engine: WireEngineId;
   /** Any run in the conversation — the shell attaches to the THREAD's sandbox. */
   runId?: string;
   /** The conversation the shell belongs to: a new one starts a new shell. */

@@ -1,5 +1,5 @@
 import type { RunResourceSelection } from "@useagent/agent-client/wire";
-import type { EngineId, MemoryScope, PermissionMode } from "@/components/chat/types";
+import type { MemoryScope, PermissionMode, WireEngineId } from "@/components/chat/types";
 
 export type ReplyCommand = { name: string; args: string };
 
@@ -12,7 +12,7 @@ export type ReplyCommand = { name: string; args: string };
  */
 export function replyRunBody(input: {
   readonly text: string;
-  readonly engine: EngineId;
+  readonly engine: WireEngineId;
   /** Null when the engine has no negotiated model selection (no override is sent). */
   readonly model: string | null;
   readonly parentRunId: string;

@@ -37,7 +37,7 @@ import type { KeyboardEventHandler } from "react";
 import { type ChildKind, childKindLabel } from "@/components/chat/child-labels";
 import type { ChildUsage } from "@/components/chat/child-usage";
 import type { ChildStatus } from "@/components/chat/native-events";
-import { type EngineId, engineLabel } from "@/components/chat/types";
+import { engineLabel, type WireEngineId } from "@/components/chat/types";
 import { type DotTone, StatusDot } from "@/components/shared/status-dot";
 import { cx as cn } from "@/utils/cx";
 
@@ -47,7 +47,7 @@ export interface AgentPanelRowModel {
   readonly role: string | null;
   /** Engine that runs this child (gateway children); null for native children
    *  whose engine is the parent's. Rendered in the meta caption. */
-  readonly engine: EngineId | null;
+  readonly engine: WireEngineId | null;
   readonly provider?: string | null;
   readonly model: string | null;
   readonly status: ChildStatus;
@@ -130,7 +130,7 @@ export function formatSubagentModelLabel(
  * CHILD_META_CLASS so the three surfaces read identically.
  */
 export function formatChildEngineModel(
-  engine: EngineId | null | undefined,
+  engine: WireEngineId | null | undefined,
   model: string | null | undefined,
 ): string | null {
   const parts = [engine ? engineLabel(engine) : null, formatSubagentModelLabel(model ?? null, null)]

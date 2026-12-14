@@ -65,6 +65,15 @@ describe("applyDecodedFrame maps decoded frames onto the product store", () => {
     expect(s.getSnapshot().byId.get("r1")?.status).toBe("completed");
   });
 
+  test("a thread on an engine this client does not know still opens from its snapshot and run frames", () => {
+    const engine = "engine-from-a-newer-backend";
+    const s = createThreadStore();
+    apply(s, "snapshot", { runs: [{ ...run(), engine }] });
+    expect(s.getSnapshot().byId.get("r1")?.run.engine).toBe(engine);
+    apply(s, "run", { run: { ...run("completed"), engine } });
+    expect(s.getSnapshot().byId.get("r1")?.run.status).toBe("completed");
+  });
+
   test("malformed run, step, and done statuses are dropped", () => {
     const s = createThreadStore();
     apply(s, "run", { run: run("done") });

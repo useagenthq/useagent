@@ -1,4 +1,4 @@
-import { ENGINE_IDS, type EngineId } from "./wire";
+import type { WireEngineId } from "./wire";
 import { asRecord } from "./record";
 
 export const THREAD_RELATIONSHIP_KINDS = [
@@ -36,7 +36,7 @@ export interface ThreadRelationship {
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly status: ProductThreadStatus;
-  readonly engine: EngineId;
+  readonly engine: WireEngineId;
   readonly model: string;
   readonly latestRunId: string;
   readonly latestSummary: string | null;
@@ -161,7 +161,8 @@ export function decodeThreadRelationship(value: unknown): ThreadRelationship | n
     !createdAt ||
     !updatedAt ||
     !(PRODUCT_THREAD_STATUSES as readonly unknown[]).includes(raw.status) ||
-    !(ENGINE_IDS as readonly unknown[]).includes(raw.engine) ||
+    typeof raw.engine !== "string" ||
+    raw.engine === "" ||
     !model ||
     !latestRunId ||
     latestSummary === undefined ||
@@ -182,7 +183,7 @@ export function decodeThreadRelationship(value: unknown): ThreadRelationship | n
     createdAt,
     updatedAt,
     status: raw.status as ProductThreadStatus,
-    engine: raw.engine as EngineId,
+    engine: raw.engine,
     model,
     latestRunId,
     latestSummary,

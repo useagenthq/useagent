@@ -15,13 +15,13 @@
 import { asRecord } from "./record";
 import type { ApiRunSummaryBase } from "./wire-decode";
 import type {
-  EngineId,
   MemoryScope,
   NativeChildSummaryStatus,
   PermissionMode,
   RunLocation,
   RunStatus,
   StepKind,
+  WireEngineId,
 } from "./wire-sets";
 
 export {
@@ -32,6 +32,7 @@ export {
   RUN_LOCATIONS,
   RUN_STATUSES,
   STEP_KINDS,
+  isEngineId,
   type EngineId,
   type MemoryScope,
   type NativeChildSummaryStatus,
@@ -39,6 +40,7 @@ export {
   type RunLocation,
   type RunStatus,
   type StepKind,
+  type WireEngineId,
 } from "./wire-sets";
 export {
   decodeApiRun,
@@ -223,7 +225,7 @@ export interface ApiRun {
   /** The reasoning effort the run was accepted with; null runs on the runtime's
    *  default. Tolerant: an older backend omits it. */
   reasoning_effort?: string | null;
-  engine: EngineId;
+  engine: WireEngineId;
   status: RunStatus;
   summary: string | null;
   duration_ms: number | null;

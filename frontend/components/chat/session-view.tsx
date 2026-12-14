@@ -60,12 +60,12 @@ import { DesktopPane, DiffPane, EditorPane, SessionDetailsRail, TerminalPane, Wo
 import { filesFromSteps } from "@/components/chat/file-entries";
 import {
   type ApiRun,
-  type EngineId,
   isLiveStatus,
   type MemoryScope, type PermissionMode,
   normalizeEngine,
   type RunStatus,
   supportsPreSessionModelSelection,
+  type WireEngineId,
 } from "@/components/chat/types";
 import { shouldRetireOptimistic, useThreadStream } from "@/components/chat/use-thread-stream";
 import { useReplyCommandCatalog } from "@/components/chat/use-reply-command-catalog";
@@ -349,7 +349,7 @@ export function SessionView({ initialThread, initialOutline = null, initialRelat
   const handleReply = useCallback(
     async (
       text: string,
-      engine: EngineId,
+      engine: WireEngineId,
       model: string,
       idempotencyKey: string,
       memoryScope: MemoryScope,

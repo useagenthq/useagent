@@ -11,7 +11,7 @@ import {
 } from "@/components/chat/canonical-timeline";
 import type { SlashCommand } from "@/components/chat/slash-command";
 import type { ThreadSnapshot } from "@/components/chat/thread-store";
-import { type EngineId, normalizeEngine } from "@/components/chat/types";
+import { normalizeEngine, type WireEngineId } from "@/components/chat/types";
 import { backendFetch } from "@/lib/backend-fetch";
 
 /**
@@ -41,7 +41,7 @@ import { backendFetch } from "@/lib/backend-fetch";
 export function useReplyCommandCatalog(
   runsById: ThreadSnapshot["byId"],
   engineSessionId: string | null,
-  rawEngine: EngineId,
+  rawEngine: WireEngineId,
   threadId: string,
   live: boolean,
 ): { catalogState: CommandCatalogState; commands: SlashCommand[]; revision: number | null } {

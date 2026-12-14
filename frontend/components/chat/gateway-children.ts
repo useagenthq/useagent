@@ -5,14 +5,14 @@
 // deterministic; no React, so it composes without an import cycle.
 
 import type { ChildStatus } from "./native-events";
-import { cleanPrompt, type EngineId, type RunStatus } from "./types";
+import { cleanPrompt, type RunStatus, type WireEngineId } from "./types";
 
 /** One gateway child-session turn (its own run in the same thread). */
 export interface GatewayChildSession {
   readonly id: string;
   readonly parentRunId?: string;
   readonly prompt: string;
-  readonly engine: EngineId;
+  readonly engine: WireEngineId;
   readonly model: string;
   readonly status: RunStatus;
   readonly summary: string | null;
@@ -26,7 +26,7 @@ interface ChildTurnLike {
   readonly run: {
     readonly id: string;
     readonly prompt: string;
-    readonly engine: EngineId;
+    readonly engine: WireEngineId;
     readonly model: string;
     readonly parent_run_id?: string | null;
     readonly child_session?: boolean;

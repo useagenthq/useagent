@@ -1,5 +1,5 @@
 import { OrbitKnotMark } from "@/components/foundations/brand/orbit-knot-mark";
-import { type EngineId, engineLabel } from "./types";
+import { engineLabel, type WireEngineId } from "./types";
 
 /** Who answers in a named agent thread. */
 export interface AssistantIdentity {
@@ -12,7 +12,7 @@ export function AssistantTurnHeader({
   engine,
   identity,
 }: {
-  engine: EngineId;
+  engine: WireEngineId;
   identity?: AssistantIdentity;
 }) {
   return (

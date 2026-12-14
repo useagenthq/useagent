@@ -8,8 +8,8 @@ import type {
   ApiThreadOutlineTurn, RepoRef, RunConnector, RunResource, RunUpload,
 } from "./wire";
 import {
-  ENGINE_IDS, MEMORY_SCOPES, NATIVE_CHILD_SUMMARY_STATUSES, PERMISSION_MODES, RUN_LOCATIONS, RUN_STATUSES, STEP_KINDS,
-  type EngineId, type MemoryScope, type NativeChildSummaryStatus, type PermissionMode, type RunLocation, type RunStatus, type StepKind,
+  MEMORY_SCOPES, NATIVE_CHILD_SUMMARY_STATUSES, PERMISSION_MODES, RUN_LOCATIONS, RUN_STATUSES, STEP_KINDS,
+  type MemoryScope, type NativeChildSummaryStatus, type PermissionMode, type RunLocation, type RunStatus, type StepKind,
 } from "./wire-sets";
 import { asRecord } from "./record";
 
@@ -35,7 +35,6 @@ export type ApiRunSummaryBase = Pick<
 
 const RUN_STATUS_SET: ReadonlySet<string> = new Set(RUN_STATUSES);
 const STEP_KIND_SET: ReadonlySet<string> = new Set(STEP_KINDS);
-const ENGINE_ID_SET: ReadonlySet<string> = new Set(ENGINE_IDS);
 const MEMORY_SCOPE_SET: ReadonlySet<string> = new Set(MEMORY_SCOPES);
 const PERMISSION_MODE_SET: ReadonlySet<string> = new Set(PERMISSION_MODES);
 const RUN_LOCATION_SET: ReadonlySet<string> = new Set(RUN_LOCATIONS);
@@ -202,7 +201,7 @@ function decodeApiRunSummaryBase(value: unknown): ApiRunSummaryBase | null {
     typeof record.prompt !== "string" ||
     typeof record.model !== "string" ||
     typeof record.engine !== "string" ||
-    !ENGINE_ID_SET.has(record.engine) ||
+    record.engine === "" ||
     typeof record.status !== "string" ||
     !RUN_STATUS_SET.has(record.status) ||
     !isNullableString(record.summary) ||
@@ -222,7 +221,7 @@ function decodeApiRunSummaryBase(value: unknown): ApiRunSummaryBase | null {
     id: record.id,
     prompt: record.prompt,
     model: record.model,
-    engine: record.engine as EngineId,
+    engine: record.engine,
     status: record.status as RunStatus,
     summary: record.summary,
     duration_ms: record.duration_ms,

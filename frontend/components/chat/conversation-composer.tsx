@@ -16,7 +16,7 @@ import {
 import { ReplyComposer } from "@/components/chat/reply-composer";
 import type { SlashCommand } from "@/components/chat/slash-command";
 import { compactAvailable } from "@/components/chat/composer-model";
-import { cleanPrompt, type EngineId, type MemoryScope, modelLabel, type PermissionMode } from "@/components/chat/types";
+import { cleanPrompt, type MemoryScope, modelLabel, type PermissionMode, type WireEngineId } from "@/components/chat/types";
 import { ComposerStatusBar } from "@/components/pro/composer-status-bar";
 import { permissionModeFor } from "@/components/chat/permission-mode";
 import { PermissionModeChip } from "@/components/pro/permission-mode-chip";
@@ -81,7 +81,7 @@ export function ConversationComposer({
   repoRevisions,
 }: {
   turns: readonly Turn[];
-  defaultEngine: EngineId;
+  defaultEngine: WireEngineId;
   defaultModel: string;
   /** The thread's current reasoning effort (its newest run); null is the runtime's default. */
   defaultReasoningEffort?: string | null;

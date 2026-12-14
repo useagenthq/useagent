@@ -15,8 +15,8 @@ import {
   engineLabel,
   isLiveStatus,
   type ApiRun,
-  type EngineId,
   type RunStatus,
+  type WireEngineId,
 } from "@/components/chat/types";
 import { deriveSubagents } from "@/components/chat/subagents";
 import {
@@ -112,7 +112,7 @@ export function LoadedPane({ initialRun }: { initialRun: ApiRun }) {
   const { ownerByStep } = deriveSubagents(steps);
 
   const passDown = useCallback(
-    async (text: string, engine: EngineId, _model: string, idempotencyKey: string) => {
+    async (text: string, engine: WireEngineId, _model: string, idempotencyKey: string) => {
       setSending(true);
       try {
         const res = await createRun(

@@ -1,6 +1,7 @@
 "use client";
 
 import type { ExecutionSummarySnapshot, ThreadRelationship } from "@useagent/agent-client";
+import { isEngineId } from "@useagent/agent-client/wire";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { LoadingState } from "@/components/ai/loading-state";
 import { Thinking } from "@/components/ai/thinking";
@@ -72,10 +73,10 @@ import {
   type ApiRun,
   type ApiStep,
   cleanPrompt,
-  type EngineId,
   isRenderableTimelineStep,
   type MemoryScope,
   type RunStatus,
+  type WireEngineId,
 } from "@/components/chat/types";
 import { Markdown } from "@/components/prompt-kit/markdown";
 import { AnsweredAt } from "@/components/session-ui/answered-at";
@@ -409,11 +410,11 @@ const TurnBlock = memo(function TurnBlock({
           onOpenProductChild={onOpenProductChild}
         />
 
-        {/* Hover copy, fork and answer time on the settled answer; the durable summary IS the answer markdown on both render paths. */}
+        {/* Hover copy, fork (only for an engine this page knows: the new-thread composer cannot start any other) and answer time on the settled answer; the durable summary IS the answer markdown on both render paths. */}
         {!live && (
           <div className="flex items-center gap-1.5 opacity-0 transition-opacity pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/turn:opacity-100">
             {summary && <MessageCopyButton text={summary} />}
-            <ForkFromHereButton runId={run.id} onFork={onFork} />
+            {isEngineId(run.engine) && <ForkFromHereButton runId={run.id} onFork={onFork} />}
             <AnsweredAt iso={run.updated_at} />
           </div>
         )}
@@ -479,7 +480,7 @@ export const Conversation = memo(function Conversation({
   assistantIdentity?: AssistantIdentity;
   /** Test-injectable cutover decision. Production defaults to the build flag. */
   canonicalTimeline?: boolean;
-  defaultEngine: EngineId;
+  defaultEngine: WireEngineId;
   defaultModel: string;
   /** The thread's current reasoning effort; the reply composer starts here. */
   defaultReasoningEffort?: string | null;
@@ -677,16 +678,19 @@ export const Conversation = memo(function Conversation({
   // Provider banner: wait for the server manifest before treating the hook's
   // conservative loading fallback as evidence that an engine is unavailable.
   const engineConfig = useEnabledEngineConfig();
+  // An engine this client does not know has no manifest entry to judge; the backend decides on send.
+  const knownEngine = isEngineId(defaultEngine) ? defaultEngine : null;
   const engineUnavailable =
+    knownEngine !== null &&
     unavailableEngineLabel(
-      defaultEngine,
+      knownEngine,
       engineConfig.engines,
       engineConfig.readinessKnown,
       engineConfig.readiness,
-    ) !== null && !engineConfig.localLoginOffered.includes(defaultEngine);
+    ) !== null && !engineConfig.localLoginOffered.includes(knownEngine);
   const engineUnavailableMessage =
-    engineUnavailable && engineConfig.readiness[defaultEngine]?.ready === false
-      ? engineConfig.readiness[defaultEngine]?.message
+    knownEngine !== null && engineUnavailable && engineConfig.readiness[knownEngine]?.ready === false
+      ? engineConfig.readiness[knownEngine]?.message
       : undefined;
 
   return (

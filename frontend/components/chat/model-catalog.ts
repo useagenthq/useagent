@@ -2,7 +2,7 @@
 // (which re-exports everything here, so consumers keep one import path): the
 // paid per-engine catalogs plus the zero-cost Free lane.
 
-import type { EngineId } from "@useagent/agent-client/wire";
+import type { EngineId, WireEngineId } from "@useagent/agent-client/wire";
 
 /** The curated model set (single source of truth for every picker). Bare ids →
  * Anthropic direct; provider/model ids → OpenRouter. */
@@ -120,7 +120,7 @@ export function offlineModelsForEngine(engine: EngineId): ModelOption[] {
   return selectableModelsForEngine(engine).filter((model) => !CEREBRAS_MODELS.includes(model));
 }
 
-export function selectableModelsForEngine(engine: EngineId): ModelOption[] {
+export function selectableModelsForEngine(engine: WireEngineId): ModelOption[] {
   const normalized = normalizeEngine(engine);
   // The Free lane is OpenCode-only backend policy; pi keeps the paid catalog.
   if (normalized === "opencode") return OPENCODE_SELECTABLE_MODELS;
@@ -136,7 +136,7 @@ export function selectableModelsForEngine(engine: EngineId): ModelOption[] {
  * capability map remains authoritative once it arrives; this catalog-backed
  * fallback keeps the picker usable while a new native session is booting.
  */
-export function supportsPreSessionModelSelection(engine: EngineId): boolean {
+export function supportsPreSessionModelSelection(engine: WireEngineId): boolean {
   return selectableModelsForEngine(engine).length > 0;
 }
 
@@ -157,14 +157,14 @@ export function modelOptionsForEngine(
   );
 }
 
-export function modelLabel(value: string, engine: EngineId = "opencode"): string {
+export function modelLabel(value: string, engine: WireEngineId = "opencode"): string {
   return selectableModelsForEngine(engine).find((m) => m.value === value)?.label ?? value;
 }
 
 /** Fold a legacy engine id into its current sandbox equivalent (the backend
  * aliases them the same way), so old threads pick up the modern picker entry
  * instead of surfacing a raw legacy id. */
-export function normalizeEngine(id: EngineId): EngineId {
+export function normalizeEngine(id: WireEngineId): WireEngineId {
   if (id === "claude-sdk") return "claude";
   if (id === "daytona") return "opencode";
   return id;

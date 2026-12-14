@@ -18,7 +18,7 @@
 
 import { Notification } from "@/components/base/notification/notification";
 import type { EngineReadinessCatalog } from "@/components/chat/engine-picker";
-import { ENGINES, type EngineId } from "@/components/chat/types";
+import { ENGINES, type EngineId, type WireEngineId } from "@/components/chat/types";
 
 /**
  * The display label to warn about, or null when there is nothing honest to say.
@@ -37,7 +37,7 @@ export function unavailableEngineLabel(
 }
 
 /** The engine's catalog label, or "This engine" - never a raw id in a sentence. */
-export function engineDisplayLabel(engine: EngineId): string {
+export function engineDisplayLabel(engine: WireEngineId): string {
   return ENGINES.find((e) => e.id === engine)?.label ?? "This engine";
 }
 

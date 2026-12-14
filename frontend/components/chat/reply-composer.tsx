@@ -1,6 +1,6 @@
 "use client";
 
-import type { EngineId, MemoryScope } from "@/components/chat/types";
+import type { MemoryScope, WireEngineId } from "@/components/chat/types";
 
 
 import {
@@ -46,7 +46,7 @@ export function ReplyComposer({
   status,
   permission,
 }: {
-  engine: EngineId;
+  engine: WireEngineId;
   model: string;
   /** The thread's current reasoning effort; null runs on the runtime's default. */
   reasoningEffort?: string | null;
