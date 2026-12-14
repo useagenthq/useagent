@@ -4,6 +4,11 @@ import type {
 	GitHubChangeManifestFile,
 	GitHubFileMode,
 } from "../db/schema";
+import {
+	formatVerificationProofMarkdown,
+	upsertVerificationProofInPullRequestBody,
+} from "./verification-proof-format";
+import type { VerificationProof } from "./verification-proof-types";
 
 const DEFAULT_API_BASE_URL = "https://api.github.com";
 const GITHUB_API_VERSION = "2022-11-28";
@@ -42,6 +47,8 @@ export interface GitHubPublicationInput {
 	readonly pullRequestTitle: string;
 	readonly pullRequestBody: string;
 	readonly draft: boolean;
+	readonly verificationProof?: VerificationProof | null;
+	readonly publicBaseUrl?: string | null;
 }
 
 export interface GitHubPublicationReceipt {
@@ -148,6 +155,31 @@ function boundedText(value: string, name: string, maxLength: number): string {
 		[...normalized].some((character) => {
 			const codePoint = character.codePointAt(0) ?? 0;
 			return codePoint < 32 || codePoint === 127;
+		})
+	) {
+		throw new Error(`${name} is invalid`);
+	}
+	return normalized;
+}
+
+function boundedMultilineText(
+	value: string,
+	name: string,
+	maxLength: number,
+): string {
+	const normalized = value.trim();
+	if (
+		!normalized ||
+		normalized.length > maxLength ||
+		[...normalized].some((character) => {
+			const codePoint = character.codePointAt(0) ?? 0;
+			return (
+				(codePoint < 32 &&
+					codePoint !== 9 &&
+					codePoint !== 10 &&
+					codePoint !== 13) ||
+				codePoint === 127
+			);
 		})
 	) {
 		throw new Error(`${name} is invalid`);
@@ -329,10 +361,17 @@ function validateFrozenInputs(input: GitHubPublicationInput): {
 			"pullRequestTitle",
 			255,
 		),
-		pullRequestBody: boundedText(
-			input.pullRequestBody,
+		pullRequestBody: boundedMultilineText(
+			input.verificationProof
+				? upsertVerificationProofInPullRequestBody(
+						input.pullRequestBody,
+						formatVerificationProofMarkdown(input.verificationProof, {
+							publicBaseUrl: input.publicBaseUrl,
+						}),
+					)
+				: input.pullRequestBody,
 			"pullRequestBody",
-			64 * 1024,
+			65 * 1024,
 		),
 		draft: input.draft,
 		payloadByPath,

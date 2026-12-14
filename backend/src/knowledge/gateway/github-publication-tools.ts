@@ -30,6 +30,8 @@ import {
   publishFrozenGitHubChange,
   type FrozenGitHubPayload,
 } from "../../github/publisher";
+import { collectRunVerificationProof } from "../../github/verification-proof";
+import type { VerificationProof } from "../../github/verification-proof-types";
 import { getRunForOrg } from "../../runs/repo";
 import { resolveAttachedSandboxWorkspaceRoot } from "../../sandboxes/workspace";
 import type { GatewayToolDescriptor } from "./descriptor";
@@ -143,6 +145,7 @@ export interface PublicationToolDependencies {
   readonly renewClaim: typeof renewGitHubPublicationClaim;
   readonly recordAmbiguous: typeof recordGitHubPublicationAmbiguous;
   readonly recordAbsent: typeof recordGitHubPublicationAbsentAfterReconcile;
+  readonly collectVerificationProof?: typeof collectRunVerificationProof;
 }
 
 const productionDependencies: PublicationToolDependencies = {
@@ -184,11 +187,13 @@ const productionDependencies: PublicationToolDependencies = {
   renewClaim: renewGitHubPublicationClaim,
   recordAmbiguous: recordGitHubPublicationAmbiguous,
   recordAbsent: recordGitHubPublicationAbsentAfterReconcile,
+  collectVerificationProof: collectRunVerificationProof,
 };
 
-function requiredString(value: unknown, name: string, max = 4_096): string {
+function requiredString(value: unknown, name: string, max = 4_096, multiline = false): string {
   const normalized = typeof value === "string" ? value.trim() : "";
-  if (!normalized || normalized.length > max || /[\u0000-\u001f\u007f]/u.test(normalized)) {
+  const badControl = multiline ? /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u : /[\u0000-\u001f\u007f]/u;
+  if (!normalized || normalized.length > max || badControl.test(normalized)) {
     throw new Error(`${name} is invalid`);
   }
   return normalized;
@@ -351,6 +356,7 @@ function statusProjection(
           commit_sha: receipt.commitSha,
           pull_request_number: receipt.pullRequestNumber,
           pull_request_url: receipt.pullRequestUrl,
+          verification_proof: receipt.verificationProof ?? null,
           attempt_count: receipt.attemptCount,
           last_error: receipt.lastError,
         }
@@ -634,7 +640,7 @@ async function publish(
     draft: args.draft === true,
     commitMessage: requiredString(args.commitMessage, "commitMessage", 255),
     pullRequestTitle: requiredString(args.pullRequestTitle, "pullRequestTitle", 255),
-    pullRequestBody: requiredString(args.pullRequestBody, "pullRequestBody", 64 * 1024),
+    pullRequestBody: requiredString(args.pullRequestBody, "pullRequestBody", 64 * 1024, true),
   });
   if (ensured.row.state === "published") {
     return textResult("This idempotent publication is already complete.",
@@ -673,6 +679,12 @@ async function publish(
     if (bytes.byteLength !== changeSet.payloadSizeBytes || sha256(bytes) !== changeSet.payloadSha256) {
       throw new Error("frozen payload integrity check failed");
     }
+    const verificationProof: VerificationProof | null = deps.collectVerificationProof
+      ? await deps.collectVerificationProof({
+          orgId: claims.orgId, runId: changeSet.runId, threadId: changeSet.threadId,
+          changedFiles: changeSet.manifest.files.map((file) => file.path),
+        })
+      : null;
     const result = await deps.publish(
       {
         repository: changeSet.repoFullName,
@@ -685,6 +697,7 @@ async function publish(
         pullRequestTitle: claim.receipt.pullRequestTitle,
         pullRequestBody: claim.receipt.pullRequestBody,
         draft: claim.receipt.draft,
+        verificationProof,
       },
       {
         resolveToken: (repository) => deps.resolveToken(repository, claims.orgId),
@@ -718,6 +731,7 @@ async function publish(
       commitSha: result.commitSha,
       pullRequestNumber: result.pullRequestNumber,
       pullRequestUrl: result.pullRequestUrl,
+      verificationProof,
     });
     if (!receipt) throw new Error("publication claim expired before its receipt was persisted");
     return textResult(`Published pull request ${result.pullRequestUrl}.`,

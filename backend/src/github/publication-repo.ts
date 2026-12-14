@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import { db, type Executor } from "../db/client";
 import {
   githubChangeSets,
@@ -11,6 +11,7 @@ import {
   assertChangeSetExpiry,
   assertPublicationRequestMatches,
   assertRunRepositoryBinding,
+  boundedMultilineText,
   boundedText,
   GitHubPublicationIdempotencyConflictError,
   MAX_ERROR_LENGTH,
@@ -24,6 +25,11 @@ import {
   stableJson,
   validateManifest,
 } from "./publication-repo-input.js";
+
+import type {
+  ThreadVerificationProofRecord,
+  VerificationProof,
+} from "./verification-proof-types";
 
 const PUBLICATION_CLAIM_MS = 30_000;
 export {
@@ -201,7 +207,7 @@ export async function ensureGitHubPublicationReceipt(
     "pullRequestTitle",
     MAX_LABEL_LENGTH,
   );
-  const pullRequestBody = boundedText(input.pullRequestBody, "pullRequestBody", 64 * 1024);
+  const pullRequestBody = boundedMultilineText(input.pullRequestBody, "pullRequestBody", 64 * 1024);
   const requestFingerprint = publicationRequestFingerprint({
     changeSetFingerprint: changeSet.fingerprint,
     targetBranch,
@@ -399,6 +405,7 @@ export async function recordGitHubPublicationSuccess(input: {
   readonly commitSha: string;
   readonly pullRequestNumber?: number | null;
   readonly pullRequestUrl?: string | null;
+  readonly verificationProof?: VerificationProof | null;
 }): Promise<GitHubPublicationReceiptRecord | null> {
   const commitSha = sha(input.commitSha, "commitSha", [40, 64]);
   if (
@@ -426,6 +433,9 @@ export async function recordGitHubPublicationSuccess(input: {
         commitSha,
         pullRequestNumber: input.pullRequestNumber ?? null,
         pullRequestUrl,
+        ...(input.verificationProof !== undefined
+          ? { verificationProof: input.verificationProof }
+          : {}),
         lastError: null,
         claimToken: null,
         claimExpiresAt: null,
@@ -641,4 +651,69 @@ export async function recordGitHubPublicationAbsentAfterReconcile(input: {
       );
     return receipt;
   });
+}
+
+export async function updateGitHubPublicationVerificationProof(input: {
+  readonly orgId: string;
+  readonly receiptId: string;
+  readonly verificationProof: VerificationProof;
+}): Promise<GitHubPublicationReceiptRecord | null> {
+  const [updated] = await db
+    .update(githubPublicationReceipts)
+    .set({
+      verificationProof: input.verificationProof,
+      updatedAt: new Date(),
+    })
+    .where(
+      and(
+        eq(githubPublicationReceipts.orgId, input.orgId),
+        eq(githubPublicationReceipts.id, input.receiptId),
+      ),
+    )
+    .returning();
+  return updated ?? null;
+}
+
+export async function listGitHubPublicationsForThread(
+  orgId: string,
+  threadId: string,
+  exec: Executor = db,
+): Promise<ThreadVerificationProofRecord[]> {
+  const rows = await exec
+    .select({
+      receipt: githubPublicationReceipts,
+      changeSet: githubChangeSets,
+    })
+    .from(githubPublicationReceipts)
+    .innerJoin(
+      githubChangeSets,
+      eq(githubPublicationReceipts.changeSetId, githubChangeSets.id),
+    )
+    .where(
+      and(
+        eq(githubPublicationReceipts.orgId, orgId),
+        eq(githubChangeSets.orgId, orgId),
+        eq(githubChangeSets.threadId, threadId),
+        isNotNull(githubPublicationReceipts.verificationProof),
+      ),
+    )
+    .orderBy(desc(githubPublicationReceipts.createdAt))
+    .limit(50);
+
+  return rows
+    .filter((row) => row.receipt.verificationProof !== null)
+    .map(({ receipt, changeSet }) => ({
+      id: receipt.id,
+      run_id: changeSet.runId,
+      thread_id: changeSet.threadId,
+      repository: changeSet.repoFullName,
+      head_branch: receipt.headBranch,
+      target_branch: receipt.targetBranch,
+      pull_request_number: receipt.pullRequestNumber,
+      pull_request_url: receipt.pullRequestUrl,
+      pull_request_title: receipt.pullRequestTitle,
+      state: receipt.state,
+      published_at: receipt.completedAt?.toISOString() ?? null,
+      proof: receipt.verificationProof!,
+    }));
 }

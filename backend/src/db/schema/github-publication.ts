@@ -14,6 +14,7 @@ import {
 } from "drizzle-orm/pg-core";
 import { projects } from "./projects";
 import { runs } from "./runs";
+import type { VerificationProof } from "../../github/verification-proof-types";
 
 export const GITHUB_CHANGE_SET_STATES = [
   "frozen",
@@ -128,6 +129,7 @@ export const githubPublicationReceipts = pgTable(
     commitSha: text("commit_sha"),
     pullRequestNumber: integer("pull_request_number"),
     pullRequestUrl: text("pull_request_url"),
+    verificationProof: jsonb("verification_proof").$type<VerificationProof | null>(),
     attemptCount: integer("attempt_count").notNull().default(0),
     lastError: text("last_error"),
     claimToken: uuid("claim_token"),

@@ -76,6 +76,7 @@ import { sandboxMinutesRoutes } from "./runs/sandbox-minutes-routes";
 import { desktopProxyRoutes } from "./runs/desktop-proxy";
 import { fleetRoutes } from "./runs/fleet-routes";
 import { runFeedbackRoutes } from "./runs/feedback-routes";
+import { verificationProofRoutes } from "./runs/verification-proof-routes";
 import { createOperatorRoutes } from "./runs/operator-routes";
 import { portProxyRoutes } from "./runs/port-proxy";
 import { parsePreviewViewPath } from "./runs/preview-capability";
@@ -314,6 +315,8 @@ export function createApp(options: CreateAppOptions = {}) {
   app.route("/api/runs", terminalRoutes);
   // In-app feedback on a run: stored, then a Slack notice through the outbox.
   app.route("/api/runs", runFeedbackRoutes);
+  // Thread-scoped verification proof records attached to agent pull requests.
+  app.route("/api/runs", verificationProofRoutes);
   // Same-origin bridge to a thread's opencode server for the embedded "Live" tab
   // (frontend/public/opencode-app). Injects the Daytona preview token, streams
   // SSE through untouched.
