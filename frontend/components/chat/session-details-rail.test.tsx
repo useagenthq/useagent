@@ -123,7 +123,8 @@ describe("SessionDetailsRail", () => {
     expect(html).toContain('class="min-w-0 flex-1 break-words text-text-tertiary"');
     expect(html).toContain("tabular-nums");
     expect(html).not.toContain("break-all");
-    expect(html).toContain("Requests a program makes on its own are not seen here");
+    expect(html).toContain("tool calls named in a link to fetch, like api.github.com in a curl command.");
+    expect(html).toContain("This list can miss some, and requests a program makes on its own are not seen here.");
     expect(html).not.toContain("private?token=secret");
   });
 
@@ -170,7 +171,7 @@ describe("SessionDetailsRail", () => {
     expect(html.match(/>not reported</g)).toHaveLength(2);
     expect(html).toContain(">1<");
     expect(html).toContain('data-testid="details-network-empty"');
-    expect(html).toContain("No outside domains named by tool calls");
+    expect(html).toContain("No outside domains found in tool calls");
   });
 
   test("a truncated network list states its literal limit", () => {

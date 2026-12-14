@@ -156,7 +156,8 @@ export function SessionDetailsRail({
       </Section>
       <Section title="Network">
         <p className="text-caption-1-regular text-text-tertiary">
-          Domains the agent&apos;s tool calls named. Requests a program makes on its own are not
+          Domains the agent&apos;s tool calls named in a link to fetch, like api.github.com in a
+          curl command. This list can miss some, and requests a program makes on its own are not
           seen here.
         </p>
         {outbound.hosts.length > 0 ? (
@@ -179,7 +180,7 @@ export function SessionDetailsRail({
           </>
         ) : (
           <p data-testid="details-network-empty" className="text-body-2-regular text-text-tertiary">
-            No outside domains named by tool calls
+            No outside domains found in tool calls
           </p>
         )}
       </Section>
