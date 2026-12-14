@@ -614,6 +614,25 @@ describe("Safe operations approval policy", () => {
     expect(safeOpsApprovalDecision(request("3", "command", "Bash: ls -la"))).toBe("accept");
   });
 
+  test("keeps every Codex command request pending: each one also names its working directory", () => {
+    // The runtime's Codex adapter (codexCommandApprovalPrompt, at the runtime's base
+    // bc0f04da94) writes a request as the command, `cwd <dir>` and
+    // `network <protocol> <host>`, one per line, leaving out a blank one. Codex 0.172.0
+    // sends a command, its argv joined with shell quoting, always with its working
+    // directory, and a network request with neither.
+    const commandRequestPrompt = (command: string | null, cwd: string | null, network?: { protocol: string; host: string }) => [
+      ...(command?.trim() ? [command] : []),
+      ...(cwd?.trim() ? [`cwd ${cwd}`] : []),
+      ...(network ? [`network ${network.protocol} ${network.host}`] : []),
+    ].join("\n");
+    expect(safeOpsApprovalDecision(request("1", "command", "ls -la"))).toBe("accept");
+    expect(safeOpsApprovalDecision(request("2", "command", commandRequestPrompt("ls -la", "/home/user/workspace")))).toBeNull();
+    expect(safeOpsApprovalDecision(request("3", "command",
+      commandRequestPrompt("/bin/bash -lc 'ls -la'", "/home/user/workspace")))).toBeNull();
+    expect(safeOpsApprovalDecision(request("4", "command",
+      commandRequestPrompt(null, null, { protocol: "https", host: "example.com" })))).toBeNull();
+  });
+
   test.each([
     '["bash","-lc","rm -rf /root/work"]',
     '{"command":"rm -rf x"}',

@@ -26,6 +26,10 @@ label such as `Bash: ` or `Run command: ` is removed and the remainder is
 classified too. **Always allow** is not offered for Safe operations runs because
 a session-wide grant would bypass checks on later requests.
 
+With Codex, every command Codex asks about still waits for a member: each
+request also carries a `cwd` line naming its working directory, which the
+matcher never accepts.
+
 The preset applies to one run. Saving extra rules in workspace settings is a
 later step. The matcher already accepts validated extension rules internally,
 but this release does not persist or load them from workspace settings.
@@ -37,7 +41,7 @@ points remain pending.
 The accepted program allowlist is: `ls`, `pwd`, `cat`, `head`, `tail`,
 `wc`, `grep`, `egrep`, `fgrep`, `echo`, `printf`, `stat`, `du`, `df`,
 `which`, `uname`, `whoami`, `id`, `hostname`, `printenv`, bare `env`, `true`,
-`false`, `test`, `[`, `sleep`, `realpath`, `readlink`,
+`false`, `test`, `sleep`, `realpath`, `readlink`,
 `dirname`, `basename`, `comm`, `cmp`, `diff`, `jq`, and `find`.
 `hostname` accepts no operands. Programs with output-file or command-execution
 options, including `file`, `cp`, `mv`, `ln`, `sort`, `uniq`, `tree`, `rg`, `date`,
