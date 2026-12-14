@@ -102,9 +102,9 @@ const ENGINE_MARKS: Record<string, IconComponent> = {
   chat: RiChat1Line,
 };
 
-/** The mark for an engine id; unknown engines get a neutral glyph. */
+/** The mark for an engine id; unknown engines (inherited names such as "constructor" included) get a neutral glyph. */
 export function engineMarkFor(engineId: string): IconComponent {
-  return ENGINE_MARKS[engineId] ?? RiCpuLine;
+  return Object.hasOwn(ENGINE_MARKS, engineId) ? ENGINE_MARKS[engineId] : RiCpuLine;
 }
 
 const CONNECTOR_MARKS: Record<string, IconComponent> = {

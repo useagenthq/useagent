@@ -1,4 +1,5 @@
 import type { RepoRef } from "@useagent/agent-client";
+import { isEngineId } from "@useagent/agent-client/wire";
 import type { Turn } from "./conversation";
 import { type ForkSource, parseForkPrompt } from "./fork-prompt";
 import { formatThreadMarkdown } from "./thread-export";
@@ -60,11 +61,13 @@ export function stashForkDraft(key: string, draft: ForkDraft): boolean {
   }
 }
 
+/** A draft for an engine this page does not know (stashed by a newer page) reads as none:
+ *  the new-thread composer starts only engines it knows and would move the fork to another. */
 export function readForkDraft(key: string): ForkDraft | null {
   try {
     const raw = window.sessionStorage.getItem(STORAGE_PREFIX + key);
     const draft = raw ? (JSON.parse(raw) as ForkDraft) : null;
-    return draft && typeof draft.context === "string" && draft.source ? draft : null;
+    return draft && typeof draft.context === "string" && draft.source && isEngineId(draft.engine) ? draft : null;
   } catch {
     return null;
   }
