@@ -6,8 +6,10 @@ import {
   DaytonaNotFoundError,
 } from "@daytona/sdk";
 import type {
+  SandboxCapabilities,
   SandboxComputerUse,
   SandboxCreateOptions,
+  SandboxCreateSnapshotOptions,
   SandboxFileSystem,
   SandboxHandle,
   SandboxPreviewLink,
@@ -15,11 +17,13 @@ import type {
   SandboxProvider,
   SandboxPtyHandle,
   SandboxRecording,
+  SandboxSnapshotInfo,
   SandboxTemplateStatus,
 } from "@useagent/sandbox-contract";
 import {
   SandboxNotFoundError,
   SandboxUnresponsiveError,
+  resolveCreateSnapshot,
 } from "@useagent/sandbox-contract";
 
 export interface DaytonaApiConfig {
@@ -46,6 +50,7 @@ export interface DaytonaSandboxPort {
   start(timeout?: number): Promise<void>;
   delete(timeout?: number, wait?: boolean): Promise<void>;
   getPreviewLink(port: number): Promise<{ url: string; token?: string }>;
+  createSnapshot?(name: string, timeout?: number): Promise<void>;
 }
 
 export interface DaytonaPtyPort {
@@ -94,6 +99,7 @@ export type DaytonaProcessPort = Omit<
 
 /** The slice of a Daytona snapshot record the provider reads. */
 export interface DaytonaSnapshotPort {
+  readonly id?: string;
   readonly name: string;
   readonly state: string;
   readonly errorReason?: string | null;
@@ -107,6 +113,7 @@ export interface DaytonaClientPort {
     /** Throws the SDK's not-found error when the org has no snapshot of that name. */
     get(name: string): Promise<DaytonaSnapshotPort>;
     activate(snapshot: DaytonaSnapshotPort): Promise<DaytonaSnapshotPort>;
+    delete?(snapshot: DaytonaSnapshotPort): Promise<void>;
   };
 }
 
@@ -505,6 +512,7 @@ export class DaytonaSandboxHandle implements SandboxHandle {
 }
 
 export class DaytonaProvider implements SandboxProvider {
+  readonly capabilities: SandboxCapabilities = { snapshots: true };
   private readonly activationTimeoutMs: number;
   private readonly activationPollMs: number;
   private readonly sleep: (ms: number) => Promise<void>;
@@ -522,7 +530,74 @@ export class DaytonaProvider implements SandboxProvider {
   }
 
   async create(options: SandboxCreateOptions = {}): Promise<SandboxHandle> {
-    return new DaytonaSandboxHandle(await this.client.create(options));
+    const snapshot = resolveCreateSnapshot(options);
+    const { snapshotId: _ignoredSnapshotId, ...rest } = options;
+    const createOpts: SandboxCreateOptions = {
+      ...rest,
+      ...(snapshot ? { snapshot } : {}),
+    };
+    return new DaytonaSandboxHandle(await this.client.create(createOpts));
+  }
+
+  async createSnapshot(
+    sourceSandboxId: string,
+    name: string,
+    options: SandboxCreateSnapshotOptions = {},
+  ): Promise<SandboxSnapshotInfo> {
+    let sandbox: DaytonaSandboxPort;
+    try {
+      sandbox = await this.client.get(sourceSandboxId);
+    } catch (error) {
+      if (error instanceof DaytonaNotFoundError) throw new SandboxNotFoundError(error);
+      throw error;
+    }
+    if (typeof sandbox.createSnapshot !== "function") {
+      throw new Error("Daytona sandbox client does not support createSnapshot");
+    }
+    await sandboxOperation(
+      "snapshot.create",
+      () => sandbox.createSnapshot!(name, options.timeoutSeconds),
+      false,
+    );
+    const status = await this.ensureTemplate(name);
+    return {
+      id: name,
+      name: status.name,
+      state: status.state === "absent" ? "active" : status.state,
+      ...(status.detail ? { detail: status.detail } : {}),
+    };
+  }
+
+  async deleteSnapshot(snapshotIdOrName: string): Promise<void> {
+    let snapshot: DaytonaSnapshotPort;
+    try {
+      snapshot = await this.client.snapshot.get(snapshotIdOrName);
+    } catch (error) {
+      if (isSnapshotNotFound(error)) return;
+      throw error;
+    }
+    if (typeof this.client.snapshot.delete !== "function") {
+      throw new Error("Daytona snapshot client does not support delete");
+    }
+    try {
+      await this.client.snapshot.delete(snapshot);
+    } catch (error) {
+      if (isSnapshotNotFound(error)) return;
+      throw error;
+    }
+  }
+
+  async saveTemplate(sourceSandboxId: string, name: string): Promise<SandboxTemplateStatus> {
+    const info = await this.createSnapshot(sourceSandboxId, name);
+    return {
+      name: info.name,
+      state: info.state,
+      ...(info.detail ? { detail: info.detail } : {}),
+    };
+  }
+
+  async deleteTemplate(name: string): Promise<void> {
+    await this.deleteSnapshot(name);
   }
 
   /**
@@ -592,6 +667,7 @@ function daytonaClient(config: DaytonaApiConfig): DaytonaClientPort {
       get: async (name) => await client.snapshot.get(name),
       // The SDK activates by record, so re-read the live record before asking.
       activate: async (snapshot) => await client.snapshot.activate(await client.snapshot.get(snapshot.name)),
+      delete: async (snapshot) => await client.snapshot.delete(await client.snapshot.get(snapshot.name)),
     },
   };
 }

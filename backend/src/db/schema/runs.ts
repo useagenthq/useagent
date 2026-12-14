@@ -7,6 +7,7 @@ import {
   type PermissionMode,
   type RunConnector,
   type RunLocation,
+  type RunSetupMetadata,
   type RunStatus,
   type StepKind,
 } from "@useagent/agent-client/wire";
@@ -173,6 +174,8 @@ export const runs = pgTable(
     // spoke and link back. Stamped once after acceptance (the lookup still owed
     // waits in slack_identity_lookups meanwhile); null for product turns.
     connector: jsonb("connector").$type<RunConnector>(),
+    // Repository setup duration and sandbox snapshot reuse telemetry.
+    setupMetadata: jsonb("setup_metadata").$type<RunSetupMetadata>(),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),

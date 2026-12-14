@@ -8,7 +8,9 @@ import {
   type SandboxOpts,
 } from "e2b";
 import type {
+  SandboxCapabilities,
   SandboxCreateOptions,
+  SandboxCreateSnapshotOptions,
   SandboxExecuteResult,
   SandboxFileSystem,
   SandboxHandle,
@@ -18,8 +20,9 @@ import type {
   SandboxProvider,
   SandboxPtyHandle,
   SandboxSession,
+  SandboxSnapshotInfo,
 } from "@useagent/sandbox-contract";
-import { SandboxNotFoundError } from "@useagent/sandbox-contract";
+import { SandboxNotFoundError, resolveCreateSnapshot } from "@useagent/sandbox-contract";
 
 export const CUBE_SANDBOX_DOMAIN = "cube.app";
 
@@ -552,6 +555,7 @@ class CubeSandboxHandle implements SandboxHandle {
 }
 
 class CubeProvider implements SandboxProvider {
+  readonly capabilities: SandboxCapabilities = { snapshots: true };
   private readonly connection: CubeConnectionOptions;
   readonly connectionFingerprint: string;
 
@@ -568,7 +572,7 @@ class CubeProvider implements SandboxProvider {
   }
 
   async create(options: SandboxCreateOptions = {}): Promise<SandboxHandle> {
-    const template = options.snapshot?.trim() || process.env.CUBE_TEMPLATE_ID?.trim();
+    const template = resolveCreateSnapshot(options) || process.env.CUBE_TEMPLATE_ID?.trim();
     if (!template) throw new Error("CUBE_TEMPLATE_ID is required when SANDBOX_PROVIDER=cube");
     const timeoutMinutes = cubeLifetimeMinutes(options.autoStopInterval);
     // Cube rejects shell bootstrap variables such as BASH_ENV at its API
@@ -631,6 +635,29 @@ class CubeProvider implements SandboxProvider {
   async pause(sandboxId: string): Promise<void> {
     assertCubeConnectionCurrent(this.connection);
     await E2BSandbox.pause(sandboxId, this.connection);
+  }
+
+  async createSnapshot(
+    sourceSandboxId: string,
+    name: string,
+    options: SandboxCreateSnapshotOptions = {},
+  ): Promise<SandboxSnapshotInfo> {
+    assertCubeConnectionCurrent(this.connection);
+    const info = await E2BSandbox.createSnapshot(sourceSandboxId, {
+      ...this.connection,
+      name,
+      ...(options.timeoutSeconds ? { requestTimeoutMs: options.timeoutSeconds * 1000 } : {}),
+    });
+    return {
+      id: info.snapshotId,
+      name: name || info.snapshotId,
+      state: "active",
+    };
+  }
+
+  async deleteSnapshot(snapshotIdOrName: string): Promise<void> {
+    assertCubeConnectionCurrent(this.connection);
+    await E2BSandbox.deleteSnapshot(snapshotIdOrName, this.connection);
   }
 
   async *list(): AsyncIterable<SandboxHandle> {

@@ -213,10 +213,30 @@ export interface SandboxHandle {
 
 export interface SandboxCreateOptions {
   snapshot?: string;
+  /** Explicit snapshot id to restore from; takes precedence over `snapshot` when both are set. */
+  snapshotId?: string;
   envVars?: Record<string, string>;
   labels?: Record<string, string>;
   autoStopInterval?: number;
   autoDeleteInterval?: number;
+}
+
+export interface SandboxCapabilities {
+  /** True when the provider can snapshot a prepared sandbox and create new sandboxes from it. */
+  readonly snapshots?: boolean;
+}
+
+export interface SandboxSnapshotInfo {
+  readonly id: string;
+  readonly name: string;
+  readonly state: SandboxTemplateState;
+  readonly detail?: string;
+}
+
+export interface SandboxCreateSnapshotOptions {
+  readonly labels?: Readonly<Record<string, string>>;
+  /** Optional timeout in seconds for the snapshot operation. */
+  readonly timeoutSeconds?: number;
 }
 
 /**
@@ -269,12 +289,28 @@ export interface SandboxProvider {
    * Missing means the provider cannot attest an execution binding. Never sent
    * to a sandbox or used as a credential. */
   readonly connectionFingerprint?: string;
+  /** Provider-declared optional capabilities. Callers check these instead of switching on vendor names. */
+  readonly capabilities?: SandboxCapabilities;
   create(options?: SandboxCreateOptions): Promise<SandboxHandle>;
   get(sandboxId: string): Promise<SandboxHandle>;
   list(): AsyncIterable<SandboxHandle>;
   /** OPTIONAL: pause an idle sandbox now so it stops billing; the next get or
    * connect resumes it. Providers that stop idle sandboxes themselves omit it. */
   pause?(sandboxId: string): Promise<void>;
+  /**
+   * OPTIONAL: capture a prepared sandbox's filesystem/state as a reusable snapshot
+   * that future `create({ snapshotId })` calls can start from.
+   */
+  createSnapshot?(
+    sourceSandboxId: string,
+    name: string,
+    options?: SandboxCreateSnapshotOptions,
+  ): Promise<SandboxSnapshotInfo>;
+  /**
+   * OPTIONAL: delete a previously created snapshot by provider snapshot id or name.
+   * Deleting an absent snapshot should succeed idempotently.
+   */
+  deleteSnapshot?(snapshotIdOrName: string): Promise<void>;
   /**
    * OPTIONAL: report a template's state before creating from it and, when the
    * provider parks unused templates (Daytona deactivates an idle snapshot),
@@ -301,6 +337,19 @@ export interface SandboxProvider {
    * budget. Never called on the hot request path.
    */
   inventory?(): Promise<SandboxInventory>;
+}
+
+export function providerSupportsSnapshots(
+  provider: Pick<SandboxProvider, "capabilities" | "createSnapshot">,
+): boolean {
+  return Boolean(provider.capabilities?.snapshots && typeof provider.createSnapshot === "function");
+}
+
+export function resolveCreateSnapshot(options?: SandboxCreateOptions): string | undefined {
+  const snapshotId = options?.snapshotId?.trim();
+  if (snapshotId) return snapshotId;
+  const snapshot = options?.snapshot?.trim();
+  return snapshot || undefined;
 }
 
 // ---------------------------------------------------------------------------

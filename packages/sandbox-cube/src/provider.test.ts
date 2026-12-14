@@ -838,4 +838,45 @@ describe("Cube readiness reasons", () => {
     getInfo.mockRestore();
     kill.mockRestore();
   });
+
+  test("creates, restores via snapshotId, and deletes snapshots", async () => {
+    process.env.CUBE_API_URL = "http://127.0.0.1:3000";
+    process.env.CUBE_PROXY_SCHEME = "https";
+    process.env.CUBE_SANDBOX_DOMAIN = "sandbox.example.com";
+    const createdTemplates: string[] = [];
+    const createSnap = spyOn(E2BSandbox, "createSnapshot").mockResolvedValue({
+      snapshotId: "snap-cube-123:latest",
+      names: ["snap-cube-123:latest"],
+    });
+    const deleteSnap = spyOn(E2BSandbox, "deleteSnapshot").mockResolvedValue(true);
+    const create = spyOn(E2BSandbox, "create").mockImplementation(async (template) => {
+      createdTemplates.push(String(template));
+      return fakeSandbox({ id: "cube-restored" });
+    });
+    const getInfo = spyOn(E2BSandbox, "getInfo").mockResolvedValue(sandboxInfo({ sandboxId: "cube-restored" }));
+    try {
+      const provider = cubeSandboxProvider("cube-key", ready);
+      expect(provider.capabilities?.snapshots).toBe(true);
+
+      const info = await provider.createSnapshot!("cube-1", "repo-snap-cube");
+      expect(info).toEqual({
+        id: "snap-cube-123:latest",
+        name: "repo-snap-cube",
+        state: "active",
+      });
+      expect(createSnap).toHaveBeenCalledTimes(1);
+
+      const restored = await provider.create({ snapshotId: "snap-cube-123:latest", snapshot: "base-tpl" });
+      expect(restored.id).toBe("cube-restored");
+      expect(createdTemplates).toEqual(["snap-cube-123:latest"]);
+
+      await provider.deleteSnapshot!("snap-cube-123:latest");
+      expect(deleteSnap).toHaveBeenCalledTimes(1);
+    } finally {
+      createSnap.mockRestore();
+      deleteSnap.mockRestore();
+      create.mockRestore();
+      getInfo.mockRestore();
+    }
+  });
 });

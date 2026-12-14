@@ -148,4 +148,42 @@ describe("SessionDetailsRail", () => {
     expect(html.match(/>not reported</g)).toHaveLength(2);
     expect(html).toContain(">1<");
   });
+
+  test("shows setup duration and snapshot reuse indicator when setup metadata is present", () => {
+    const htmlReused = renderToStaticMarkup(
+      <SessionDetailsRail
+        root={run({
+          setup_metadata: {
+            setup_duration_ms: 420,
+            snapshot_used: true,
+            snapshot_id: "ua-repo-abc-123",
+            snapshot_created_at: "2026-08-17T08:00:00Z",
+          },
+        })}
+        newest={run()}
+        turns={[turn()]}
+      />,
+    );
+    expect(htmlReused).toContain('data-testid="environment-setup"');
+    expect(htmlReused).toContain('data-testid="setup-duration"');
+    expect(htmlReused).toContain(">420ms<");
+    expect(htmlReused).toContain('data-testid="setup-snapshot-indicator"');
+    expect(htmlReused).toContain(">Snapshot<");
+
+    const htmlFresh = renderToStaticMarkup(
+      <SessionDetailsRail
+        root={run()}
+        newest={run({
+          setup_metadata: {
+            setup_duration_ms: 14_400,
+            snapshot_used: false,
+            invalidation_reason: "lockfile_or_setup_changed",
+          },
+        })}
+        turns={[turn()]}
+      />,
+    );
+    expect(htmlFresh).toContain(">14.4s<");
+    expect(htmlFresh).toContain(">Fresh setup<");
+  });
 });

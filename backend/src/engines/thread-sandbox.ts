@@ -1,6 +1,14 @@
-import { SandboxNotFoundError } from "@useagent/sandbox-contract";
+import { providerSupportsSnapshots, SandboxNotFoundError } from "@useagent/sandbox-contract";
 import { getThreadSandbox, setRunSandbox } from "../runs/repo";
 import { sandboxProviderKind, type SandboxHandle } from "../sandboxes/provider";
+import { parseRepoRef } from "../github/repo-ref";
+import {
+  dbRepoSnapshotStore,
+  lookupRepoSnapshot,
+  provisionWithRepoSnapshotFallback,
+  type RepoSnapshotRecord,
+  type RepoSnapshotStore,
+} from "../sandboxes/repo-snapshots";
 import { runtimeRunSnapshot } from "./runtime-snapshot";
 import { claimCubeWarmSandbox } from "../sandboxes/cube-warm-pool";
 import {
@@ -31,6 +39,10 @@ export interface ThreadSandboxLease {
   readonly reused: boolean;
   readonly retained: boolean;
   readonly releaseAfterRun: boolean;
+  readonly repoSnapshot?: {
+    readonly record: RepoSnapshotRecord | null;
+    readonly restorationFailure: string | null;
+  };
 }
 
 export interface ThreadSandboxOptions {
@@ -288,7 +300,13 @@ export async function resolveRetainedSandbox(
 export async function acquireThreadSandbox(
   ctx: EngineRunContext,
   options: ThreadSandboxOptions,
-  dependencies = {
+  dependencies: {
+    readonly retained: typeof resolveRetainedSandbox;
+    readonly bindingForThread: typeof resolveSandboxBindingForThread;
+    readonly bindingForRun: typeof resolveSandboxBindingForRun;
+    readonly persist: typeof setRunSandbox;
+    readonly repoSnapshotStore?: RepoSnapshotStore;
+  } = {
     retained: resolveRetainedSandbox,
     bindingForThread: resolveSandboxBindingForThread,
     bindingForRun: resolveSandboxBindingForRun,
@@ -315,6 +333,7 @@ export async function acquireThreadSandbox(
     : await dependencies.bindingForRun(ctx));
   let sandbox: SandboxHandle | null = retained?.sandbox ?? null;
   let reused = sandbox !== null;
+  let repoSnapshot: ThreadSandboxLease["repoSnapshot"];
 
   if (!sandbox) {
     await ctx.emit({ kind: "task", label: "Starting a computer for this task…", chip: options.chip });
@@ -329,6 +348,57 @@ export async function acquireThreadSandbox(
         throw error;
       }
       reused = sandbox !== null;
+    }
+    if (!sandbox) {
+      const createOpts = {
+        labels: {
+          ...providerGatewaySandboxLabels(ctx.runId),
+          ...options.labels,
+        },
+        autoStopInterval: Number(process.env.SANDBOX_AUTO_STOP_MIN ?? 30),
+        autoDeleteInterval: Number(process.env.SANDBOX_AUTO_DELETE_MIN ?? 4320),
+      };
+      const baseSnapshot = snapshotForBinding(binding, options.snapshot);
+      // Try restoring a cached repository snapshot when the provider supports snapshots.
+      if (
+        ctx.orgId &&
+        ctx.repos?.length === 1 &&
+        providerSupportsSnapshots(binding.provider)
+      ) {
+        const { repo, branch } = parseRepoRef(ctx.repos[0]!);
+        const store = dependencies.repoSnapshotStore ?? dbRepoSnapshotStore();
+        const lookup = await lookupRepoSnapshot({
+          orgId: ctx.orgId,
+          repo,
+          branch,
+          providerKind: binding.kind,
+          store,
+          provider: binding.provider,
+        }).catch(() => ({ status: "miss" as const }));
+        if (lookup.status === "hit") {
+          const endCreate = ctx.timing?.begin(RUN_TIMING_STAGES.sandboxCreate);
+          try {
+            const restored = await provisionWithRepoSnapshotFallback({
+              provider: binding.provider,
+              snapshotRecord: lookup.record,
+              createOptions: {
+                ...createOpts,
+                ...(baseSnapshot ? { snapshot: baseSnapshot } : {}),
+              },
+              store,
+            });
+            sandbox = restored.sandbox;
+            repoSnapshot = {
+              record: restored.snapshotRecord,
+              restorationFailure: restored.restorationFailure,
+            };
+            endCreate?.(RUN_TIMING_OUTCOMES.success);
+          } catch (error) {
+            endCreate?.(RUN_TIMING_OUTCOMES.failure);
+            throw error;
+          }
+        }
+      }
     }
     if (!sandbox) {
       const endCreate = ctx.timing?.begin(RUN_TIMING_STAGES.sandboxCreate);
@@ -377,5 +447,6 @@ export async function acquireThreadSandbox(
     reused,
     retained: Boolean(ctx.threadId),
     releaseAfterRun: !ctx.threadId,
+    ...(repoSnapshot ? { repoSnapshot } : {}),
   };
 }

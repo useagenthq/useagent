@@ -6,6 +6,7 @@ import type {
   ApiThreadOutlineTurn,
   PermissionMode,
   RunLocation,
+  RunSetupMetadata,
 } from "@useagent/agent-client/wire";
 import {
   configuredRuntimeMode,
@@ -116,6 +117,7 @@ function toRun(
     skill_content_hash: r.skillContentHash,
     uploads,
     connector: r.connector ?? null,
+    setup_metadata: r.setupMetadata ?? null,
     created_at: r.createdAt.toISOString(),
     updated_at: r.updatedAt.toISOString(),
     steps: stepRows.map(toStep),
@@ -639,6 +641,16 @@ export async function insertStep(step: {
     })
     .returning();
   return toStep(row!);
+}
+
+export async function setRunSetupMetadata(
+  runId: string,
+  setupMetadata: RunSetupMetadata,
+): Promise<void> {
+  await db
+    .update(runs)
+    .set({ setupMetadata, updatedAt: new Date() })
+    .where(eq(runs.id, runId));
 }
 
 /** Append a step after the run's last one, for a lane without the worker's

@@ -300,6 +300,13 @@ describe("Box sandbox provider", () => {
       request.path === "/named-snapshots" &&
       (request.body as { boxId?: string }).boxId === "bx_source"
     )).toBe(true);
+    expect(box.capabilities?.snapshots).toBe(true);
+    expect(await box.createSnapshot?.("bx_source", "useagent-repo-snap")).toEqual({
+      id: "useagent-repo-snap",
+      name: "useagent-repo-snap",
+      state: "active",
+    });
+    await box.deleteSnapshot?.("useagent-repo-snap");
   });
 
   test("an archived box keeps its labels through resume, and an archiving box settles before resume", async () => {
