@@ -91,36 +91,25 @@ also carries Editor, Workspace, and Details tabs:
   </Card>
 </CardGroup>
 
-The Details network list is built from the URL given to a web fetch or web
-search tool, and the URL a shell command gives a network command: a curl or wget
-URL argument (curl's `--url` included), the `-Uri` or first positional argument
-of `Invoke-WebRequest` or `Invoke-RestMethod`, and the first string argument of
-an HTTP client call such as `fetch` or `requests.get` in code that `node -e`,
-`python -c` or another interpreter runs. That URL also has to sit in a part of
-the command, split at newlines, `;`, `&` and `|` even inside quotes, that names
-a network command. Option values it recognizes, such as credentials, headers,
-cookies, and request bodies, are skipped. It counts each tool call once per
-domain, even when that call names the same domain more than once, and keeps only
-lowercased hostnames and counts, never URL paths, queries, or request bodies. A
-network command that is only mentioned, for example
-`echo curl https://example.com`, can still appear. It also reads text that a
-program runs as commands, for example what `bash -c`, `ssh` or `eval` is given, a
-heredoc fed to `bash` or `python`, output piped into `bash`, and a heredoc that
-`cat > run.sh` writes. A heredoc that `cat` prints or writes into a file such as
-`notes.txt`, a curl or wget request body, and a heredoc that curl or wget reads
-as its body are treated as data. In `url=https://example.com; curl "$url"` the
-URL is not read, because the reader does not follow variables, and a URL in a
-shell comment such as `# see https://example.com` is not read either. Requests
-made without a URL in the tool call do not appear. These rules cover common
-shell, PowerShell, and client-call forms, not every one: an unusual form, such
-as an option the reader does not know, can add a domain the call did not fetch
-or leave one out. The list covers only the turns currently loaded
-on long threads. Local, private, shared, reserved, and single-label hosts are
-left out. IP literals are classified by the IANA special-purpose registries'
-globally reachable column. Addresses marked as not globally reachable, IPv4
-multicast, and IPv6 outside global unicast are left out. More-specific reachable
-allocations take precedence over broader exclusions. IPv4-mapped IPv6 and the
-well-known NAT64 prefix follow the IPv4 classification.
+The Details network list is read from the text of the thread's tool calls: the
+URL given to a web fetch or web search tool, and URLs that shell commands give to
+network commands such as curl, wget, `Invoke-WebRequest` and `Invoke-RestMethod`,
+or to an HTTP client call such as `fetch` or `requests.get` in code an
+interpreter runs. It also looks inside text that a program runs as commands,
+such as what `bash -c` is given or a heredoc fed to `bash`. The reader handles
+common shell, PowerShell, and client-call forms, not every one, so the list can
+miss a domain or list one the call did not fetch, for example from
+`echo curl https://example.com`. Requests made without a URL in the tool call do
+not appear. It counts each tool call once per domain, even when that call names
+the same domain more than once, and keeps only lowercased hostnames and counts,
+never URL paths, queries, or request bodies. The list covers only the turns
+currently loaded on long threads. Local, private, shared, reserved, and
+single-label hosts are left out. IP literals are classified by the IANA
+special-purpose registries' globally reachable column. Addresses marked as not
+globally reachable, IPv4 multicast, and IPv6 outside global unicast are left
+out. More-specific reachable allocations take precedence over broader
+exclusions. IPv4-mapped IPv6 and the well-known NAT64 prefix follow the IPv4
+classification.
 
 ## Export a thread
 
