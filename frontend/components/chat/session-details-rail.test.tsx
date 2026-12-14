@@ -124,7 +124,9 @@ describe("SessionDetailsRail", () => {
     expect(html).toContain("tabular-nums");
     expect(html).not.toContain("break-all");
     expect(html).toContain("tool calls named in a link to fetch, like api.github.com in a curl command.");
-    expect(html).toContain("This list can miss some, and requests a program makes on its own are not seen here.");
+    expect(html).toContain(
+      "It is read from the command text, so it can miss some or list one that was only mentioned, and requests a program makes on its own are not seen here.",
+    );
     expect(html).not.toContain("private?token=secret");
   });
 

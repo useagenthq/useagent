@@ -157,8 +157,8 @@ export function SessionDetailsRail({
       <Section title="Network">
         <p className="text-caption-1-regular text-text-tertiary">
           Domains the agent&apos;s tool calls named in a link to fetch, like api.github.com in a
-          curl command. This list can miss some, and requests a program makes on its own are not
-          seen here.
+          curl command. It is read from the command text, so it can miss some or list one that was
+          only mentioned, and requests a program makes on its own are not seen here.
         </p>
         {outbound.hosts.length > 0 ? (
           <>

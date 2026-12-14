@@ -98,8 +98,8 @@ of `Invoke-WebRequest` or `Invoke-RestMethod`, and the first string argument of
 an HTTP client call such as `fetch` or `requests.get` in code that `node -e`,
 `python -c` or another interpreter runs. That URL also has to sit in a part of
 the command, split at newlines, `;`, `&` and `|` even inside quotes, that names
-a network command. Other option values, such as credentials, headers, cookies,
-and request bodies, are never read. It counts each tool call once per domain,
+a network command. Option values it recognizes, such as credentials, headers,
+cookies, and request bodies, are skipped. It counts each tool call once per domain,
 even when that call names the same domain more than once, and keeps only
 lowercased hostnames and counts, never URL paths, queries, or request bodies. A
 network command that is only mentioned, for example
@@ -112,7 +112,9 @@ that script. A heredoc that `cat` prints or writes into another file, a script's
 arguments, and a network command's own heredoc, its request body, are data and
 are not read. A URL that no network command is given, such as one held in a
 variable or written in a shell comment, is not seen. Requests made without a URL
-in the tool call do not appear. The list covers only the turns currently loaded
+in the tool call do not appear. These rules cover common shell, PowerShell, and
+client-call forms, not every one: an unusual form, such as an option the reader
+does not know, can add a domain the call did not fetch or leave one out. The list covers only the turns currently loaded
 on long threads. Local, private, shared, reserved, and single-label hosts are
 left out. IP literals are classified by the IANA special-purpose registries'
 globally reachable column. Addresses marked as not globally reachable, IPv4
