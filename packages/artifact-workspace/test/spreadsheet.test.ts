@@ -61,6 +61,24 @@ describe("csv <-> workbook migration", () => {
     expect(isArtifactWorkpieceState("spreadsheet", { workbook: a })).toBe(true);
   });
 
+  test("csvToWorkbook trims columns beyond the workbook cap", () => {
+    const csv = Array.from({ length: SHEET_MAX_COLS + 1 }, () => "x").join(",");
+    const sheet = csvToWorkbook(csv).sheets[0]!;
+
+    expect(sheet.colCount).toBe(256);
+    expect(sheet.cells.IV1).toEqual({ v: "x" });
+    expect(sheet.cells.IW1).toBeUndefined();
+  });
+
+  test("csvToWorkbook trims rows beyond the workbook cap", () => {
+    const csv = Array.from({ length: SHEET_MAX_ROWS + 1 }, () => "x").join("\n");
+    const sheet = csvToWorkbook(csv).sheets[0]!;
+
+    expect(sheet.rowCount).toBe(10000);
+    expect(sheet.cells.A10000).toEqual({ v: "x" });
+    expect(sheet.cells.A10001).toBeUndefined();
+  });
+
   test("workbook -> csv downgrade keeps values (formula cells emit their cached v)", () => {
     const workbook: Workbook = {
       schemaVersion: 2,
