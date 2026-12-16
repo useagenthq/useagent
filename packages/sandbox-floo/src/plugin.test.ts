@@ -15,36 +15,7 @@ describe("Floo plugin", () => {
       bunExecutable: "/usr/local/bin/bun",
     });
     expect(flooPlugin.runsAsRoot).toBe(true);
-  });
-
-  test("validates credentials through the read-only Floo API", async () => {
-    const calls: Array<{ url: string; method: string; authorization: string | null }> = [];
-    await flooPlugin.validateCredential!(
-      { apiKey: "floo_key", snapshotName: " image_123 " },
-      {
-        fetchImpl: async (url, init) => {
-          const headers = new Headers(init.headers);
-          calls.push({
-            url,
-            method: init.method ?? "GET",
-            authorization: headers.get("authorization"),
-          });
-          return new Response("{}", { status: 200 });
-        },
-      },
-    );
-    expect(calls).toEqual([
-      {
-        url: "https://api.getfloo.com/v1/me",
-        method: "GET",
-        authorization: "Bearer floo_key",
-      },
-      {
-        url: "https://api.getfloo.com/v1/images/image_123",
-        method: "GET",
-        authorization: "Bearer floo_key",
-      },
-    ]);
+    expect(flooPlugin.validateCredential).toBeUndefined();
   });
 
   test("config uses the public endpoint and eight literal default tunnels", () => {

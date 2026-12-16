@@ -8,7 +8,6 @@ import {
   flooPreviewAuthHeaders,
   flooSandboxProvider,
 } from "./provider";
-import { validateFlooConnection } from "./validate";
 
 function previewPorts(value: string | undefined): readonly number[] {
   if (!value?.trim()) return FLOO_DEFAULT_PREVIEW_PORTS;
@@ -53,9 +52,6 @@ export const flooPlugin: SandboxProviderPlugin<FlooApiConfig> = {
   },
   createProvider(config, ports: SandboxProviderPorts = {}) {
     return flooSandboxProvider(config, ports);
-  },
-  validateCredential(input, ports = {}) {
-    return validateFlooConnection(input, { fetchImpl: ports.fetchImpl });
   },
   previewHostProblem(url, env) {
     const domain = env.FLOO_PREVIEW_DOMAIN?.trim().toLowerCase() || FLOO_PREVIEW_DOMAIN;
