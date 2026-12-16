@@ -25,11 +25,12 @@ native state; the packages are the contract layer on top.
 | `@useagent/sandbox-contract` | The provider-neutral sandbox contract (types only, no runtime) and its shared conformance suite. |
 | `@useagent/sandbox-cube` | The Cube (E2B-compatible) sandbox provider, as a plugin behind the sandbox contract. |
 | `@useagent/sandbox-daytona` | The Daytona sandbox provider, as a plugin behind the sandbox contract. |
+| `@useagent/sandbox-floo` | The Floo sandbox provider, as a plugin behind the sandbox contract. |
 | `@useagent/sandbox-local` | A developer's own machine as a sandbox provider, as a plugin that talks to the runner through `runner-protocol`. |
 
 Three of these are shared by the frontend and the backend: `agent-client`,
 `agent-harness`, and `artifact-workspace`. The backend also uses `artifact-formats`,
-`runner-protocol`, `sandbox-contract`, and the four sandbox provider packages; the
+`runner-protocol`, `sandbox-contract`, and the five sandbox provider packages; the
 frontend does not import those. `cli` and `runner` are standalone tools that no app
 imports: `cli` is a `useagent` binary and `runner` is built into the per-machine runner.
 `conformance` is a test suite that runs on its own.

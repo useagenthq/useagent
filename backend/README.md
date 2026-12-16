@@ -101,8 +101,8 @@ aliases for older rows, but aliases resolve to the same native engine contract.
 Every sandbox vendor is a plugin package. `packages/sandbox-contract` holds the
 provider-neutral contract (`SandboxProvider`, `SandboxHandle`, the
 `SandboxProviderPlugin` shape and the shared create/get/list conformance
-helper); `packages/sandbox-daytona`, `packages/sandbox-cube` and
-`packages/sandbox-box` each export one plugin that owns its API client, env
+helper); `packages/sandbox-daytona`, `packages/sandbox-cube`,
+`packages/sandbox-box` and `packages/sandbox-floo` each export one plugin that owns its API client, env
 config, credential validation, preview auth headers and runtime layout (home
 directory, root or not); `packages/sandbox-local` is the plugin for a
 developer's own machine, an RPC client over the runner link the backend holds
@@ -119,20 +119,20 @@ sign-off; the in-memory fakes hide vendor quirks.
 The matrix describes implemented source capabilities, not current hosted
 proof.
 
-| Capability | Daytona | Cube | Box | Local | Notes |
-|---|---|---|---|---|---|
-| Commands | Yes | Yes | Yes | Yes | Box runs sync commands under a 600 s cap and longer ones detached with an exit marker. Local runs them detached inside the container with pid, log and exit files. |
-| Persistent command sessions | Yes | Yes | Yes | Yes | Box sessions are pid-file process groups under `/home/user/.useagent`. Local sessions live under `/tmp/useagent/sessions` with a FIFO for input. |
-| PTY | Yes | Yes | Yes | Yes | The frontend terminal uses this path; Box uses its managed interactive SSH transport; Local execs inside the container and applies resizes from inside. |
-| File upload and download | Yes | Yes | Yes | Yes | Used for repo materialization and artifacts. Local moves files as byte streams over the link. |
-| Preview links | Yes | Yes | Yes | Yes | Auth headers come from the plugin: token headers for Daytona and Cube, a port-auth cookie for Box. Local links are loopback forwarders on the plane, so the proxies are unchanged. |
-| Native computer use API | Yes | No | No | No | |
-| Desktop workstation | Yes | Yes | No | Untested | Cube drives the workstation through the trusted gateway. The local image carries the desktop stack; it has not been certified. |
-| Recording | Yes | Yes | No | Untested | Daytona uses native recording. Cube uses the X11 and FFmpeg path. |
-| Resume after timeout | Yes | Yes | Yes | Yes | Box archives on its absolute TTL and resumes on the next start. The runner stops idle containers by their auto-stop label and starts them again on demand. |
-| Runs as root | Yes | Yes | No | No | Box and Local run as `user` (uid 1000); all providers retain the same native engine drivers under their declared home/workspace layout. |
-| Labels | Native | Native | Control plane | Control plane | Box and Local labels live in `sandbox_labels`; the sandbox cannot rewrite them. |
-| Pause, checkpoint, snapshot primitives in the shared interface | No | No | No | No | This is still a bounded roadmap item. |
+| Capability | Daytona | Cube | Box | Floo | Local | Notes |
+|---|---|---|---|---|---|---|
+| Commands | Yes | Yes | Yes | Yes | Yes | Box runs sync commands under a 600 s cap and longer ones detached with an exit marker. Local runs them detached inside the container with pid, log and exit files. |
+| Persistent command sessions | Yes | Yes | Yes | Yes | Yes | Floo sessions are tracked by the server process. Box sessions are pid-file process groups under `/home/user/.useagent`. Local sessions live under `/tmp/useagent/sessions` with a FIFO for input. |
+| PTY | Yes | Yes | Yes | Yes | Yes | The frontend terminal uses this path; Box uses its managed interactive SSH transport; Local execs inside the container and applies resizes from inside. |
+| File upload and download | Yes | Yes | Yes | Yes | Yes | Used for repo materialization and artifacts. Local moves files as byte streams over the link. |
+| Preview links | Yes | Yes | Yes | Yes | Yes | Floo tunnels are declared at create. Auth headers come from each plugin. Local links are loopback forwarders on the plane. |
+| Native computer use API | Yes | No | No | No | No | |
+| Desktop workstation | Yes | Yes | No | No | Untested | Cube drives the workstation through the trusted gateway. The local image carries the desktop stack; it has not been certified. |
+| Recording | Yes | Yes | No | No | Untested | Daytona uses native recording. Cube uses the X11 and FFmpeg path. |
+| Resume after timeout | Yes | Yes | Yes | Yes | Yes | Floo retains its workspace between attached micro-VMs. The runner stops idle containers by their auto-stop label and starts them again on demand. |
+| Runs as root | Yes | Yes | No | Yes | No | Box and Local run as `user` (uid 1000); all providers retain the same native engine drivers under their declared home/workspace layout. |
+| Labels | Native | Native | Control plane | Control plane | Control plane | Floo, Box and Local labels live in `sandbox_labels`; the sandbox cannot rewrite them. |
+| Pause, checkpoint, snapshot primitives in the shared interface | No | No | No | No | No | This is still a bounded roadmap item. |
 
 The `local` column is certified by hand on one machine with
 `deploy/local-sandbox/certify/`; the record is
@@ -140,7 +140,7 @@ The `local` column is certified by hand on one machine with
 release gate proves the matrix on Cube and cannot attach a developer's
 machine.
 
-The library default is Daytona unless `SANDBOX_PROVIDER=cube` or `box` is
+The library default is Daytona unless `SANDBOX_PROVIDER=cube`, `box` or `floo` is
 set. The current Hetzner bootstrap configures Cube explicitly. Box is verified
 live (create, commands, files, previews, sessions, archive/resume, delete);
 hosted Daytona credentials, preview-header behavior, confirmed deletion, and
@@ -251,7 +251,7 @@ The important variables are:
   offers a model provider only to the listed accounts. A provider named there
   leaves every catalog, refuses runs like an unknown model, has no Settings card
   and gets no gateway token for anyone else; a provider not named is open to all.
-- `SANDBOX_PROVIDER=daytona|cube|box` to choose the sandbox provider (Box: `BOX_API_KEY`, optional `BOX_SNAPSHOT`, `BOX_MACHINE_TYPE`; or per-user keys via Settings with `USER_COMPUTERS=on`). A developer's own machine (`local`) is never the deployment default: it is chosen per run while that user's enrolled runner is connected.
+- `SANDBOX_PROVIDER=daytona|cube|box|floo` to choose the sandbox provider. Floo uses `FLOO_API_KEY`, an optional `FLOO_SNAPSHOT` image id, and up to eight `FLOO_PREVIEW_PORTS`. Floo is deployment-wide only. Box uses `BOX_API_KEY`, optional `BOX_SNAPSHOT`, `BOX_MACHINE_TYPE`, or per-user keys via Settings with `USER_COMPUTERS=on`. A developer's own machine (`local`) is never the deployment default: it is chosen per run while that user's enrolled runner is connected.
 - `LOCAL_RUNNERS=off` keeps every run on the deployment's provider even when a user's machine is connected. Whether an organization may run threads on members' machines, and lend those machines' Codex and Claude logins, is its runner policy (`PUT /api/runners/policy`).
 - `MEMORY_API_URL` and related memory variables to enable the optional team-memory layer.
 - `GITHUB_TOKEN` or `GITHUB_APP_*` for repository access.
@@ -283,7 +283,7 @@ The important variables are:
 - Runs, SSE, canonicalization, uploads, artifacts, native artifact export, memory capture, and connector delivery are all wired.
 - The provider gateway and knowledge gateway are real backend services, not placeholders.
 - The worker routes production turns through the provider registry. Codex, Claude Code, OpenCode, and Pi retain their native `ProviderDriver` lifecycles on every supported sandbox provider.
-- Daytona, Cube, Box and an enrolled developer's machine (`local`) all run real sandboxes, with the capability differences in the matrix above.
+- Daytona, Cube, Box, Floo and an enrolled developer's machine (`local`) all run real sandboxes, with the capability differences in the matrix above.
 - Better Auth owns sign-in and organizations; existing local user, organization and membership IDs remain the tenancy model. Existing-account password sign-in and configured Google sign-in are available; public signup is closed.
 - Desktop readiness and repair cover noVNC, RFB, the desktop session process set, browser CDP, and the restricted CDP relays. Failure degrades the advertised capability instead of failing the coding run.
 

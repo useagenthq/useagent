@@ -99,6 +99,16 @@ describe("T3 run adapter gate", () => {
     ).toBe("useagent-native-524d46b-a2f93ea");
   });
 
+  test("prefers the baked native Floo image over the generic Floo image", () => {
+    expect(runtimeRunSnapshot({ SANDBOX_PROVIDER: "floo" })).toBe("");
+    expect(runtimeRunSnapshot({ SANDBOX_PROVIDER: "floo", FLOO_SNAPSHOT: "generic" })).toBe("generic");
+    expect(runtimeRunSnapshot({
+      SANDBOX_PROVIDER: "floo",
+      FLOO_SNAPSHOT: "generic",
+      RUNTIME_FLOO_SNAPSHOT: "useagent-native-floo",
+    })).toBe("useagent-native-floo");
+  });
+
   test("inherits the configured Daytona snapshot unless a T3 override is present", () => {
     expect(
       runtimeRunSnapshot({

@@ -75,6 +75,11 @@ services:
       CUBE_API_KEY: ${CUBE_API_KEY:-}
       CUBE_TEMPLATE_ID: ${CUBE_TEMPLATE_ID:-}
       CUBE_SANDBOX_DOMAIN: ${CUBE_SANDBOX_DOMAIN:-cube.app}
+      FLOO_API_KEY: ${FLOO_API_KEY:-}
+      FLOO_API_URL: ${FLOO_API_URL:-https://api.getfloo.com}
+      FLOO_SNAPSHOT: ${FLOO_SNAPSHOT:-}
+      FLOO_PREVIEW_PORTS: ${FLOO_PREVIEW_PORTS:-}
+      FLOO_PREVIEW_DOMAIN: ${FLOO_PREVIEW_DOMAIN:-getfloo.com}
     ports:
       - "127.0.0.1:3201:3201"
     volumes:
@@ -122,6 +127,11 @@ services:
       CUBE_API_KEY: ${CUBE_API_KEY:-}
       CUBE_TEMPLATE_ID: ${CUBE_TEMPLATE_ID:-}
       CUBE_SANDBOX_DOMAIN: ${CUBE_SANDBOX_DOMAIN:-cube.app}
+      FLOO_API_KEY: ${FLOO_API_KEY:-}
+      FLOO_API_URL: ${FLOO_API_URL:-https://api.getfloo.com}
+      FLOO_SNAPSHOT: ${FLOO_SNAPSHOT:-}
+      FLOO_PREVIEW_PORTS: ${FLOO_PREVIEW_PORTS:-}
+      FLOO_PREVIEW_DOMAIN: ${FLOO_PREVIEW_DOMAIN:-getfloo.com}
     ports:
       - "127.0.0.1:3202:3202"
     volumes:
