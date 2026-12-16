@@ -148,7 +148,7 @@ function lineCount(text: string): number {
 const FRONTEND_SIZE_BASELINE: Record<string, number> = {
   "app/(library)/agent/artifacts/[id]/artifact-editor-surfaces.tsx": 1054,
   "components/agent-ui/rich-approval-card.tsx": 855,
-  "components/chat/session-view.tsx": 990,
+  "components/chat/session-view.tsx": 984,
 };
 
 describe("file-size ratchet (frontend)", () => {

@@ -1,4 +1,6 @@
 import type { PermissionMode } from "@useagent/agent-client/wire";
+import { sql } from "drizzle-orm";
+import { db, type DbTx, type Executor } from "../db/client";
 import { SANDBOX_NAME_PREFIX } from "../sandboxes/sandbox-names";
 import { resolvePreviewSandbox } from "../runs/preview-proxy";
 import { approvalDecisionAllowed, readOnlyRefusal } from "./permission-mode";
@@ -67,6 +69,35 @@ export function approvalEventId(
   return `pe_${runId}_${requestId}_approval_${state}`;
 }
 
+/** An automatic answer's lifecycle fence (Stop, settlement, recovery ownership):
+ *  true while the run still owns the answer. Called bare it is a quick check;
+ *  the reply calls it again with the transaction it writes the answer from, and
+ *  a fence reads the run row for share first there (the lock acceptRunCancel
+ *  takes for update), so Stop either lands before that check and the answer is
+ *  dropped, or waits until the answer is out. */
+export type AutomaticAnswerFence = (exec?: Executor) => boolean | Promise<boolean>;
+
+/** The longest any one statement of an automatic answer's transaction runs, lock
+ *  waits included. Once the fence holds the run row for share, Stop's update lock
+ *  on that row waits for this transaction to end. Its statements are key lookups
+ *  and row locks that take milliseconds; ten seconds is far above that. A
+ *  statement that runs out rolls the answer back unsent and leaves the request
+ *  pending. */
+const AUTOMATIC_ANSWER_STATEMENT_TIMEOUT_MS = 10_000;
+
+/** The transaction an automatic answer is written from, each statement in it
+ *  bounded by `statementTimeoutMs`. Nothing else in it waits: the write only
+ *  queues the frame on an open socket, and the runtime's reply is awaited after
+ *  the commit. */
+export function automaticAnswerTransaction(
+  statementTimeoutMs = AUTOMATIC_ANSWER_STATEMENT_TIMEOUT_MS,
+): RuntimeApprovalReplyDependencies["transaction"] {
+  return (work) => db.transaction(async (tx) => {
+    await tx.execute(sql`select set_config('statement_timeout', ${`${statementTimeoutMs}ms`}, true)`);
+    return work(tx);
+  });
+}
+
 /** What the reply path talks to; a test hands in fakes for the runtime and the ledger. */
 export interface RuntimeApprovalReplyDependencies {
   readonly resolveSandbox: typeof resolveRuntimeApprovalSandbox;
@@ -74,6 +105,7 @@ export interface RuntimeApprovalReplyDependencies {
   readonly dispatch: typeof dispatchRuntimeCommand;
   readonly recordEvent: typeof recordProviderEvent;
   readonly eventExists: typeof providerEventExists;
+  readonly transaction: <T>(work: (tx: DbTx) => Promise<T>) => Promise<T>;
 }
 
 export function runtimeApprovalRequest(
@@ -156,20 +188,41 @@ export async function replyToRuntimeApproval(input: {
   readonly expectedSandbox?: ExpectedSandboxBinding | null;
   /** The run's permission policy: a read-only run never lets a command or file change through. */
   readonly permissionMode: PermissionMode;
+  /** An automatic answer's fence, checked in the transaction the answer is
+   *  written from: after the runtime read and any socket open. */
+  readonly canReply?: AutomaticAnswerFence;
+  /** An automatic answer's policy, decided again on the runtime's own copy of
+   *  the request: recovery decides from the ledger's copy, which is redacted. */
+  readonly qualifies?: (request: RuntimeApprovalRequest) => boolean;
 }, dependencies: Partial<RuntimeApprovalReplyDependencies> = {}): Promise<{ alreadyAnswered: boolean }> {
   const resolveSandbox = dependencies.resolveSandbox ?? resolveRuntimeApprovalSandbox;
   const request = dependencies.request ?? requestRuntimeEnvironment;
   const dispatch = dependencies.dispatch ?? dispatchRuntimeCommand;
   const recordEvent = dependencies.recordEvent ?? recordProviderEvent;
   const eventExists = dependencies.eventExists ?? providerEventExists;
+  const transaction = dependencies.transaction ?? automaticAnswerTransaction();
   const respondedEventId = approvalEventId(input.runId, input.requestId, "responded");
   if (await eventExists(respondedEventId)) return { alreadyAnswered: true };
 
   const decision = validateRuntimeApprovalDecision(input.decision);
+  if (input.permissionMode === "safe-operations" && decision === "acceptForSession") {
+    throw new RuntimeApprovalError(
+      "approval_session_grant_forbidden",
+      403,
+      "Safe operations cannot always allow a request for the provider session",
+    );
+  }
   const sandbox = await resolveSandbox(input.threadId, input.expectedSandbox);
   const signal = AbortSignal.any([input.signal, AbortSignal.timeout(RUNTIME_APPROVAL_TIMEOUT_MS)]);
   const snapshot = await readRuntimeThreadView(sandbox, input.sessionId, signal, request);
   const pending = assertRuntimeApprovalPending(snapshot, input.sessionId, input.requestId);
+  if (input.qualifies && !input.qualifies(pending)) {
+    throw new RuntimeApprovalError(
+      "approval_reply_fenced",
+      409,
+      "the runtime's copy of this request does not qualify for the automatic answer",
+    );
+  }
   if (!approvalDecisionAllowed(input.permissionMode, pending, decision)) {
     throw new RuntimeApprovalError(
       "approval_refused_read_only",
@@ -192,6 +245,24 @@ export async function replyToRuntimeApproval(input: {
       payload: { requestId: input.requestId, decision },
     }, { required: true });
   }
+  // Stop or a lost owner can land during the reads above or while dispatch opens
+  // a socket, and a socket sends even on an aborted signal, so an automatic
+  // answer is written from inside the transaction that holds its fence's locks.
+  const canReply = input.canReply;
+  const fence = canReply ? {
+    sendWithin: <T>(send: () => T) => transaction(async (tx) => {
+      signal.throwIfAborted();
+      if (!(await canReply(tx))) {
+        throw new RuntimeApprovalError(
+          "approval_reply_fenced",
+          409,
+          "the run stopped or changed owner before this automatic answer was sent",
+        );
+      }
+      signal.throwIfAborted();
+      return send();
+    }),
+  } : {};
   await dispatch(sandbox, {
     ...buildV2RuntimeRequestRespond({
       commandId: `${SANDBOX_NAME_PREFIX}-approval-${crypto.randomUUID()}`,
@@ -200,7 +271,7 @@ export async function replyToRuntimeApproval(input: {
       decision,
     }),
     threadId: input.sessionId,
-  }, signal);
+  }, signal, fence);
   await recordEvent({
     id: respondedEventId,
     runId: input.runId,

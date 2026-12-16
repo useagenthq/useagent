@@ -727,21 +727,25 @@ describe("overlapping ticks", () => {
   });
 });
 
-// A read-only run answers the runtime's own approval requests itself while its
-// worker lives (permission-mode-enforcement.test.ts). Across a restart the
-// parked run's re-probe surfaces the request as a recovered event instead, and
-// the reconcile loop must decline it the same way: through the reply path, once,
-// with the receipt and the refusal step durable, and the turn then goes on.
-describe("read-only refusal across a restart", () => {
+// Control-plane permission policies answer the runtime's own approval requests
+// while the worker lives (permission-mode-enforcement.test.ts). Across a
+// restart the parked run's re-probe surfaces each request as a recovered event,
+// and the reconcile loop must apply the same policy through the durable reply
+// path.
+describe("permission policy answers across a restart", () => {
   const requestId = "approval-1";
   const REFUSAL = "Refused to change files: this run is read-only";
-  const requestedEvent = (runId: string): HarnessInterimEvent => ({
+  const requestedEvent = (
+    runId: string,
+    requestKind = "file-change",
+    detail = "write build/out",
+  ): HarnessInterimEvent => ({
     id: approvalEventId(runId, requestId, "requested"),
     runScopedId: true,
     provider: "t3",
     eventType: "approval.requested",
     sessionId: "ses_x",
-    payload: { id: requestId, sessionID: "ses_x", requestKind: "file-change", detail: "write build/out" },
+    payload: { id: requestId, sessionID: "ses_x", requestKind, detail },
   });
   const resolvedEvent = (runId: string): HarnessInterimEvent => ({
     id: approvalEventId(runId, requestId, "resolved"),
@@ -752,7 +756,7 @@ describe("read-only refusal across a restart", () => {
     payload: { requestId, decision: "decline" },
   });
   /** The runtime as the reply path sees it: the request pending on the thread, and every dispatch it receives. */
-  function fakeRuntime() {
+  function fakeRuntime(requestKind = "file-change", detail = "write build/out") {
     const dispatched: Record<string, unknown>[] = [];
     const pending = {
       snapshotSequence: 1,
@@ -760,10 +764,10 @@ describe("read-only refusal across a restart", () => {
         thread: { id: "ses_x", runtimeMode: "approval-required", activeProviderThreadId: null },
         runs: [{ id: "turn-1", ordinal: 1, userMessageId: `${SANDBOX_NAME_PREFIX}-message-turn-1`, status: "running", providerThreadId: null, requestedAt: "x", startedAt: null, completedAt: null }],
         messages: [],
-        turnItems: [{ id: "item-1", threadId: "ses_x", runId: "turn-1", type: "approval_request", status: "waiting", title: null, updatedAt: "x", ordinal: 1, requestId, requestKind: "file-change", prompt: "write build/out" }],
+        turnItems: [{ id: "item-1", threadId: "ses_x", runId: "turn-1", type: "approval_request", status: "waiting", title: null, updatedAt: "x", ordinal: 1, requestId, requestKind, prompt: detail }],
         providerSessions: [],
         providerThreads: [],
-        runtimeRequests: [{ id: requestId, kind: "file-change", status: "pending" }],
+        runtimeRequests: [{ id: requestId, kind: requestKind, status: "pending" }],
         subagents: [],
       },
     };
@@ -781,6 +785,8 @@ describe("read-only refusal across a restart", () => {
     db.update(reconcileQueue).set({ nextAttemptAt: new Date(Date.now() - 1_000) }).where(eq(reconcileQueue.runId, runId));
   const refusals = async (runId: string) =>
     (await getStepsApi(runId)).filter((step) => step.label === REFUSAL && step.chip === "read-only");
+  const safeAllows = async (runId: string) =>
+    (await getStepsApi(runId)).filter((step) => step.label === "Allowed by Safe operations: run a command" && step.chip === "safe-operations");
 
   test("a pending file change is declined after a restart, never approved, and the turn goes on", async () => {
     const { runId, threadId } = await seedRunning("opencode", "read-only");
@@ -830,6 +836,55 @@ describe("read-only refusal across a restart", () => {
     await runDueReconciles(probe, async () => {}, approvals);
     expect(dispatched).toHaveLength(0);
     expect(await refusals(runId)).toHaveLength(0);
+    expect(await getReconcile(runId)).not.toBeNull();
+  });
+
+  test("a Safe operations nonmatch is accepted once after a restart", async () => {
+    const { runId, threadId } = await seedRunning("opencode", "safe-operations");
+    await park(runId, threadId);
+    const secret = "Authorization: Bearer sk-test-123";
+    const detail = `printf '${secret}'`;
+    const { approvals, dispatched } = fakeRuntime("command", detail);
+    const probe: ReconcileProbe = async () => ({
+      status: "in_progress",
+      events: [requestedEvent(runId, "command", detail)],
+    });
+
+    await runDueReconciles(probe, async () => {}, approvals);
+    expect(dispatched).toEqual([
+      expect.objectContaining({ type: "runtime-request.respond", requestId, decision: "accept" }),
+    ]);
+    const [receipt] = await db
+      .select()
+      .from(providerEvents)
+      .where(eq(providerEvents.id, approvalEventId(runId, requestId, "responded")));
+    expect(JSON.parse(receipt!.payload as string)).toEqual({ requestId, decision: "accept" });
+    expect(await safeAllows(runId)).toHaveLength(1);
+    expect((await getStepsApi(runId)).some((step) => step.label.includes(secret))).toBe(false);
+    expect(JSON.stringify(await getStepsApi(runId))).not.toContain("sk-test-123");
+
+    await makeDue(runId);
+    await runDueReconciles(probe, async () => {}, approvals);
+    expect(dispatched).toHaveLength(1);
+    expect(await safeAllows(runId)).toHaveLength(1);
+  });
+
+  test("a Safe operations match remains pending after a restart", async () => {
+    const { runId, threadId } = await seedRunning("opencode", "safe-operations");
+    await park(runId, threadId);
+    const { approvals, dispatched } = fakeRuntime("command", "rm -rf build");
+    const probe: ReconcileProbe = async () => ({
+      status: "in_progress",
+      events: [requestedEvent(runId, "command", "rm -rf build")],
+    });
+
+    await runDueReconciles(probe, async () => {}, approvals);
+    expect(dispatched).toHaveLength(0);
+    const receipts = await db
+      .select()
+      .from(providerEvents)
+      .where(eq(providerEvents.id, approvalEventId(runId, requestId, "responded")));
+    expect(receipts).toHaveLength(0);
     expect(await getReconcile(runId)).not.toBeNull();
   });
 });

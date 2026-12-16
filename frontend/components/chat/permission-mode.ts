@@ -1,5 +1,5 @@
 // The per-run permission mode as the composers see it, presentation-free: the
-// wire's PermissionMode (@useagent/agent-client), the three choices a person is
+// wire's PermissionMode (@useagent/agent-client), the four choices a person is
 // offered with the edits switch folded into Guard, which of them an engine can
 // honour, and the props every control that offers the mode takes from a
 // composer. The chip in components/pro renders it today; a different control
@@ -14,10 +14,20 @@ import type { PermissionMode } from "@useagent/agent-client/wire";
 
 export type { PermissionMode };
 
-/** The three choices a person is offered. Guard folds the edits switch into the
+/** The four choices a person is offered. Guard folds the edits switch into the
  *  stored mode ("approval-required" or "auto-accept-edits"); "auto" is an
  *  operator posture a control shows but never offers. */
-export type PermissionChoice = "read-only" | "guard" | "full-access";
+export type PermissionChoice = "read-only" | "guard" | "safe-operations" | "full-access";
+
+/** Stored modes a person can choose. The operator-only Auto posture is shown
+ * through the existing Auto face but is never submitted directly. */
+export const SELECTABLE_PERMISSION_MODES: readonly PermissionMode[] = [
+  "read-only",
+  "approval-required",
+  "auto-accept-edits",
+  "safe-operations",
+  "full-access",
+];
 
 /** The choice a stored mode belongs to; null for the operator-only "auto". */
 export function choiceForMode(mode: PermissionMode): PermissionChoice | null {
@@ -46,6 +56,10 @@ export function modeWithAutoApply(mode: PermissionMode, applyEdits: boolean): Pe
  *  below Full access can be enforced there and the run would be refused. */
 export function permissionModeOffered(engine: string | undefined, mode: PermissionMode): boolean {
   return mode === "full-access" || engine !== "pi";
+}
+
+export function selectablePermissionModes(engine: string | undefined): readonly PermissionMode[] {
+  return SELECTABLE_PERMISSION_MODES.filter((mode) => permissionModeOffered(engine, mode));
 }
 
 /** The mode a composer sends for `engine`: the one chosen when the engine can

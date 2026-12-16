@@ -4,7 +4,8 @@
 import { setTimeout as delay } from "node:timers/promises";
 import type { SandboxHandle } from "../sandboxes/provider";
 import type { createSecretRedactor } from "../secrets/redact";
-import { refuseReadOnlyRequest, replyToRuntimeApproval, runtimeApprovalRequest } from "./runtime-approval";
+import { refuseReadOnlyRequest, replyToRuntimeApproval, RuntimeApprovalError, runtimeApprovalRequest, type RuntimeApprovalRequest } from "./runtime-approval";
+import { answerSafeOpsRequest, safeOpsApprovalDecision } from "./safe-ops-approval";
 import {
   buildRuntimeEnvironmentRequestCommand,
   decodeRuntimeEnvironmentCommandOutput,
@@ -22,6 +23,7 @@ import { runtimeThreadView } from "./runtime-v2-view";
 import { createNoProgressWatchdog } from "./turn-no-progress";
 import { watchTurnLiveness } from "./turn-liveness";
 import { createTurnProjector, type TurnProjector } from "./turn-projector";
+import { runTakesAutomaticAnswer } from "../runs/automatic-answer-fence";
 import { RUNTIME_EMPTY_TERMINAL_OUTPUT_ERROR, RuntimeTurnFailedError } from "./turn-recovery";
 import type { EngineRunContext } from "./types";
 
@@ -30,6 +32,7 @@ const RUNTIME_POLL_INTERVAL_MS = 125;
 const RUNTIME_TERMINAL_OUTPUT_DRAIN_MS = 15_000;
 const RUNTIME_TERMINAL_OUTPUT_DRAIN_SECONDS = 2;
 const RUNTIME_TERMINAL_CLEANUP_MS = 250;
+const SAFE_OPS_RETRY_DELAYS_MS = [1_000, 2_000, 4_000] as const;
 
 export async function readThreadSnapshot(
   ctx: EngineRunContext,
@@ -140,8 +143,10 @@ export async function readRuntimeTerminalSnapshot(
 export interface RuntimeTurnWaitDependencies {
   readonly readThreadSnapshot: typeof readThreadSnapshot;
   readonly followRuntimeThread: typeof followRuntimeThread;
-  /** How a read-only run declines a request; the real reply path unless a test injects one. */
+  /** How a control-plane permission policy answers a request; the real reply path unless a test injects one. */
   readonly replyToRuntimeApproval?: typeof replyToRuntimeApproval;
+  readonly safeOpsRetryDelay?: (delayMs: number, signal: AbortSignal) => Promise<void>;
+  readonly safeOpsCanAnswer?: (runId: string) => boolean | Promise<boolean>;
   readonly watchLiveness?: typeof watchTurnLiveness;
   readonly guardForeignRuns?: typeof createForeignRunGuard;
   readonly followChildThreads?: typeof createChildThreadFollower;
@@ -204,26 +209,79 @@ export async function waitForRuntimeTurn(
   const children = (dependencies.followChildThreads ?? createChildThreadFollower)({
     ctx, sandbox, parentThreadId: threadId, redact, signal: streamSignal,
   });
-  // A read-only run answers the runtime's own approval requests itself: every
-  // command and file change is declined the moment it is recorded, through the
-  // same reply path a person uses, so the sandbox never writes and the record
-  // shows the refusal. Reads pass; a person may still answer those.
-  const refusedRequests = new Set<string>();
-  const observe = async (activity: RuntimeThreadSnapshot["thread"]["activities"][number]): Promise<void> => {
+  // Control-plane permission policies answer the runtime's own approval
+  // requests through the same reply path a person uses. Read only refuses
+  // writes; Safe operations accepts only requests outside its command policy.
+  const answeredRequests = new Set<string>();
+  const attemptedSafeOpsRequests = new Set<string>();
+  const answerSafeOps = async (request: RuntimeApprovalRequest): Promise<boolean> => {
+    if (attemptedSafeOpsRequests.has(request.id)) return answeredRequests.has(request.id);
+    attemptedSafeOpsRequests.add(request.id);
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        const allowed = await answerSafeOpsRequest({
+          runId: ctx.runId,
+          threadId: ctx.threadId ?? ctx.runId,
+          sessionId: threadId,
+          request,
+          signal: ctx.signal,
+          expectedSandbox: ctx.expectedSandbox ?? null,
+          canReply: (exec) => dependencies.safeOpsCanAnswer?.(ctx.runId) ?? runTakesAutomaticAnswer(ctx.orgId, ctx.runId, exec),
+        }, answeredRequests, dependencies.replyToRuntimeApproval ?? replyToRuntimeApproval);
+        if (allowed && !allowed.alreadyAnswered) await ctx.emit(allowed.step);
+        return allowed !== null;
+      } catch (error) {
+        if (error instanceof RuntimeApprovalError && error.code === "approval_not_pending") {
+          answeredRequests.add(request.id);
+          console.error(
+            `[runtime-turn] Safe operations answer for ${request.id} on run ${ctx.runId} failed; the request is no longer pending:`,
+            error,
+          );
+          return true;
+        }
+        const retryDelayMs = SAFE_OPS_RETRY_DELAYS_MS[attempt];
+        if (retryDelayMs === undefined) {
+          console.error(
+            `[runtime-turn] Safe operations answer for ${request.id} on run ${ctx.runId} failed after bounded retries; leaving it pending for a member:`,
+            error,
+          );
+          return false;
+        }
+        console.error(
+          `[runtime-turn] Safe operations answer for ${request.id} on run ${ctx.runId} failed; retrying in ${retryDelayMs}ms:`,
+          error,
+        );
+        const retryDelay = dependencies.safeOpsRetryDelay ??
+          ((delayMs: number, signal: AbortSignal) => delay(delayMs, undefined, { signal }));
+        await retryDelay(retryDelayMs, ctx.signal);
+        ctx.signal.throwIfAborted();
+      }
+    }
+  };
+  const observe = async (activity: RuntimeThreadSnapshot["thread"]["activities"][number]) => {
     watchdog.observeActivity(activity);
-    if (ctx.permissionMode !== "read-only") return;
+    if (ctx.permissionMode !== "read-only" && ctx.permissionMode !== "safe-operations") return;
     const request = runtimeApprovalRequest(activity, threadId);
-    if (!request || refusedRequests.has(request.id)) return;
-    refusedRequests.add(request.id);
-    const refused = await refuseReadOnlyRequest({
-      runId: ctx.runId,
-      threadId: ctx.threadId ?? ctx.runId,
-      sessionId: threadId,
-      request,
-      signal: ctx.signal,
-      expectedSandbox: ctx.expectedSandbox ?? null,
-    }, dependencies.replyToRuntimeApproval);
-    if (refused) await ctx.emit(refused.step);
+    if (!request) return;
+    if (ctx.permissionMode === "safe-operations") {
+      if (!safeOpsApprovalDecision(request)) return;
+      return { policyAnswered: true, afterRecord: () => answerSafeOps(request) };
+    }
+    if (answeredRequests.has(request.id)) return;
+    return {
+      afterRecord: async () => {
+        answeredRequests.add(request.id);
+        const refused = await refuseReadOnlyRequest({
+          runId: ctx.runId,
+          threadId: ctx.threadId ?? ctx.runId,
+          sessionId: threadId,
+          request,
+          signal: ctx.signal,
+          expectedSandbox: ctx.expectedSandbox ?? null,
+        }, dependencies.replyToRuntimeApproval);
+        if (refused) await ctx.emit(refused.step);
+      },
+    };
   };
   const applySnapshot = async (snapshot: RuntimeThreadSnapshot): Promise<boolean> => {
     const applied = await projector.apply(snapshot, observe);

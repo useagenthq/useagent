@@ -1,5 +1,5 @@
 import type { NativeFrame } from "./native-events";
-import { asRecord } from "./types";
+import { asRecord, isLiveStatus, type PermissionMode, type RunStatus } from "./types";
 
 export type ApprovalDecision = "accept" | "acceptForSession" | "decline" | "cancel";
 
@@ -31,6 +31,7 @@ export function selectPendingApproval(frames: readonly NativeFrame[]): PendingAp
   for (const frame of [...frames].sort((a, b) => a.seq - b.seq)) {
     if (frame.provider !== "t3") continue;
     if (frame.eventType === "approval.requested") {
+      if (asRecord(frame.payload)?.answered_by === "safe-operations") continue;
       const approval = parseApproval(frame);
       if (approval) pending.set(approval.id, approval);
       continue;
@@ -42,4 +43,26 @@ export function selectPendingApproval(frames: readonly NativeFrame[]): PendingAp
     }
   }
   return [...pending.values()].at(-1) ?? null;
+}
+
+/** The pending approval and the mode of its owning run, found in the existing active-turn scan. */
+export function selectPendingApprovalOwner(turns: readonly {
+  readonly status: RunStatus;
+  readonly run: { readonly id: string; readonly permission_mode?: PermissionMode };
+  readonly native?: { readonly nativeFrames: readonly NativeFrame[] };
+}[]): { readonly runId: string; readonly request: PendingApproval; readonly sessionGrantAllowed: boolean } | null {
+  for (let index = turns.length - 1; index >= 0; index -= 1) {
+    const turn = turns[index];
+    if (!turn) continue;
+    if (!isLiveStatus(turn.status)) continue;
+    const request = selectPendingApproval(turn.native?.nativeFrames ?? []);
+    if (request) {
+      return {
+        runId: turn.run.id,
+        request,
+        sessionGrantAllowed: turn.run.permission_mode !== "safe-operations",
+      };
+    }
+  }
+  return null;
 }

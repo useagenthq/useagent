@@ -21,11 +21,14 @@ export function NativeApprovalCard({
   request,
   submitting,
   error,
+  sessionGrantAllowed = true,
   onRespond,
 }: {
   request: PendingApproval;
   submitting: boolean;
   error: string | null;
+  /** Safe operations checks every request, so it cannot offer a session-wide bypass. */
+  sessionGrantAllowed?: boolean;
   onRespond: (decision: ApprovalDecision) => void | Promise<void>;
 }) {
   const respond = (decision: ApprovalDecision) => () => void onRespond(decision);
@@ -33,12 +36,16 @@ export function NativeApprovalCard({
   const actions: ApprovalAction[] = [
     { id: "cancel", label: "Stop task", tone: "ghost", onSelect: respond("cancel") },
     { id: "decline", label: "Decline", tone: "secondary", onSelect: respond("decline") },
-    {
-      id: "acceptForSession",
-      label: "Always allow this session",
-      tone: "secondary",
-      onSelect: respond("acceptForSession"),
-    },
+    ...(sessionGrantAllowed
+      ? [
+          {
+            id: "acceptForSession",
+            label: "Always allow this session",
+            tone: "secondary" as const,
+            onSelect: respond("acceptForSession"),
+          },
+        ]
+      : []),
     {
       id: "accept",
       label: submitting ? "Responding…" : "Approve once",

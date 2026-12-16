@@ -23,12 +23,13 @@
 import type { SecretRedactor } from "../secrets/redact";
 import type { RuntimeActivity, RuntimeMessage, RuntimeThreadSnapshot } from "./runtime-orchestration";
 import { fileChangeTextBytes, withoutFileChangeText } from "./runtime-step-io";
+import { trimShellBlanks } from "./safe-ops-scanner";
 import { v2RunSettled, type V2Projection, type V2Run, type V2ThreadSnapshot, type V2TurnItem } from "./runtime-v2-wire";
 
 type Rec = Readonly<Record<string, unknown>>;
 type Turn = NonNullable<RuntimeThreadSnapshot["thread"]["latestTurn"]>;
 
-const DETAIL_LIMIT = 4_000;
+export const RUNTIME_DETAIL_LIMIT = 4_000;
 /** The runtime's own record rides along bounded: a durable payload over its
  *  byte limit is replaced whole, which would lose the fields the plane reads. */
 const RECORD_STRING_LIMIT = 1_000;
@@ -121,11 +122,11 @@ export function recordedRuntimeActivity(activity: RuntimeActivity, redact: Redac
     ...activity,
     payload: {
       ...payload,
-      ...(typeof payload.detail === "string" ? { detail: cut(payload.detail, DETAIL_LIMIT, redact) } : {}),
-      ...(typeof payload.summary === "string" ? { summary: cut(payload.summary, DETAIL_LIMIT, redact) } : {}),
+      ...(typeof payload.detail === "string" ? { detail: cut(payload.detail, RUNTIME_DETAIL_LIMIT, redact) } : {}),
+      ...(typeof payload.summary === "string" ? { summary: cut(payload.summary, RUNTIME_DETAIL_LIMIT, redact) } : {}),
       ...(data ? {
         data: Object.fromEntries(Object.entries(data).map(([key, value]) =>
-          [key, BOUNDED_DATA_KEYS.has(key) ? boundedValue(value, 0, DETAIL_LIMIT, redact) : value])),
+          [key, BOUNDED_DATA_KEYS.has(key) ? boundedValue(value, 0, RUNTIME_DETAIL_LIMIT, redact) : value])),
       } : {}),
       ...(v2 ? { v2: boundedV2Record(withoutItemText(v2), redact) } : {}),
     },
@@ -210,6 +211,13 @@ function phaseOf(status: string): Phase {
 function detailText(value: unknown): string | undefined {
   const raw = typeof value === "string" ? value : value === undefined || value === null ? undefined : JSON.stringify(value);
   return raw?.trim() || undefined;
+}
+
+/** An approval prompt, which Safe operations reads as a command: only the blanks
+ *  Bash ignores around a command are trimmed, so a carriage return or a no-break
+ *  space stays in the word it belongs to. Blank reads as absent. */
+function promptText(value: unknown): string | undefined {
+  return typeof value === "string" ? trimShellBlanks(value) || undefined : detailText(value);
 }
 
 /** `server.tool` (Codex MCP) and `mcp__server__tool` (Claude) name a server; anything else is a bare tool. */
@@ -377,7 +385,7 @@ function requestActivities(item: V2TurnItem, projection: V2Projection): RuntimeA
   const question = item.type === "user_input_request";
   const requested = activity(item, question ? "user-input.requested" : "approval.requested", "requested", question
     ? { requestId: item.requestId, questions: item.questions }
-    : { requestId: item.requestId, requestKind: item.requestKind, ...(detailText(item.prompt) ? { detail: detailText(item.prompt) } : {}) },
+    : { requestId: item.requestId, requestKind: item.requestKind, ...(promptText(item.prompt) ? { detail: promptText(item.prompt) } : {}) },
   "approval");
   if (!resolved) return [requested];
   return [requested, activity(item, question ? "user-input.resolved" : "approval.resolved", "resolved", {

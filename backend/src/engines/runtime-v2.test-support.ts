@@ -107,6 +107,18 @@ export function v2Turn(input: {
   }, threadId));
 }
 
+/** A thread whose running turn waits on one command approval, as a reply reads it. */
+export function v2PendingCommandApproval(requestId: string, prompt: string): V2ThreadSnapshot {
+  return v2Snapshot(2, v2Projection({
+    runs: [v2Run({ id: "turn-1", status: "running", completedAt: null })],
+    turnItems: [v2Item({
+      id: "approval-item", type: "approval_request", runId: "turn-1", status: "waiting",
+      requestId, requestKind: "command", prompt,
+    })],
+    runtimeRequests: [{ id: requestId, kind: "command", status: "pending" }],
+  }));
+}
+
 /** A follower that runs `start` first, then hands each scripted state over in order, as the socket would. */
 export function scriptedFollow(states: readonly V2ThreadSnapshot[], options: { readonly fail?: Error } = {}) {
   const calls: FollowRuntimeThreadInput[] = [];

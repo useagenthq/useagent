@@ -8,11 +8,11 @@ import type { RuntimeMode } from "./runtime-orchestration";
 // The per-run permission policy (see PERMISSION_MODES in the wire contract):
 // what a run's resident runtime may do without asking. Guard, Guard with edits
 // auto-applied, Auto and Full access are the runtime's own modes and the
-// runtime enforces them. Read only rides the runtime's "approval-required"
-// mode and the control plane refuses every command and file change the
-// runtime asks about, so the sandbox never writes. The mode is chosen in the
-// composer, stored on the run, handed to the runtime by the adapter, and
-// checked again by the approval reply route.
+// runtime enforces them. Read only and Safe operations ride the runtime's
+// "approval-required" mode. The control plane refuses writes for Read only and
+// accepts only requests outside the destructive-command policy for Safe
+// operations. The mode is chosen in the composer, stored on the run, handed to
+// the runtime by the adapter, and checked again by the approval reply route.
 // ---------------------------------------------------------------------------
 
 export function isPermissionMode(value: unknown): value is PermissionMode {
@@ -39,10 +39,11 @@ export function configuredRuntimeMode(
   return mode;
 }
 
-/** The mode the resident runtime is started and steered with. Read only is
- *  Guard at the runtime; the refusal itself lives in the control plane. */
+/** The mode the resident runtime is started and steered with. Read only and
+ *  Safe operations are Guard at the runtime; their policy lives in the control
+ *  plane. */
 export function runtimeModeFor(mode: PermissionMode): RuntimeMode {
-  return mode === "read-only" ? "approval-required" : mode;
+  return mode === "read-only" || mode === "safe-operations" ? "approval-required" : mode;
 }
 
 /** Pi's bridge advertises no approval mediation (its tools run natively, see
@@ -67,6 +68,7 @@ const PERMISSION_ORDER: readonly PermissionMode[] = [
   "read-only",
   "approval-required",
   "auto-accept-edits",
+  "safe-operations",
   "auto",
   "full-access",
 ];
@@ -74,6 +76,8 @@ const PERMISSION_ORDER: readonly PermissionMode[] = [
 /** The narrower of two modes: a turn handed to another thread may not widen
  *  what the turn that asked for it was allowed to do. */
 export function narrowerPermissionMode(a: PermissionMode, b: PermissionMode): PermissionMode {
+  if ((a === "safe-operations" && b === "auto-accept-edits") ||
+    (a === "auto-accept-edits" && b === "safe-operations")) return "approval-required";
   return PERMISSION_ORDER.indexOf(a) <= PERMISSION_ORDER.indexOf(b) ? a : b;
 }
 
@@ -94,13 +98,15 @@ export function readOnlyRefusal(request: Pick<RuntimeApprovalRequest, "requestKi
 }
 
 /** Whether `decision` may answer `request` on a run in `mode`: a read-only run
- *  only ever declines (or cancels) a request to run a command or change files,
- *  whoever answers it. */
+ * only ever declines (or cancels) a request to run a command or change files.
+ * Safe operations never creates a session-wide grant because later requests
+ * would bypass its per-request policy. */
 export function approvalDecisionAllowed(
   mode: PermissionMode,
   request: Pick<RuntimeApprovalRequest, "requestKind">,
   decision: RuntimeApprovalDecision,
 ): boolean {
+  if (mode === "safe-operations" && decision === "acceptForSession") return false;
   return (
     mode !== "read-only" ||
     decision === "decline" ||

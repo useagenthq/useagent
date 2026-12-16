@@ -9,6 +9,7 @@ import {
   type ApiRunLifecycle,
   type ApiRunSummary,
   type ApiStep,
+  PERMISSION_MODES,
   RUN_STATUSES,
   STEP_KINDS,
 } from "../src/wire";
@@ -81,6 +82,14 @@ describe("run/step wire boundary decoders", () => {
   test("exports the accepted enum values that derive the shared types", () => {
     expect(RUN_STATUSES).toEqual(["queued", "running", "completed", "failed"]);
     expect(STEP_KINDS).toEqual(["command", "file", "task", "done"]);
+    expect(PERMISSION_MODES).toEqual([
+      "read-only",
+      "approval-required",
+      "auto-accept-edits",
+      "safe-operations",
+      "auto",
+      "full-access",
+    ]);
   });
 
   test("decodes valid full and compact run rows", () => {
@@ -89,10 +98,42 @@ describe("run/step wire boundary decoders", () => {
     expect(decodeApiStep(step)).toEqual(step);
   });
 
-  test("keeps a reported permission mode and rejects an unknown one", () => {
-    const guarded = { ...run, permission_mode: "read-only" as const };
-    expect(decodeApiRun(guarded)).toEqual(guarded);
-    expect(decodeApiRun({ ...run, permission_mode: "yolo" })).toBeNull();
+  test("decodes the Safe operations preset from a released-client-compatible run", () => {
+    const wireRun = {
+      ...run,
+      permission_mode: "approval-required" as const,
+      permission_preset: "safe-operations" as const,
+    };
+    // The released decoder (base 9929b79 wire-decode.ts) checks permission_mode only against this literal set and reads no other unknown key.
+    const releasedPermissionModes = new Set([
+      "read-only",
+      "approval-required",
+      "auto-accept-edits",
+      "auto",
+      "full-access",
+    ]);
+    expect(releasedPermissionModes.has(wireRun.permission_mode)).toBe(true);
+    expect(decodeApiRun(wireRun)).toEqual({ ...wireRun, permission_mode: "safe-operations" });
+  });
+
+  test("keeps a run while omitting an unknown future permission mode", () => {
+    expect(decodeApiRun({ ...run, permission_mode: "future-mode" })).toEqual(run);
+  });
+
+  test("keeps full access truthfully and drops an incompatible Safe operations preset", () => {
+    expect(decodeApiRun({
+      ...run,
+      permission_mode: "full-access",
+      permission_preset: "safe-operations",
+    })).toEqual({ ...run, permission_mode: "full-access" });
+  });
+
+  test("keeps a run but drops an unknown mode and incompatible Safe operations preset", () => {
+    expect(decodeApiRun({
+      ...run,
+      permission_mode: "future-mode",
+      permission_preset: "safe-operations",
+    })).toEqual(run);
   });
 
   test("keeps a reported run location, an explicit null included, and drops an unknown one", () => {

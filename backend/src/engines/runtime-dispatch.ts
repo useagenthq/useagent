@@ -44,8 +44,29 @@ function receipt(value: unknown): { readonly sequence: number } {
   return { sequence: sequence as number };
 }
 
-export interface RuntimeDispatchDependencies {
-  readonly open: typeof openRuntimeSocket;
+export interface RuntimeDispatchOptions {
+  readonly open?: typeof openRuntimeSocket;
+  /** Wraps the write, after any socket open: it returns what `send` returns
+   *  (`send` writes the command at once), or throws to leave the command unsent.
+   *  An automatic approval answer sends from inside the transaction that holds
+   *  its Stop and ownership locks. */
+  readonly sendWithin?: <T>(send: () => T) => Promise<T>;
+}
+
+/** Writes `command` on `socket`, through `sendWithin` when given; `call`
+ *  settles with the runtime's answer. */
+async function write(
+  socket: RuntimeSocket,
+  command: RuntimeCommand,
+  options: RuntimeDispatchOptions,
+): Promise<{ readonly call: Promise<unknown> }> {
+  const send = () => {
+    const call = socket.call(RUNTIME_RPC.dispatchCommand, command);
+    // Awaited once `sendWithin` returns; a write that fails before then is not unhandled.
+    call.catch(() => {});
+    return { call };
+  };
+  return options.sendWithin ? options.sendWithin(send) : send();
 }
 
 /**
@@ -59,21 +80,23 @@ export async function dispatchRuntimeCommand(
   sandbox: SandboxHandle,
   command: RuntimeCommand & { readonly threadId: string },
   signal: AbortSignal,
-  dependencies: RuntimeDispatchDependencies = { open: openRuntimeSocket },
+  options: RuntimeDispatchOptions = {},
 ): Promise<{ readonly sequence: number }> {
   const live = turnSockets.get(socketKey(sandbox.id, command.threadId));
   if (live) {
+    const { call } = await write(live, command, options);
     try {
-      return receipt(await answered(live.call(RUNTIME_RPC.dispatchCommand, command), signal));
+      return receipt(await answered(call, signal));
     } catch (error) {
       // An answer from the runtime stands; only a lost socket or a dead handler is retried.
       const answered = error instanceof RuntimeRpcError && error.errorTag !== "Defect" && error.errorTag !== "Interrupt";
       if (answered || signal.aborted) throw error;
     }
   }
-  const socket = await dependencies.open({ sandbox, signal });
+  const socket = await (options.open ?? openRuntimeSocket)({ sandbox, signal });
   try {
-    return receipt(await answered(socket.call(RUNTIME_RPC.dispatchCommand, command), signal));
+    const { call } = await write(socket, command, options);
+    return receipt(await answered(call, signal));
   } finally {
     socket.close();
   }

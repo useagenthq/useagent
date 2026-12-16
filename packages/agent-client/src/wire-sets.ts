@@ -19,15 +19,19 @@ export type MemoryScope = (typeof MEMORY_SCOPES)[number];
 
 /**
  * The permission policy a run was started with: what its resident runtime may
- * do without asking. The last four are the runtime's own modes (Guard is
- * "approval-required"; Guard with edits auto-applied is "auto-accept-edits");
+ * do without asking. The runtime's own modes include Guard
+ * ("approval-required"), Guard with edits auto-applied
+ * ("auto-accept-edits"), Auto, and Full access;
  * "read-only" is Guard plus the control plane refusing every command and file
- * change, so the run can look but never write.
+ * change, so the run can look but never write. "safe-operations" is Guard plus
+ * the control plane accepting file reads and plain commands outside its
+ * fail-closed command policy; every file change remains pending.
  */
 export const PERMISSION_MODES = [
   "read-only",
   "approval-required",
   "auto-accept-edits",
+  "safe-operations",
   "auto",
   "full-access",
 ] as const;

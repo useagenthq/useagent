@@ -188,7 +188,7 @@ Invalid limits and cursors return `400 invalid_pagination`. `next_cursor` is
 
 The messages route accepts only a JSON object containing `text`, `attachments`,
 and `permission_mode`. Attachment ids must be UUIDs. `permission_mode` may be
-`read-only`, `approval-required`, `auto-accept-edits`, `auto`, or `full-access`;
+`read-only`, `approval-required`, `auto-accept-edits`, `safe-operations`, `auto`, or `full-access`;
 omitting it keeps the thread's current mode. Errors are `400 invalid_json`,
 `400 invalid_body`, `400 invalid_idempotency_key`, `400
 reserved_idempotency_key`, `400 permission_mode_unsupported` (with `engine`),
@@ -198,6 +198,12 @@ attachments_require_actor`, `404 not_found`, `409 stale_parent_run`, `409
 idempotency_key_reused` (with a `reason`), `409 upload_unavailable`, `413 request_too_large`,
 `413 prompt_too_large`, `429 fleet_queue_full` (with `retryable: true` and
 `limit`), and `503 run_admission_closed` (with `retryable: true` and `message`).
+
+Run responses represent a Safe operations run as
+`permission_mode: "approval-required"` plus
+`permission_preset: "safe-operations"`. The resident runtime uses Guard while
+the control plane applies the preset. This keeps the response decodable by
+released clients that know the Guard mode but not the newer preset.
 
 The native-child continuation route uses canonical events from the selected
 execution when available and otherwise captures bounded durable result,

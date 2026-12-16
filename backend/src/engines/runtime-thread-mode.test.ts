@@ -3,7 +3,7 @@ import type { SandboxHandle } from "../sandboxes/provider";
 import { runtimeModeFor } from "./permission-mode";
 import type { RuntimeEnvironmentRequest } from "./runtime-environment-client";
 import { buildRuntimeTurnStartCommand, type RuntimeMode, type RuntimeThreadSnapshot } from "./runtime-orchestration";
-import { ensureRuntimeThreadMode } from "./runtime-thread-mode";
+import { assertReadOnlyTurnAllowed, ensureRuntimeThreadMode } from "./runtime-thread-mode";
 import type { RuntimeCommand } from "./runtime-v2-wire";
 import { v2Projection, v2Snapshot } from "./runtime-v2.test-support";
 import { SANDBOX_NAME_PREFIX } from "../sandboxes/sandbox-names";
@@ -74,6 +74,29 @@ function recordedRuntime(initialMode: RuntimeMode) {
 }
 
 describe("runtime thread mode before a turn", () => {
+  test.each(["read-only", "safe-operations"] as const)(
+    "refuses a %s turn on a thread that may hold a session grant",
+    async (permissionMode) => {
+      await expect(assertReadOnlyTurnAllowed({
+        threadId: "thread-1",
+        permissionMode,
+        threadExists: true,
+        hasSessionGrant: async () => true,
+      })).rejects.toThrow("remembers approvals for its session");
+    },
+  );
+
+  test("does not query session grants for a new thread or an ordinary Guard turn", async () => {
+    let queries = 0;
+    const hasSessionGrant = async () => {
+      queries += 1;
+      return true;
+    };
+    await assertReadOnlyTurnAllowed({ threadId: "thread-1", permissionMode: "safe-operations", threadExists: false, hasSessionGrant });
+    await assertReadOnlyTurnAllowed({ threadId: "thread-1", permissionMode: "approval-required", threadExists: true, hasSessionGrant });
+    expect(queries).toBe(0);
+  });
+
   test("a thread already in the run's mode is left alone", async () => {
     const { reads, commands, request, dispatch } = harness([]);
     const prior = view("full-access");
