@@ -82,6 +82,18 @@ describe("SessionDetailsRail", () => {
                   ],
                 },
               }),
+              step("s3", {
+                tool: "webfetch",
+                input: { url: "https://API.Example.com/private?token=secret" },
+              }),
+              step("s4", {
+                tool: "bash",
+                input: { command: "curl https://status.example.org/health" },
+              }),
+              step("s5", {
+                tool: "webfetch",
+                input: { url: "https://api.example.com/again" },
+              }),
             ],
             native: { nativeFrames: [usageFrame], childSessionIds: new Set<string>() },
           }),
@@ -97,13 +109,25 @@ describe("SessionDetailsRail", () => {
     expect(html).toContain('data-testid="details-plan"');
     expect(html).toContain("Wire the limiter");
     expect(html).toContain("1/2");
-    // Usage tiles: 12,000 + 400 input, 480 output, one tool call (the plan is not a call).
+    // Usage tiles: 12,000 + 400 input, 480 output, four tool calls (the plan is not a call).
     expect(html).toContain('data-testid="usage-input"');
     expect(html).toContain(">12.4k<");
     expect(html).toContain(">480<");
     expect(html).toContain('data-testid="usage-tool-calls"');
-    expect(html).toContain(">1<");
+    expect(html).toContain(">4<");
     expect(html).not.toContain("not reported");
+    expect(html).toContain(">Network<");
+    expect(html).toContain('data-testid="details-network-list"');
+    expect(html).toMatch(/>api\.example\.com<\/dt><dd class="[^"]*tabular-nums[^"]*">2</);
+    expect(html).toMatch(/>status\.example\.org<\/dt><dd class="[^"]*tabular-nums[^"]*">1</);
+    expect(html).toContain('class="min-w-0 flex-1 break-words text-text-tertiary"');
+    expect(html).toContain("tabular-nums");
+    expect(html).not.toContain("break-all");
+    expect(html).toContain("tool calls named in a link to fetch, like api.github.com in a curl command.");
+    expect(html).toContain(
+      "It is read from the command text, so it can miss some or list one that was only mentioned, and requests a program makes on its own are not seen here.",
+    );
+    expect(html).not.toContain("private?token=secret");
   });
 
   test("the model line presents the model as the one requested, not as the one that answered", () => {
@@ -131,6 +155,7 @@ describe("SessionDetailsRail", () => {
     );
     expect(html).toContain('data-testid="details-partial"');
     expect(html).toContain("Older turns are still loading");
+    expect(html).toContain("network list cover the loaded ones");
   });
 
   test("without a plan or reported tokens the rail says so instead of guessing", () => {
@@ -147,5 +172,55 @@ describe("SessionDetailsRail", () => {
     expect(html).toContain(">Default branch<");
     expect(html.match(/>not reported</g)).toHaveLength(2);
     expect(html).toContain(">1<");
+    expect(html).toContain('data-testid="details-network-empty"');
+    expect(html).toContain("No outside domains found in tool calls");
+  });
+
+  test("a truncated network list states its literal limit", () => {
+    const steps = Array.from({ length: 51 }, (_, index) =>
+      step(`host-${index}`, {
+        tool: "webfetch",
+        input: { url: `https://host-${String(index + 1).padStart(2, "0")}.example.com/path` },
+      }),
+    );
+    const html = renderToStaticMarkup(
+      <SessionDetailsRail root={run()} newest={run()} turns={[turn({ steps })]} />,
+    );
+
+    expect(html).toContain("Showing the 50 most-named domains.");
+    expect(html).toContain(">host-01.example.com<");
+    expect(html).toContain(">host-50.example.com<");
+    expect(html).not.toContain(">host-51.example.com<");
+  });
+
+  test("says when a long tool call was read only in part", () => {
+    const longCall = step("long", {
+      tool: "bash",
+      input: { command: `curl https://early.example.com/path\necho ${"x".repeat(70_000)}` },
+    });
+    const html = renderToStaticMarkup(
+      <SessionDetailsRail root={run()} newest={run()} turns={[turn({ steps: [longCall] })]} />,
+    );
+
+    expect(html).toContain('data-testid="details-network-partly-read"');
+    expect(html).toContain("Some very long tool calls were read only in part.");
+    expect(html).toContain(">early.example.com<");
+  });
+
+  test("says nothing about partial reading when every call was read whole", () => {
+    const html = renderToStaticMarkup(
+      <SessionDetailsRail
+        root={run()}
+        newest={run()}
+        turns={[
+          turn({
+            steps: [
+              step("short", { tool: "bash", input: { command: "curl https://a.example.com/" } }),
+            ],
+          }),
+        ]}
+      />,
+    );
+    expect(html).not.toContain("details-network-partly-read");
   });
 });
