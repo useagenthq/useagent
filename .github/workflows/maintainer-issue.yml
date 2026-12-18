@@ -1,6 +1,6 @@
 name: maintainer-issue
 
-# Opens or closes issues as github-actions[bot], so maintainer automation never acts from a person's account.
+# Opens, edits or closes issues as github-actions[bot], so maintainer automation never acts from a person's account.
 # Only people with write access can dispatch it. Inputs reach the shell through env, never through
 # ${{ }} inside the script, so an issue title, body or note cannot inject shell commands.
 
@@ -32,6 +32,11 @@ on:
         required: false
         type: string
         default: ""
+      edit:
+        description: Issue number whose title and body are replaced by the title and body inputs, instead of opening an issue
+        required: false
+        type: string
+        default: ""
 
 permissions:
   issues: write
@@ -41,7 +46,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Open or close
+      - name: Open, edit or close
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -50,6 +55,7 @@ jobs:
           LABELS: ${{ inputs.labels }}
           CLOSE: ${{ inputs.close }}
           NOTE: ${{ inputs.note }}
+          EDIT: ${{ inputs.edit }}
         run: |
           set -euo pipefail
           if [ -n "$CLOSE" ]; then
@@ -62,7 +68,12 @@ jobs:
             done
             exit 0
           fi
-          if [ -z "$TITLE" ] || [ -z "$BODY" ]; then echo "Opening an issue needs a title and a body"; exit 1; fi
+          if [ -z "$TITLE" ] || [ -z "$BODY" ]; then echo "Opening or editing an issue needs a title and a body"; exit 1; fi
+          if [ -n "$EDIT" ]; then
+            if ! [[ "$EDIT" =~ ^[0-9]+$ ]]; then echo "Not an issue number: $EDIT"; exit 1; fi
+            gh issue edit "$EDIT" --title "$TITLE" --body "$BODY"
+            exit 0
+          fi
           args=(--title "$TITLE" --body "$BODY")
           if [ -n "$LABELS" ]; then args+=(--label "$LABELS"); fi
           gh issue create "${args[@]}"
