@@ -18,7 +18,7 @@ on:
         type: string
         default: ""
       labels:
-        description: Comma-separated labels that already exist in the repo (optional)
+        description: 'Comma-separated labels (optional); a missing "bounty: $N" label is created, any other must already exist'
         required: false
         type: string
         default: ""
@@ -75,5 +75,20 @@ jobs:
             exit 0
           fi
           args=(--title "$TITLE" --body "$BODY")
-          if [ -n "$LABELS" ]; then args+=(--label "$LABELS"); fi
+          if [ -n "$LABELS" ]; then
+            # A missing "bounty: $N" label is made here; any other label must already exist.
+            existing="$(gh label list --limit 1000 --json name --jq '.[].name')"
+            bounty='^bounty: \$[0-9]+$'
+            IFS=',' read -ra names <<< "$LABELS"
+            missing=()
+            for name in "${names[@]}"; do
+              if grep -Fxq -- "$name" <<< "$existing"; then continue; fi
+              if ! [[ "$name" =~ $bounty ]]; then echo "Label not found: $name"; exit 1; fi
+              missing+=("$name")
+            done
+            for name in ${missing[@]+"${missing[@]}"}; do
+              gh label create "$name" --color 0E8A16 --description "Paid bounty"
+            done
+            args+=(--label "$LABELS")
+          fi
           gh issue create "${args[@]}"
