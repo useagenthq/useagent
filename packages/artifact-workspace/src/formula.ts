@@ -142,13 +142,23 @@ function tokenize(input: string): Token[] {
     }
     if (ch === "'") {
       let value = "";
+      let closed = false;
       i += 1;
-      while (i < n && input[i] !== "'") {
+      while (i < n) {
+        if (input[i] === "'" && input[i + 1] === "'") {
+          value += "'";
+          i += 2;
+          continue;
+        }
+        if (input[i] === "'") {
+          i += 1;
+          closed = true;
+          break;
+        }
         value += input[i];
         i += 1;
       }
-      if (input[i] !== "'") throw new FormulaSyntaxError("unterminated sheet name");
-      i += 1;
+      if (!closed) throw new FormulaSyntaxError("unterminated sheet name");
       tokens.push({ t: "quoted", value });
       continue;
     }
