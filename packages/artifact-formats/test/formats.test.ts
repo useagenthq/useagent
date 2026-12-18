@@ -308,6 +308,91 @@ describe("artifact native formats", () => {
     expect(summary.getCell("A2").formula).toBe("IF('PLAN (2)'!A1 > 0, \"Q1/Q2!A1\", 'PLAN (2)'!A1)");
   });
 
+  test("rewrites an exported sheet name after a doubled apostrophe", async () => {
+    const workbook: Workbook = {
+      schemaVersion: 2,
+      activeSheetId: "summary",
+      sheets: [
+        {
+          id: "summary",
+          name: "Summary",
+          rowCount: 1,
+          colCount: 1,
+          cells: { A1: { v: 42, f: "='O''Brien/Q1'!A1*2" } },
+        },
+        {
+          id: "data",
+          name: "O'Brien/Q1",
+          rowCount: 1,
+          colCount: 1,
+          cells: { A1: { v: 21 } },
+        },
+      ],
+    };
+
+    const output = await renderArtifactExport({ workbook }, "xlsx");
+    const reloaded = new ExcelJS.Workbook();
+    const buffer = Buffer.from(output.bytes);
+    await reloaded.xlsx.load(buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength));
+
+    expect(reloaded.getWorksheet("Summary")!.getCell("A1").formula).toBe("'O''Brien_Q1'!A1*2");
+  });
+
+  test("copies the remainder of an unterminated quoted sheet name unchanged", async () => {
+    const workbook: Workbook = {
+      schemaVersion: 2,
+      activeSheetId: "summary",
+      sheets: [
+        {
+          id: "summary",
+          name: "Summary",
+          rowCount: 1,
+          colCount: 1,
+          cells: { A1: { v: 1, f: "='O''Brien/Q1!A1" } },
+        },
+        {
+          id: "data",
+          name: "O'Brien/Q1",
+          rowCount: 1,
+          colCount: 1,
+          cells: { A1: { v: 1 } },
+        },
+      ],
+    };
+
+    const output = await renderArtifactExport({ workbook }, "xlsx");
+    const reloaded = new ExcelJS.Workbook();
+    const buffer = Buffer.from(output.bytes);
+    await reloaded.xlsx.load(buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength));
+
+    expect(reloaded.getWorksheet("Summary")!.getCell("A1").formula).toBe("'O''Brien/Q1!A1");
+  });
+
+  test("copies an unchanged sheet name after a doubled apostrophe and resumes formula translation", async () => {
+    const workbook: Workbook = {
+      schemaVersion: 2,
+      activeSheetId: "data",
+      sheets: [{
+        id: "data",
+        name: "O'Brien",
+        rowCount: 2,
+        colCount: 2,
+        cells: {
+          A1: { v: 2 },
+          A2: { v: 4 },
+          B1: { v: 3, f: "=AVG('O''Brien'!A1:A2)" },
+        },
+      }],
+    };
+
+    const output = await renderArtifactExport({ workbook }, "xlsx");
+    const reloaded = new ExcelJS.Workbook();
+    const buffer = Buffer.from(output.bytes);
+    await reloaded.xlsx.load(buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength));
+
+    expect(reloaded.getWorksheet("O'Brien")!.getCell("B1").formula).toBe("AVERAGE('O''Brien'!A1:A2)");
+  });
+
   test("exports AVG formulas as Excel AVERAGE formulas without changing literals or sheet names", async () => {
     const workbook: Workbook = {
       schemaVersion: 2,
