@@ -234,6 +234,42 @@ describe("artifact workspace capabilities", () => {
     expect(serializeArtifactCsv(rows)).toBe(source);
   });
 
+  test("keeps an explicit final empty CSV record", () => {
+    expect(serializeArtifactCsv([[""]])).toBe("");
+    expect(parseArtifactCsv(serializeArtifactCsv([[""]]))).toEqual([[""]]);
+    expect(serializeArtifactCsv([[]])).toBe("");
+    expect(parseArtifactCsv(serializeArtifactCsv([[]]))).toEqual([[""]]);
+    expect(parseArtifactCsv('head\n""')).toEqual([["head"], [""]]);
+    expect(parseArtifactCsv("head\n,")).toEqual([["head"], ["", ""]]);
+    expect(parseArtifactCsv("head\n,,")).toEqual([["head"], ["", "", ""]]);
+    expect(csvToWorkbook("head\n,").sheets[0]).toMatchObject({ rowCount: 2, colCount: 2 });
+    expect(serializeArtifactCsv([["head"], [""]])).toBe('head\n""');
+    expect(parseArtifactCsv('head\n""')).toEqual([["head"], [""]]);
+    expect(serializeArtifactCsv([["a"], []])).toBe('a\n""');
+    expect(parseArtifactCsv('a\n""')).toEqual([["a"], [""]]);
+    expect(serializeArtifactCsv([[""], [""]])).toBe('\n""');
+    expect(parseArtifactCsv('\n""')).toEqual([[""], [""]]);
+    expect(serializeArtifactCsv([["head"], ["", ""]])).toBe("head\n,");
+    expect(parseArtifactCsv("head\n,")).toEqual([["head"], ["", ""]]);
+  });
+
+  test("keeps an empty row in the middle as an empty line", () => {
+    const rows = [["a"], [""], ["b"]];
+    const csv = serializeArtifactCsv(rows);
+
+    expect(csv).toBe("a\n\nb");
+    expect(parseArtifactCsv(csv)).toEqual([["a"], [""], ["b"]]);
+  });
+
+  test("does not turn a terminal line break into another CSV record", () => {
+    expect(parseArtifactCsv("head\n")).toEqual([["head"]]);
+    expect(parseArtifactCsv("head\r\n")).toEqual([["head"]]);
+  });
+
+  test("keeps a final record started by an unclosed quote", () => {
+    expect(parseArtifactCsv('a\n"')).toEqual([["a"], [""]]);
+  });
+
   test("publishes one honest fidelity record per workpiece kind", () => {
     // Exactly the four canonical kinds, in profile order, no duplicates.
     expect(ARTIFACT_FIDELITY.map((entry) => entry.kind)).toEqual([
