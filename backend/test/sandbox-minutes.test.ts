@@ -332,7 +332,12 @@ describe("preferred sandbox provider", () => {
   test("the enabled providers are the deployment default plus every vendor with a credential set", () => {
     expect(enabledSandboxProviders({})).toEqual(["daytona"]);
     expect(enabledSandboxProviders({ CUBE_API_KEY: "c" })).toEqual(["daytona", "cube"]);
-    expect(enabledSandboxProviders({ SANDBOX_PROVIDER: "cube", DAYTONA_API_KEY: "d", BOX_API_KEY: "b" })).toEqual(["daytona", "cube", "box"]);
+    expect(enabledSandboxProviders({
+      SANDBOX_PROVIDER: "cube",
+      DAYTONA_API_KEY: "d",
+      BOX_API_KEY: "b",
+      FLOO_API_KEY: "f",
+    })).toEqual(["daytona", "cube", "box", "floo"]);
     expect(enabledSandboxProviders({ SANDBOX_PROVIDER: "box" })).toEqual(["box"]);
   });
 

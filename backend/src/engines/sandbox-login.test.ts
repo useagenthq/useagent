@@ -48,7 +48,7 @@ function ctx(model?: string): EngineRunContext & { steps: string[] } {
 
 describe("sandbox login", () => {
   test("only a local binding lends a login, and only for the engines that have one", () => {
-    for (const kind of ["daytona", "cube", "box"] as const) {
+    for (const kind of ["daytona", "cube", "box", "floo"] as const) {
       expect(loginLent({ kind, logins: ["codex", "claude"] }, "codex")).toBe(false);
     }
     expect(loginLent({ kind: "local", logins: [] }, "codex")).toBe(false);

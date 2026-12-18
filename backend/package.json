@@ -35,6 +35,7 @@
     "@useagent/sandbox-contract": "file:../packages/sandbox-contract",
     "@useagent/sandbox-cube": "file:../packages/sandbox-cube",
     "@useagent/sandbox-daytona": "file:../packages/sandbox-daytona",
+    "@useagent/sandbox-floo": "file:../packages/sandbox-floo",
     "@useagent/sandbox-local": "file:../packages/sandbox-local",
     "better-auth": "1.6.25",
     "drizzle-orm": "^0.45.2",

@@ -249,7 +249,7 @@ export interface ApiRun {
    *  sandbox-less engines, and once the box is released). */
   sandbox_id: string | null;
   /** The sandbox provider the run was bound to at acceptance ("daytona", "cube",
-   *  "box" or "local"); absent from an older backend, null while unbound. */
+   *  "box", "floo" or "local"); absent from an older backend, null while unbound. */
   sandbox_provider?: string | null;
   /** Legacy single-repo mirror (= repos[0] ?? null), clean "owner/name". */
   repo: string | null;
