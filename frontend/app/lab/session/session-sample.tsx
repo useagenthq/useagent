@@ -20,8 +20,8 @@ import {
   AgentAnswer,
   AssistantTurnHeader,
   Timeline,
-  UserBubble,
 } from "@/components/chat/conversation";
+import { UserBubble } from "@/components/chat/user-bubble";
 import { ChatTabStrip } from "@/components/chat/chat-tabs";
 import { ReplyComposer } from "@/components/chat/reply-composer";
 import { type RunUpload, uploadNotice } from "@/components/chat/run-uploads";
