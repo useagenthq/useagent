@@ -8,6 +8,7 @@ import { serializeResults, type FanResultLine } from "./jsonl";
 import { parseTasksJsonl } from "./jsonl";
 import { formatFanSummary } from "./format";
 import { apiKeyFailure } from "./errors";
+import type { HerdrRunIntegration } from "./herdr";
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -22,7 +23,12 @@ export interface CommandIO {
   writeFile: (path: string, data: string) => Promise<void>;
 }
 
-export async function runCommand(client: FleetClient, args: RunArgs, io: CommandIO): Promise<number> {
+export async function runCommand(
+  client: FleetClient,
+  args: RunArgs,
+  io: CommandIO,
+  herdr?: HerdrRunIntegration | null,
+): Promise<number> {
   const run = await client.dispatch({
     prompt: args.prompt,
     engine: args.engine,
@@ -32,18 +38,28 @@ export async function runCommand(client: FleetClient, args: RunArgs, io: Command
   io.out(`run ${run.runId}`);
   io.out(run.url);
   if (!args.watch) return 0;
+  herdr?.started(run.runId);
 
   let lastStatus = "";
-  const settled = await client.awaitSettled(run.runId, {
-    onPoll: (r) => {
-      if (r && r.status !== lastStatus) {
-        lastStatus = r.status;
-        io.err(`... ${r.status}`);
-      }
-    },
-  });
+  let settled: Awaited<ReturnType<FleetClient["awaitSettled"]>>;
+  try {
+    settled = await client.awaitSettled(run.runId, {
+      onPoll: (r) => {
+        if (r && r.status !== lastStatus) {
+          lastStatus = r.status;
+          io.err(`... ${r.status}`);
+        }
+      },
+    });
+  } catch (error) {
+    await herdr?.finished("lost-contact");
+    throw error;
+  }
   io.err(`status: ${settled.status}`);
   if (settled.answer) io.out(settled.answer);
+  await herdr?.finished(
+    settled.status === "completed" ? "completed" : settled.status === "failed" ? "failed" : "timeout",
+  );
   return settled.status === "completed" ? 0 : 1;
 }
 
