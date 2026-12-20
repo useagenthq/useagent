@@ -15,9 +15,10 @@ import {
   parseStatusArgs,
   usageFor,
 } from "./args";
-import { clientFromEnv, resolveBaseUrl } from "./config";
+import { clientFromEnv, resolveBaseUrl, resolveConfig } from "./config";
 import { fanCommand, runCommand, statusCommand, type CommandIO } from "./commands";
 import { runMcpServer } from "./mcp";
+import { createHerdrRunIntegration } from "./herdr";
 
 function printHelp(command: Parameters<typeof usageFor>[0], io: CommandIO): number {
   io.out(usageFor(command));
@@ -37,7 +38,14 @@ async function main(argv: readonly string[]): Promise<number> {
     case "run": {
       const args = parseRunArgs(rest);
       if (isHelpRequest(args)) return printHelp(command, io);
-      return runCommand(clientFromEnv(process.env), args, io);
+      const client = clientFromEnv(process.env);
+      const herdr = args.watch
+        ? createHerdrRunIntegration(process.env, {
+            baseUrl: client.baseUrl,
+            apiKey: resolveConfig(process.env).apiKey,
+          })
+        : null;
+      return runCommand(client, args, io, herdr);
     }
     case "fan": {
       const args = parseFanArgs(rest);

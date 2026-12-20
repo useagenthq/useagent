@@ -54,6 +54,13 @@ useagent run "reply with exactly OK" --watch
 Flags: `--engine <id>`, `--model <id>`, `--repo owner/name` (repeatable), `--watch`
 (poll and stream status lines, then print the final answer).
 
+### Show runs in Herdr
+
+`run --watch` shows working, blocked, done, or failed in its Herdr pane.
+Each pane follows one watched run; the CLI stays silent if another agent takes it.
+Done or failed remains until the shell prompt returns and Herdr clears it (failed labels expire after one minute). Gateway approvals do not block. On timeout or lost contact, the pane is released while the run continues.
+See [Show runs in Herdr](../../docs-site/docs/getting-started/cli.mdx#show-runs-in-herdr) for details.
+
 ### `useagent fan <tasks.jsonl>`
 
 One JSON object per line: `{ "prompt": "...", "engine": "...", "model": "...", "repos": ["owner/name"] }`
