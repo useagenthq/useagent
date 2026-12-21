@@ -225,6 +225,7 @@ describe("engine readiness advertisement", () => {
       "openai/gpt-5.6-sol",
       "openai/gpt-5.6-luna",
       "openai/gpt-5.6-terra",
+      "openai/gpt-6.3-astra",
       "moonshotai/kimi-k3",
       "deepseek/deepseek-v4-flash",
       "google/gemini-3.7-flash",
@@ -244,6 +245,9 @@ describe("engine readiness advertisement", () => {
       message: "unknown/model is not offered for Chat. Pick one of the listed models.",
       models: [
         "anthropic/claude-sonnet-5",
+        "anthropic/claude-opus-5.6",
+        "anthropic/claude-sonnet-5.6",
+        "openai/gpt-6.3-astra",
         "anthropic/claude-opus-4.8",
         "anthropic/claude-haiku-4.5",
         "z-ai/glm-5.2",
@@ -257,6 +261,9 @@ describe("engine readiness advertisement", () => {
 
     expect(body.models).toEqual([
       "anthropic/claude-sonnet-5",
+      "anthropic/claude-opus-5.6",
+      "anthropic/claude-sonnet-5.6",
+      "openai/gpt-6.3-astra",
       "anthropic/claude-opus-4.8",
       "anthropic/claude-haiku-4.5",
       "z-ai/glm-5.2",
@@ -273,6 +280,7 @@ describe("engine readiness advertisement", () => {
       "openai/gpt-5.6-sol",
       "openai/gpt-5.6-luna",
       "openai/gpt-5.6-terra",
+      "openai/gpt-6.3-astra",
       "moonshotai/kimi-k3",
       "deepseek/deepseek-v4-flash",
       "google/gemini-3.7-flash",
@@ -330,6 +338,8 @@ describe("engine readiness advertisement", () => {
     const body = await modelNotAllowedBody("daytona", "unknown/model", null, PROD);
 
     expect(body.models).toEqual([
+      "claude-opus-5-6",
+      "claude-sonnet-5-6",
       "claude-opus-5",
       "claude-sonnet-5",
       "claude-fable-5",
@@ -337,6 +347,7 @@ describe("engine readiness advertisement", () => {
       "openai/gpt-5.6-sol",
       "openai/gpt-5.6-luna",
       "openai/gpt-5.6-terra",
+      "openai/gpt-6.3-astra",
       "moonshotai/kimi-k3",
       "deepseek/deepseek-v4-flash",
       "google/gemini-3.7-flash",
@@ -358,6 +369,8 @@ describe("engine readiness advertisement", () => {
       model: "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
       message: "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx... is not offered for Claude Code. Pick one of the listed models.",
       models: [
+        "claude-opus-5-6",
+        "claude-sonnet-5-6",
         "claude-opus-5",
         "claude-sonnet-5",
         "claude-fable-5",
@@ -381,6 +394,8 @@ describe("engine readiness advertisement", () => {
       model: "unknown/model",
       message: "unknown/model is not offered for Claude Code. Pick one of the listed models.",
       models: [
+        "claude-opus-5-6",
+        "claude-sonnet-5-6",
         "claude-opus-5",
         "claude-sonnet-5",
         "claude-fable-5",
@@ -428,6 +443,8 @@ describe("engine readiness advertisement", () => {
     );
 
     expect(body?.models).toEqual([
+      "claude-opus-5-6",
+      "claude-sonnet-5-6",
       "claude-opus-5",
       "claude-sonnet-5",
       "claude-fable-5",
@@ -435,6 +452,7 @@ describe("engine readiness advertisement", () => {
       "openai/gpt-5.6-sol",
       "openai/gpt-5.6-luna",
       "openai/gpt-5.6-terra",
+      "openai/gpt-6.3-astra",
       "moonshotai/kimi-k3",
       "deepseek/deepseek-v4-flash",
       "google/gemini-3.7-flash",
@@ -456,6 +474,8 @@ describe("engine readiness advertisement", () => {
       model: "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx😀more",
       message: "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx😀... is not offered for Claude Code. Pick one of the listed models.",
       models: [
+        "claude-opus-5-6",
+        "claude-sonnet-5-6",
         "claude-opus-5",
         "claude-sonnet-5",
         "claude-fable-5",

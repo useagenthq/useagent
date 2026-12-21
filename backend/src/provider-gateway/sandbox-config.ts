@@ -45,11 +45,13 @@ export interface OpenCodeProviderOptions {
   readonly apiKey: string;
 }
 
-// The context of each Anthropic model OpenCode may run (models.dev, Oct 2026).
+// The context of each Anthropic model OpenCode may run (models.dev, Dec 2026).
 // Its catalog gives every one but Claude Haiku 4.5 128,000 output tokens, past
 // the gateway's per-request ceiling (limits.ts), which refuses such a call
 // (output_limit_exceeded) before it is sent: OpenCode asks for all of it.
 const OPENCODE_ANTHROPIC_CONTEXT: Readonly<Record<string, number>> = {
+  "claude-opus-5-6": 1_000_000,
+  "claude-sonnet-5-6": 1_000_000,
   "claude-opus-5": 1_000_000,
   "claude-sonnet-5": 1_000_000,
   "claude-fable-5": 1_000_000,
@@ -138,6 +140,8 @@ export const CLAUDE_SETTINGS_FILE = `${CLAUDE_CAPABILITY_DIR}/useagent-settings.
 export const CLAUDE_MCP_CONFIG_FILE = `${CLAUDE_CAPABILITY_DIR}/useagent-mcp.json`;
 const ANTHROPIC_TOKEN_FILE = `${CLAUDE_CAPABILITY_DIR}/provider-anthropic.token`;
 const CLAUDE_ONE_MILLION_CONTEXT_MODELS = new Set([
+  "claude-opus-5-6",
+  "claude-sonnet-5-6",
   "claude-opus-5",
   "claude-sonnet-5",
 ]);

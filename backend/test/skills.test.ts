@@ -173,7 +173,7 @@ describe("skills CRUD + run", () => {
           engine: "claude",
           model: "unknown/model",
           message: "unknown/model is not offered for Claude Code. Pick one of the listed models.",
-          models: ["claude-opus-5", "claude-sonnet-5", "claude-fable-5", "claude-haiku-4-5"],
+          models: ["claude-opus-5-6", "claude-sonnet-5-6", "claude-opus-5", "claude-sonnet-5", "claude-fable-5", "claude-haiku-4-5"],
         },
       });
     } finally {

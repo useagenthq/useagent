@@ -34,11 +34,13 @@ describe("slack model directives", () => {
     expect(resolveModelToken("codex", "gpt-5.6-sol")).toBe("gpt-5.6-sol");
     expect(resolveModelToken("codex", "gpt-6-luna")).toBe("gpt-6-luna");
     expect(resolveModelToken("codex", "terra")).toBe("gpt-5.6-terra");
-    expect(resolveModelToken("codex", "astra")).toBe("gpt-6-astra");
+    expect(resolveModelToken("codex", "6.3")).toBe("gpt-6.3-astra");
+    expect(resolveModelToken("codex", "6-astra")).toBe("gpt-6-astra");
     expect(resolveModelToken("codex", "5.6-luna")).toBe("gpt-5.6-luna");
     expect(resolveModelToken("codex", "6.1")).toBe("gpt-6.1-sol");
-    // `luna` and `sol` each name more than one codex model, so the resolver
+    // `astra`, `luna` and `sol` each name more than one codex model, so the resolver
     // returns null and the caller replies with the catalog, never a wrong pick.
+    expect(resolveModelToken("codex", "astra")).toBeNull();
     expect(resolveModelToken("codex", "luna")).toBeNull();
     expect(resolveModelToken("codex", "sol")).toBeNull();
     expect(resolveModelToken("codex", "definitely-not-a-model")).toBeNull();
