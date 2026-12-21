@@ -78,6 +78,7 @@ describe("engine model catalog", () => {
       "gpt-5.6-luna",
       "gpt-5.6-terra",
       "gpt-5.6-sol",
+      "gpt-6.3-astra",
       "gpt-6-astra",
       "gpt-6-luna",
       "gpt-6-sol",
@@ -87,6 +88,7 @@ describe("engine model catalog", () => {
       "gpt-5.6-luna",
       "gpt-5.6-terra",
       "gpt-5.6-sol",
+      "gpt-6.3-astra",
       "gpt-6-astra",
       "gpt-6-luna",
       "gpt-6-sol",
@@ -170,6 +172,9 @@ describe("engine model catalog", () => {
     expect(selectableModelsForEngine("chat")).toEqual(CHAT_MODELS);
     expect(CHAT_MODELS.map((model) => model.value)).toEqual([
       "anthropic/claude-sonnet-5",
+      "anthropic/claude-opus-5.6",
+      "anthropic/claude-sonnet-5.6",
+      "openai/gpt-6.3-astra",
       "anthropic/claude-opus-4.8",
       "anthropic/claude-haiku-4.5",
       "z-ai/glm-5.2",
@@ -179,6 +184,8 @@ describe("engine model catalog", () => {
 
   test("Claude uses its backend-policy model ids while generic ACP stays fixed", () => {
     expect(selectableModelsForEngine("claude").map((model) => model.value)).toEqual([
+      "claude-opus-5-6",
+      "claude-sonnet-5-6",
       "claude-opus-5",
       "claude-sonnet-5",
       "claude-fable-5",

@@ -621,6 +621,8 @@ describe("sandbox provider gateway config", () => {
     expect(models.other).toEqual({ name: "kept" });
     expect(models["claude-opus-5"]).toEqual({ limit: { context: 1_000_000, output: 64_000 } });
     expect(models["claude-haiku-4-5"]).toEqual({ limit: { context: 200_000, output: 64_000 } });
+    expect(models["claude-opus-5-6"]).toEqual({ limit: { context: 1_000_000, output: 64_000 } });
+    expect(models["claude-sonnet-5-6"]).toEqual({ limit: { context: 1_000_000, output: 64_000 } });
     for (const id of OPENCODE_ALLOWED_MODELS.anthropic) {
       const { limit } = models[id] as { limit: { output: number } };
       expect(limit.output).toBeLessThanOrEqual(65_536);
