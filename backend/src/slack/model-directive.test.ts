@@ -44,6 +44,10 @@ describe("slack model directives", () => {
     expect(resolveModelToken("codex", "luna")).toBeNull();
     expect(resolveModelToken("codex", "sol")).toBeNull();
     expect(resolveModelToken("codex", "definitely-not-a-model")).toBeNull();
+    // Two Sonnets and two Opuses are listed: the version picks one.
+    expect(resolveModelToken("opencode", "sonnet")).toBeNull();
+    expect(resolveModelToken("opencode", "sonnet-5-6")).toBe("claude-sonnet-5-6");
+    expect(resolveModelToken("claude", "opus-5-6")).toBe("claude-opus-5-6");
   });
 
   test("switchable engines are the sandboxed run engines only", () => {

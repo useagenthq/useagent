@@ -625,13 +625,13 @@ describe("slack event → run", () => {
         type: "app_mention",
         channel,
         user: "U-HUMAN",
-        text: `<@${BOT}> model:sonnet build ${marker}`,
+        text: `<@${BOT}> model:sonnet-5-6 build ${marker}`,
         ts: `${uid("ts")}.1`,
       }),
     );
     expect(res.status).toBe(200);
     const run = await waitFor(async () => findRunByPrompt(`build ${marker}`));
-    expect(run.model).toBe("claude-sonnet-5");
+    expect(run.model).toBe("claude-sonnet-5-6");
     expect(run.engine).toBe("opencode");
   });
 
@@ -1078,7 +1078,7 @@ describe("slack event → run", () => {
     const channel = `C${uid("ch")}`;
     const ts = `${uid("ts")}.1`;
     await postSlack(
-      eventCallback({ type: "app_mention", channel, user: "U-HUMAN", text: `<@${BOT}> model:sonnet do <@U-X-${marker}|dana> ${marker}`, ts }),
+      eventCallback({ type: "app_mention", channel, user: "U-HUMAN", text: `<@${BOT}> model:sonnet-5-6 do <@U-X-${marker}|dana> ${marker}`, ts }),
     );
     const run = await waitFor(async () => findRunByPrompt(`do @dana ${marker}`));
     const [command] = await db
