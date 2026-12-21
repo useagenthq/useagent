@@ -20,6 +20,7 @@ import {
 } from "../sandboxes/binding";
 import { forgetLiveThreadSandbox, rememberLiveThreadSandbox } from "./sandbox-runtime";
 import { classifyTurnFailure } from "./turn-failure-classification";
+import { memoryRepoSnapshotStore } from "../sandboxes/repo-snapshots";
 
 function boundedTestClock(limitMs = 10_000): {
   now: () => number;
@@ -917,6 +918,162 @@ describe("shared thread sandbox lease", () => {
     );
     expect(result?.sandbox).toBe(sandbox);
     expect(result?.binding).toBe(binding);
+  });
+
+  test("skips snapshot reuse when the selected repo has a pull-request resource", async () => {
+    const store = memoryRepoSnapshotStore();
+    const now = new Date();
+    await store.insert({
+      id: "snap-pr-1",
+      orgId: "org",
+      repo: "acme/widget",
+      branch: "main",
+      providerKind: "daytona",
+      fingerprint: "fp-pr-1",
+      providerSnapshotId: "snap-prov-pr-1",
+      setupDurationMs: 1000,
+      createdAt: now,
+      expiresAt: new Date(now.getTime() + 86_400_000),
+    });
+    const createdSnapshotIds: Array<string | undefined> = [];
+    const provider = {
+      capabilities: { snapshots: true },
+      create: async (opts?: { snapshotId?: string }) => {
+        createdSnapshotIds.push(opts?.snapshotId);
+        return {
+          id: `sbx-${createdSnapshotIds.length}`,
+          state: "started",
+          cpu: 4,
+          memory: 8,
+          delete: async () => {},
+        } as unknown as SandboxHandle;
+      },
+      createSnapshot: async (_sourceId: string, name: string) => ({ id: name, name, state: "active" as const }),
+      deleteSnapshot: async () => {},
+    } as unknown as SandboxBinding["provider"];
+    const binding = {
+      kind: "daytona",
+      credential: "env",
+      snapshot: "base-snap",
+      userId: null,
+      logins: [],
+      provider,
+    } as unknown as SandboxBinding;
+
+    const lease = await acquireThreadSandbox(
+      {
+        runId: "run-pr",
+        threadId: null,
+        orgId: "org",
+        repos: ["acme/widget:main"],
+        resolvedResources: [
+          {
+            kind: "code.change",
+            provider: "github",
+            locator: {
+              type: "github.pull_request",
+              repository: "Acme/Widget",
+              number: 42,
+              revision: "0123456789abcdef0123456789abcdef01234567",
+            },
+            capabilities: ["change.read"],
+            provenance: [],
+          },
+        ],
+        emit: async () => undefined,
+      } as unknown as EngineRunContext,
+      { snapshot: "base-snap", chip: "runtime:codex", warmPool: false },
+      {
+        retained: async () => null,
+        bindingForThread: async () => binding,
+        bindingForRun: async () => binding,
+        persist: async () => {},
+        repoSnapshotStore: store,
+      },
+    );
+
+    expect(lease.repoSnapshot).toBeUndefined();
+    expect(createdSnapshotIds).toEqual([undefined]);
+    expect(store.records.get("snap-pr-1")?.status).toBe("active");
+  });
+
+  test("invalidates an undersized restored snapshot and falls back to a fresh compatible sandbox", async () => {
+    const store = memoryRepoSnapshotStore();
+    const now = new Date();
+    await store.insert({
+      id: "snap-small-1",
+      orgId: "org",
+      repo: "acme/widget",
+      branch: "main",
+      providerKind: "daytona",
+      fingerprint: "fp-small-1",
+      providerSnapshotId: "snap-prov-small-1",
+      setupDurationMs: 1000,
+      createdAt: now,
+      expiresAt: new Date(now.getTime() + 86_400_000),
+    });
+    const deletedSandboxes: string[] = [];
+    const deletedSnapshots: string[] = [];
+    const createdFrom: Array<string | undefined> = [];
+    const provider = {
+      capabilities: { snapshots: true },
+      create: async (opts?: { snapshotId?: string; snapshot?: string }) => {
+        createdFrom.push(opts?.snapshotId ?? opts?.snapshot);
+        if (opts?.snapshotId === "snap-prov-small-1") {
+          return {
+            id: "sbx-undersized",
+            state: "started",
+            cpu: 1,
+            memory: 2,
+            delete: async () => { deletedSandboxes.push("sbx-undersized"); },
+          } as unknown as SandboxHandle;
+        }
+        return {
+          id: "sbx-fresh-big",
+          state: "started",
+          cpu: 4,
+          memory: 16,
+          delete: async () => { deletedSandboxes.push("sbx-fresh-big"); },
+        } as unknown as SandboxHandle;
+      },
+      createSnapshot: async (_sourceId: string, name: string) => ({ id: name, name, state: "active" as const }),
+      deleteSnapshot: async (id: string) => { deletedSnapshots.push(id); },
+    } as unknown as SandboxBinding["provider"];
+    const binding = {
+      kind: "daytona",
+      credential: "env",
+      snapshot: "base-snap",
+      userId: null,
+      logins: [],
+      provider,
+    } as unknown as SandboxBinding;
+
+    const lease = await acquireThreadSandbox(
+      {
+        runId: "run-grow",
+        threadId: null,
+        orgId: "org",
+        repos: ["acme/widget:main"],
+        emit: async () => undefined,
+      } as unknown as EngineRunContext,
+      { snapshot: "base-snap", chip: "runtime:codex", warmPool: false },
+      {
+        retained: async () => null,
+        bindingForThread: async () => binding,
+        bindingForRun: async () => binding,
+        persist: async () => {},
+        repoSnapshotStore: store,
+      },
+    );
+
+    expect(lease.sandbox.id).toBe("sbx-fresh-big");
+    expect(lease.repoSnapshot?.record).toBeNull();
+    expect(lease.repoSnapshot?.restorationFailure).toContain("Sandbox resources are below the required target");
+    expect(deletedSandboxes).toEqual(["sbx-undersized"]);
+    expect(deletedSnapshots).toEqual(["snap-prov-small-1"]);
+    expect(store.records.get("snap-small-1")?.status).toBe("invalidated");
+    expect(store.records.get("snap-small-1")?.invalidationReason).toBe("resources_incompatible");
+    expect(createdFrom).toEqual(["snap-prov-small-1", "base-snap"]);
   });
 
   test("records a named warm-pool claim as reuse", () => {

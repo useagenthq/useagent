@@ -391,7 +391,9 @@ export async function lookupRepoSnapshot(input: {
   if (!record) return { status: "miss" };
 
   if (record.expiresAt.getTime() <= now.getTime()) {
-    await input.store.markExpired(record.id, now);
+    await input.store.markExpired(record.id, now).catch(() => {
+      console.warn("[repo-snapshot] failed to mark expired snapshot");
+    });
     await input.provider?.deleteSnapshot?.(record.providerSnapshotId).catch(() => {});
     return {
       status: "expired",
@@ -402,7 +404,9 @@ export async function lookupRepoSnapshot(input: {
 
   if (input.expectedFingerprint && record.fingerprint !== input.expectedFingerprint) {
     const reason = input.mismatchReason ?? "fingerprint_changed";
-    await input.store.invalidate(record.id, reason, now);
+    await input.store.invalidate(record.id, reason, now).catch(() => {
+      console.warn("[repo-snapshot] failed to invalidate stale snapshot");
+    });
     await input.provider?.deleteSnapshot?.(record.providerSnapshotId).catch(() => {});
     return {
       status: "invalidated",
@@ -431,9 +435,11 @@ export async function provisionWithRepoSnapshotFallback(input: {
   readonly snapshotRecord: RepoSnapshotRecord;
   readonly createOptions: SandboxCreateOptions;
   readonly store: RepoSnapshotStore;
+  readonly validateSandbox?: (sandbox: SandboxHandle) => void;
   readonly now?: () => Date;
 }): Promise<SnapshotRestorationResult> {
   const now = (input.now ?? (() => new Date()))();
+  let invalidationReason = "restoration_failed";
   try {
     if (input.provider.ensureTemplate) {
       const status = await input.provider.ensureTemplate(input.snapshotRecord.providerSnapshotId);
@@ -447,7 +453,18 @@ export async function provisionWithRepoSnapshotFallback(input: {
       ...input.createOptions,
       snapshotId: input.snapshotRecord.providerSnapshotId,
     });
-    await input.store.markUsed(input.snapshotRecord.id, now);
+    if (input.validateSandbox) {
+      try {
+        input.validateSandbox(sandbox);
+      } catch (error) {
+        invalidationReason = "resources_incompatible";
+        await sandbox.delete().catch(() => {});
+        throw error;
+      }
+    }
+    await input.store.markUsed(input.snapshotRecord.id, now).catch(() => {
+      console.warn("[repo-snapshot] failed to record snapshot usage");
+    });
     return {
       sandbox,
       snapshotUsed: true,
@@ -456,7 +473,7 @@ export async function provisionWithRepoSnapshotFallback(input: {
     };
   } catch (error) {
     const failure = errorMessage(error);
-    await input.store.invalidate(input.snapshotRecord.id, "restoration_failed", now).catch(() => {});
+    await input.store.invalidate(input.snapshotRecord.id, invalidationReason, now).catch(() => {});
     await input.provider.deleteSnapshot?.(input.snapshotRecord.providerSnapshotId).catch(() => {});
     const sandbox = await input.provider.create(input.createOptions);
     return {

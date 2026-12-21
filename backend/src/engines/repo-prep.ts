@@ -171,15 +171,17 @@ export async function ensureRepoClone(
         : false,
     });
     const target = branch ? shq(`origin/${branch}`) : '"origin/$BRANCH"';
+    const git = runtimeLayout.runsAsRoot
+      ? `setpriv --reuid=1000 --regid=1000 --clear-groups --no-new-privs -- env HOME='/home/user' git -c safe.directory="$DIR" -c core.hooksPath=/dev/null -c core.fsmonitor=false -C "$DIR"`
+      : `git -c safe.directory="$DIR" -c core.hooksPath=/dev/null -c core.fsmonitor=false -C "$DIR"`;
     const refreshScript =
       `set -e; DIR=${shq(dir)}; ` +
-      `BRANCH="$(git -c safe.directory="$DIR" -C "$DIR" rev-parse --abbrev-ref HEAD)"; ` +
-      `git -c safe.directory="$DIR" -C "$DIR" fetch --prune --quiet origin; ` +
+      `BRANCH="$(${git} rev-parse --abbrev-ref HEAD)"; ` +
+      `${git} fetch --prune --quiet origin; ` +
       `TARGET=${target}; ` +
-      `if ! git -c safe.directory="$DIR" -C "$DIR" reset --hard "$TARGET"; ` +
+      `if ! ${git} reset --hard "$TARGET"; ` +
       `then echo refresh:failed; exit 1; fi; ` +
-      (runtimeLayout.runsAsRoot ? `chown -R 1000:1000 -- "$DIR"; ` : "") +
-      `echo "refresh:ok sha=$(git -c safe.directory="$DIR" -C "$DIR" rev-parse HEAD)"`;
+      `echo "refresh:ok sha=$(${git} rev-parse HEAD)"`;
     await ctx.emit({
       kind: "command",
       label: `Fetching latest ${repo}${branch ? ` (${branch})` : ""}`,

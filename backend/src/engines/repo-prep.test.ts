@@ -707,10 +707,30 @@ describe("repo-prep: shared engine-neutral repository preparation", () => {
 
     expect(changed).toBe(true);
     const refresh = calls.find((call) => /fetch --prune/.test(call.cmd));
+    expect(refresh?.cmd).toContain("setpriv --reuid=1000 --regid=1000 --clear-groups --no-new-privs -- env HOME='/home/user' git");
+    expect(refresh?.cmd).toContain("-c core.hooksPath=/dev/null");
+    expect(refresh?.cmd).toContain("-c core.fsmonitor=false");
     expect(refresh?.cmd).toContain("fetch --prune --quiet origin");
     expect(refresh?.cmd).toContain("TARGET='origin/dev'");
     expect(refresh?.cmd).toContain('reset --hard "$TARGET"');
-    expect(refresh?.cmd).toContain('chown -R 1000:1000 -- "$DIR"');
+    expect(refresh?.cmd).not.toContain("chown -R 1000:1000");
+    expect(refresh?.env).toEqual({});
+  });
+
+  test("a non-root snapshot refresh disables hooks and fsmonitor without setpriv", async () => {
+    const { sandbox, calls } = fakeSandbox({ state: "reuse" });
+    const { ctx } = fakeCtx();
+
+    const changed = await ensureRepoClone(sandbox, BOX_LAYOUT.workdir, "acme/widget:dev", ctx, {
+      runtimeLayout: BOX_LAYOUT,
+      refreshSnapshot: true,
+    });
+
+    expect(changed).toBe(true);
+    const refresh = calls.find((call) => /fetch --prune/.test(call.cmd));
+    expect(refresh?.cmd).not.toContain("setpriv");
+    expect(refresh?.cmd).toContain("-c core.hooksPath=/dev/null");
+    expect(refresh?.cmd).toContain("-c core.fsmonitor=false");
     expect(refresh?.env).toEqual({});
   });
 

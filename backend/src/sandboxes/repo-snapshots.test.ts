@@ -431,6 +431,114 @@ describe("repository sandbox snapshot lifecycle", () => {
     warn.mockRestore();
   });
 
+  test("cache upkeep errors on expiry and fingerprint invalidation do not abort setup", async () => {
+    const baseStore = memoryRepoSnapshotStore();
+    const t0 = new Date("2026-10-01T00:00:00Z");
+    const tExpired = new Date("2026-10-10T00:00:00Z");
+    await baseStore.insert({
+      id: "snap-exp-err",
+      orgId: "org-alpha",
+      repo: "acme/web",
+      branch: "main",
+      providerKind: "daytona",
+      fingerprint: "fp-old",
+      providerSnapshotId: "prov-snap-exp-err",
+      setupDurationMs: 500,
+      createdAt: t0,
+      expiresAt: new Date(t0.getTime() + 1_000),
+    });
+
+    const failingUpkeepStore = {
+      ...baseStore,
+      async markExpired() {
+        throw new Error("secret db error during markExpired");
+      },
+      async invalidate() {
+        throw new Error("secret db error during invalidate");
+      },
+    };
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+
+    const expiredLookup = await lookupRepoSnapshot({
+      orgId: "org-alpha",
+      repo: "acme/web",
+      branch: "main",
+      providerKind: "daytona",
+      store: failingUpkeepStore,
+      provider: fakeSnapshotProvider(),
+      now: () => tExpired,
+    });
+    expect(expiredLookup.status).toBe("expired");
+    expect(warn).toHaveBeenCalledWith("[repo-snapshot] failed to mark expired snapshot");
+
+    const executed: string[] = [];
+    const setupResult = await runRepoSetupWithSnapshot({
+      orgId: "org-alpha",
+      repo: "acme/web",
+      branch: "main",
+      repoDir: "/root/work/acme/web",
+      sandbox: fakeSandbox({
+        onExec: (command) => {
+          executed.push(command);
+          return { exitCode: 0, result: "installed" };
+        },
+      }),
+      provider: fakeSnapshotProvider(),
+      runtimeConfig: { providerKind: "daytona" },
+      store: failingUpkeepStore,
+      inspected: {
+        lockfileHashes: { "bun.lock": "new-hash" },
+        setupScriptPath: null,
+        setupScriptHash: null,
+        detectedInstallCommand: "bun install --frozen-lockfile",
+      },
+      now: () => new Date(t0.getTime() + 500),
+    });
+    expect(executed).toEqual(["bun install --frozen-lockfile"]);
+    expect(setupResult.setupMetadata.invalidation_reason).toBe("lockfile_or_setup_changed");
+    expect(warn).toHaveBeenCalledWith("[repo-snapshot] failed to invalidate stale snapshot");
+    warn.mockRestore();
+  });
+
+  test("markUsed failure keeps the restored snapshot sandbox instead of recreating", async () => {
+    const baseStore = memoryRepoSnapshotStore();
+    const now = () => new Date("2026-10-01T12:00:00Z");
+    const record = await baseStore.insert({
+      id: "snap-mark-used-fail",
+      orgId: "org-alpha",
+      repo: "acme/web",
+      branch: "main",
+      providerKind: "daytona",
+      fingerprint: "fp-1",
+      providerSnapshotId: "prov-snap-ok",
+      setupDurationMs: 1000,
+      createdAt: now(),
+      expiresAt: new Date(now().getTime() + 60_000),
+    });
+    const store = {
+      ...baseStore,
+      async markUsed() {
+        throw new Error("markUsed transient failure");
+      },
+    };
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    const provider = fakeSnapshotProvider();
+
+    const restored = await provisionWithRepoSnapshotFallback({
+      provider,
+      snapshotRecord: record,
+      createOptions: { snapshot: "useagent-base" },
+      store,
+      now,
+    });
+    expect(restored.snapshotUsed).toBe(true);
+    expect(restored.snapshotRecord).toBe(record);
+    expect(provider.createdFromSnapshots).toEqual(["prov-snap-ok"]);
+    expect(store.records.get("snap-mark-used-fail")?.status).toBe("active");
+    expect(warn).toHaveBeenCalledWith("[repo-snapshot] failed to record snapshot usage");
+    warn.mockRestore();
+  });
+
   test("6. expired snapshots are rejected on lookup and cleaned up by expiration helper", async () => {
     const store = memoryRepoSnapshotStore();
     const provider = fakeSnapshotProvider();

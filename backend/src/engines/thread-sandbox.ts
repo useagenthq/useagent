@@ -81,6 +81,20 @@ export function sandboxHasRequiredLabels(
   return Object.entries(required).every(([name, value]) => sandbox.labels?.[name] === value);
 }
 
+function hasSelectedPullRequestResource(ctx: EngineRunContext): boolean {
+  const selectedRepos = new Set(
+    (ctx.repos ?? []).map((entry) => parseRepoRef(entry).repo.toLowerCase()),
+  );
+  if (selectedRepos.size === 0) return false;
+  return (ctx.resolvedResources ?? []).some(
+    (resource) =>
+      resource.kind === "code.change" &&
+      resource.provider === "github" &&
+      resource.locator.type === "github.pull_request" &&
+      selectedRepos.has(resource.locator.repository.toLowerCase()),
+  );
+}
+
 const TRANSITIONAL_SANDBOX_STATES: ReadonlySet<string> = new Set([
   "pending",
   "starting",
@@ -360,9 +374,11 @@ export async function acquireThreadSandbox(
       };
       const baseSnapshot = snapshotForBinding(binding, options.snapshot);
       // Try restoring a cached repository snapshot when the provider supports snapshots.
+      // Pull-request checkouts require a fresh root-owned checkout, not an agent-owned snapshot.
       if (
         ctx.orgId &&
         ctx.repos?.length === 1 &&
+        !hasSelectedPullRequestResource(ctx) &&
         providerSupportsSnapshots(binding.provider)
       ) {
         const { repo, branch } = parseRepoRef(ctx.repos[0]!);
@@ -386,6 +402,7 @@ export async function acquireThreadSandbox(
                 ...(baseSnapshot ? { snapshot: baseSnapshot } : {}),
               },
               store,
+              validateSandbox: (candidate) => assertSandboxResources(candidate, resourceTarget),
             });
             sandbox = restored.sandbox;
             repoSnapshot = {
