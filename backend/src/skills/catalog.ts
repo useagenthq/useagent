@@ -41,25 +41,29 @@ interface SkillCatalogPrefillPolicy {
   commandName: string | null;
   orgId: string | null;
   engineSessionId: string | undefined;
+  isShortAckFollowup?: boolean;
 }
 
 /**
- * Prefill on EVERY unpinned ordinary turn, resumed sessions included. The
+ * Prefill on unpinned ordinary turns, resumed sessions included. The
  * first-turn-only policy ("the resumed session already saw the catalog")
  * starved exactly the turns where procedures matter most - follow-ups like
  * "show me a demo" arrive as replies, and with relevance ranking the visible
  * page CHANGES with each prompt, so the first turn's page is stale for the
  * follow-up ask. Usage data made the cost plain: 1 of 78 playbooks ever
- * activated. The prefill stays on the compact budget, and a resumed session is
- * sent the page only when it differs from the one it last received (see
- * composeTurnPrompt), so the per-turn token cost is bounded.
+ * activated. Short acknowledgement follow-ups ("ok", "thanks!") skip prefill
+ * alongside memory recall so they neither query the catalog nor overwrite the
+ * session's held catalog page with a no-match block. The prefill stays on the
+ * compact budget, and a resumed session is sent the page only when it differs
+ * from the one it last received (see composeTurnPrompt).
  */
 export function shouldPrefillSkillCatalog({
   hasPinnedSkill,
   commandName,
   orgId,
+  isShortAckFollowup = false,
 }: SkillCatalogPrefillPolicy): boolean {
-  return !hasPinnedSkill && commandName === null && orgId !== null;
+  return !hasPinnedSkill && commandName === null && orgId !== null && !isShortAckFollowup;
 }
 
 export function boundedCatalogLimit(value: unknown): number {

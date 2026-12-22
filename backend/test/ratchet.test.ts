@@ -67,7 +67,7 @@ function lineCount(text: string): number {
 // only SHRINK; new files get no baseline and are capped at 800. Test files are
 // out of scope (they grow with fixtures and cases).
 const BACKEND_SIZE_BASELINE: Record<string, number> = {
-  "memory/team-memory.ts": 1005,
+  "memory/team-memory.ts": 851,
   // Scripted mock execution and worker events live in focused worker modules.
 };
 

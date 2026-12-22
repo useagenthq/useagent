@@ -18,9 +18,11 @@ describe("memory turn guidance", () => {
     expect(MEMORY_TURN_GUIDANCE_NO_TOOLS).toContain("captured automatically");
   });
 
-  test("no em dashes in agent-facing text", () => {
+  test("no em dashes in agent-facing text and stays within size ceilings", () => {
     for (const text of [MEMORY_TURN_GUIDANCE, MEMORY_TURN_GUIDANCE_NO_TOOLS, MEMORY_UNAVAILABLE_NOTE]) {
       expect(text).not.toContain("\u2014");
     }
+    expect(MEMORY_TURN_GUIDANCE.length).toBeLessThan(680);
+    expect(MEMORY_TURN_GUIDANCE_NO_TOOLS.length).toBeLessThan(320);
   });
 });

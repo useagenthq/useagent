@@ -1,5 +1,8 @@
 import { productChildThreadsEnabled } from "../runs/thread-relationship-switch";
 import { MEMORY_TURN_GUIDANCE, MEMORY_TURN_GUIDANCE_NO_TOOLS } from "../memory/memory-skill-text";
+import { renderNovelMemoryContext, type RecalledMemoryContext } from "../memory/memory-block";
+
+export const MAX_PREAMBLE_MEMORY_KEYS = 64;
 
 /** The provider-neutral context needed to compose one agent turn. */
 export interface TurnPromptContext {
@@ -9,12 +12,16 @@ export interface TurnPromptContext {
    *  ran). A fresh session gets them through bootstrapContext instead. */
   readonly unseenTurnsContext?: string;
   readonly turnContext: string;
+  /** Structured recalled memory for session-level deduplication on resumed turns. */
+  readonly recalledMemory?: RecalledMemoryContext | null;
   readonly memoryEnabled?: boolean;
   readonly resourceContext?: string;
   readonly skillContext?: string;
   readonly skillCatalogContext?: string;
   /** Controller-only bot roster and delegation policy; absent on bot-owned/chat turns. */
   readonly botContext?: string;
+  /** Owning bot assignment (<bot_assignment>) for bot-owned threads; deduplicated on resumed turns. */
+  readonly botIdentity?: string;
   readonly inputContext?: string;
   readonly commandName?: string | null;
   readonly orgId?: string | null;
@@ -29,26 +36,40 @@ export interface TurnPromptContext {
   readonly engine?: EngineId;
 }
 
+const CORE_OPERATING_RULES =
+  "If a required tool, API, credential, or file is unavailable or repeatedly returns " +
+  "auth/permission errors (401/403), not-found, or empty results, do NOT sleep-and-retry " +
+  "it in a loop. Treat that dependency as unavailable: skip the sub-step it blocks, do " +
+  "everything else the task allows, and finish. A partial result that explicitly names " +
+  "what was skipped and why is far better than hanging until a timeout. Never block a " +
+  "whole task on one missing dependency.";
+
+const BROWSER_OPERATING_RULES =
+  "When browser tools are available, reuse the existing visible tab and prefer bounded " +
+  "DOM/locator actions. On complex dynamic pages, never request an unbounded full " +
+  "accessibility snapshot: limit it by target or depth. If structural inspection times " +
+  "out once, switch to a viewport screenshot plus coordinate tools instead of repeating " +
+  "the same snapshot. Do not close the browser unless the user asks you to. Inspection " +
+  "screenshots stay internal; publish an artifact only when the user requests a " +
+  "screenshot file or durable proof.";
+
 /**
  * Global agent operating rules, injected once per fresh native session. A
  * resumed session already holds them in its native history, just like the
  * reconstructed bootstrap context.
  */
 export const AGENT_OPERATING_RULES =
-  "<operating_rules>\n" +
-  "If a required tool, API, credential, or file is unavailable or repeatedly returns " +
-  "auth/permission errors (401/403), not-found, or empty results, do NOT sleep-and-retry " +
-  "it in a loop. Treat that dependency as unavailable: skip the sub-step it blocks, do " +
-  "everything else the task allows, and finish. A partial result that explicitly names " +
-  "what was skipped and why is far better than hanging until a timeout. Never block a " +
-  "whole task on one missing dependency. When browser tools are available, reuse the " +
-  "existing visible tab and prefer bounded DOM/locator actions. On complex dynamic pages, " +
-  "never request an unbounded full accessibility snapshot: limit it by target or depth. " +
-  "If structural inspection times out once, switch to a viewport screenshot plus coordinate " +
-  "tools instead of repeating the same snapshot. Do not close the browser unless the user " +
-  "asks you to. Inspection screenshots stay internal; publish an artifact only when the user " +
-  "requests a screenshot file or durable proof.\n" +
-  "</operating_rules>\n\n";
+  `<operating_rules>\n${CORE_OPERATING_RULES} ${BROWSER_OPERATING_RULES}\n</operating_rules>\n\n`;
+
+/** Capability-gated operating rules: omits browser/screenshot guidance when
+ * neither desktop nor browser control is available in this session. */
+export function operatingRulesPrompt(executionCapabilities: ExecutionCapabilitySnapshot): string {
+  const { desktop, browser } = executionCapabilities.facilities;
+  if (desktop.availability === "unsupported" && browser.availability === "unsupported") {
+    return `<operating_rules>\n${CORE_OPERATING_RULES}\n</operating_rules>\n\n`;
+  }
+  return AGENT_OPERATING_RULES;
+}
 
 /** Repeated every turn so a resident provider sees current workflow policy. */
 export const AGENT_WORKFLOW_ROUTING_RULES =
@@ -81,21 +102,12 @@ function productFanoutRoutingRules(
     productChildThreadsEnabled(env);
   if (!productFanoutAvailable) return "";
   return "<delegation_routing>\n" +
-    "When the user explicitly asks to fan out, delegate, parallelize work across agents, or create " +
-    "user-visible child sessions, you MUST use the trusted child_session_create_many tool. Those " +
-    "product child sessions are the durable, independently visible delegation boundary. Even when " +
-    "the user does not explicitly request fan-out, you MUST use child_session_create_many when the " +
-    "request has at least two substantial independent workstreams whose concurrent execution materially " +
-    "helps and whose progress or result should remain visible and messageable. This includes multi-subject " +
-    "research or comparison requests where each subject requires its own sourced analysis. Keep small, sequential, approval-bound, " +
-    "destructive, or shared-state-conflicting work in the parent. After delegating outcome work, do not " +
-    "claim the overall task is complete until child_session_gather shows the relevant children settled; " +
-    "read their bounded child_session_events and synthesize the results. Do not busy-poll: if children " +
-    "are still running, report that honestly and let their durable UI continue updating. Native " +
-    "harness subagents are only for internal decomposition within the current product session and " +
-    "must not substitute for requested user-visible fan-out. Use native subagents only when the " +
-    "user explicitly requests native/internal subagents or when privately decomposing one product " +
-    "child's assigned task.\n" +
+    "For requested fan-out, delegation, parallel agents, or user-visible child sessions, you MUST use the trusted child_session_create_many tool (durable, visible sessions). " +
+    "Even without an explicit request, you MUST use child_session_create_many for at least two substantial independent workstreams where concurrency helps and progress should stay visible (including multi-subject research or comparison requests). " +
+    "Keep small, sequential, approval-bound, destructive, or conflicting work in the parent. " +
+    "Do not claim completion until child_session_gather shows the relevant children settled; read bounded child_session_events and synthesize. " +
+    "Do not busy-poll: if children are still running, report that honestly. " +
+    "Native harness subagents are only for internal decomposition when explicitly requested or inside one child's task, never as a substitute for user-visible fan-out.\n" +
     "</delegation_routing>\n\n";
 }
 
@@ -137,61 +149,122 @@ function leftRunningRules(ctx: TurnPromptContext, executionCapabilities: Executi
 }
 
 /** Content hashes of the preamble blocks a native session holds: the fixed rule
- * blocks, the skill catalog page and the bot roster. Stored with the run that
- * delivered them; rows stored before the roster was hashed have no `bots`. */
+ * blocks, the skill catalog page, the bot roster, the resource access snapshot,
+ * the owning bot assignment, and bounded keys of recalled memory facts already
+ * delivered in this session. Stored with the run that delivered them; legacy
+ * rows may omit optional fields. */
 export interface PreambleHashes {
   readonly rules: string;
   readonly catalog: string;
   readonly bots?: string;
+  readonly resources?: string;
+  readonly botIdentity?: string;
+  readonly memoryKeys?: readonly string[];
+}
+
+function gatewayToolsReachable(executionCapabilities: ExecutionCapabilitySnapshot): boolean {
+  const tools = executionCapabilities.facilities.tools;
+  return tools.availability === "ready" && tools.access.kind === "useagent_gateway";
 }
 
 /** Bots are reachable only through the gateway tools; a turn that cannot reach
  * them (no gateway, or an internal origin such as Slack) must not be told to use them. */
 function botsReachable(ctx: TurnPromptContext, executionCapabilities: ExecutionCapabilitySnapshot): boolean {
-  const tools = executionCapabilities.facilities.tools;
-  return tools.availability === "ready" && tools.access.kind === "useagent_gateway" && ctx.origin === null;
+  return gatewayToolsReachable(executionCapabilities) && ctx.origin === null;
 }
 
 /** The blocks a resumed session is sent only when they changed since it last
  * received them. The skill discovery rule belongs to the rules unless a pinned
- * skill governs the turn, which also replaces the catalog. */
+ * skill governs the turn, which also replaces the catalog. Workflow and skill
+ * discovery rules are omitted when the session cannot reach gateway tools. */
 function preambleBlocks(
   ctx: TurnPromptContext,
   executionCapabilities: ExecutionCapabilitySnapshot,
   env: Readonly<Record<string, string | undefined>>,
-): { readonly rules: string; readonly catalog: string; readonly bots: string } {
+): {
+  readonly rules: string;
+  readonly catalog: string;
+  readonly bots: string;
+  readonly resources: string;
+  readonly botIdentity: string;
+} {
+  const gatewayReachable = gatewayToolsReachable(executionCapabilities);
   return {
     rules: executionCapabilityPrompt(executionCapabilities) +
-      AGENT_WORKFLOW_ROUTING_RULES +
+      (gatewayReachable ? AGENT_WORKFLOW_ROUTING_RULES : "") +
       productFanoutRoutingRules(ctx, executionCapabilities, env) +
       servedPortsContext(ctx, executionCapabilities, env) +
       leftRunningRules(ctx, executionCapabilities) +
-      (ctx.skillContext ? "" : AGENT_SKILL_DISCOVERY_RULES),
+      (gatewayReachable && !ctx.skillContext ? AGENT_SKILL_DISCOVERY_RULES : ""),
     catalog: ctx.skillContext ? "" : (ctx.skillCatalogContext ?? ""),
     bots: botsReachable(ctx, executionCapabilities) ? (ctx.botContext ?? "") : "",
+    resources: ctx.resourceContext ?? "",
+    botIdentity: ctx.botIdentity ?? "",
   };
 }
 
 const preambleHash = (text: string): string =>
   new Bun.CryptoHasher("sha256").update(text).digest("hex").slice(0, 32);
 
-/** The preamble hashes a session holds once this turn's prompt is delivered. */
+function mergePreambleMemoryKeys(
+  prior: readonly string[] | undefined,
+  current: readonly string[],
+): readonly string[] {
+  const seen = new Set<string>();
+  const merged: string[] = [];
+  for (const key of [...(prior ?? []), ...current]) {
+    if (!key) continue;
+    if (seen.has(key)) {
+      const idx = merged.indexOf(key);
+      if (idx >= 0) merged.splice(idx, 1);
+    } else {
+      seen.add(key);
+    }
+    merged.push(key);
+  }
+  return merged.slice(-MAX_PREAMBLE_MEMORY_KEYS);
+}
+
+/**
+ * The preamble hashes a session holds once this turn's prompt is delivered.
+ * On a resumed turn that intentionally skips catalog prefill (empty catalog
+ * with no pinned skill), preserve the session's held catalog hash so the next
+ * turn on the same topic does not re-send the page.
+ */
 export function turnPreambleHashes(
   ctx: TurnPromptContext,
   executionCapabilities: ExecutionCapabilitySnapshot,
   env: Readonly<Record<string, string | undefined>> = process.env,
+  resumed = false,
 ): PreambleHashes {
   const blocks = preambleBlocks(ctx, executionCapabilities, env);
-  return { rules: preambleHash(blocks.rules), catalog: preambleHash(blocks.catalog), bots: preambleHash(blocks.bots) };
+  const catalog =
+    resumed && !ctx.skillContext && blocks.catalog === "" && ctx.priorPreamble?.catalog
+      ? ctx.priorPreamble.catalog
+      : preambleHash(blocks.catalog);
+  const currentKeys = ctx.recalledMemory?.entries.map((entry) => entry.key) ?? [];
+  const memoryKeys = mergePreambleMemoryKeys(
+    resumed ? ctx.priorPreamble?.memoryKeys : undefined,
+    currentKeys,
+  );
+  return {
+    rules: preambleHash(blocks.rules),
+    catalog,
+    bots: preambleHash(blocks.bots),
+    resources: preambleHash(blocks.resources),
+    ...(blocks.botIdentity ? { botIdentity: preambleHash(blocks.botIdentity) } : {}),
+    ...(memoryKeys.length > 0 ? { memoryKeys } : {}),
+  };
 }
 
 /**
  * Compose the exact text sent to an engine for one turn. Fresh sessions receive
  * reconstructed thread history and global rules. Resumed sessions receive the
- * thread turns their native history lacks, the rule blocks, skill catalog and
- * bot roster only when they changed since the session last received them (priorPreamble),
- * then the per-turn skill, upload, and memory context before the user's prompt.
- * Validated native commands are delivered byte-verbatim.
+ * thread turns their native history lacks, the rule blocks, skill catalog, bot
+ * roster, and resource snapshot only when they changed since the session last
+ * received them (priorPreamble), then the per-turn skill, upload, and memory
+ * context before the user's prompt. Validated native commands are delivered
+ * byte-verbatim.
  */
 export function composeTurnPrompt(
   ctx: TurnPromptContext,
@@ -200,8 +273,7 @@ export function composeTurnPrompt(
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): string {
   if (ctx.commandName) return ctx.prompt;
-  const tools = executionCapabilities.facilities.tools;
-  const gatewayReachable = tools.availability === "ready" && tools.access.kind === "useagent_gateway";
+  const gatewayReachable = gatewayToolsReachable(executionCapabilities);
   // Memory works through the same gateway tools on every origin (automations and
   // handoffs included); a session without them is told so rather than left to
   // invent a memory file in the sandbox. Said once per session with the operating
@@ -209,18 +281,30 @@ export function composeTurnPrompt(
   const memoryRules = ctx.memoryEnabled ? (gatewayReachable ? MEMORY_TURN_GUIDANCE : MEMORY_TURN_GUIDANCE_NO_TOOLS) : "";
   const blocks = preambleBlocks(ctx, executionCapabilities, env);
   const held = resumed ? ctx.priorPreamble : null;
+  const memoryContext = ctx.recalledMemory
+    ? renderNovelMemoryContext(
+        {
+          rendered: "",
+          renderedEntries: ctx.recalledMemory.entries,
+          degraded: ctx.recalledMemory.degraded,
+        },
+        new Set(held?.memoryKeys ?? []),
+      ).rendered
+    : "";
   const perTurn =
     (held?.rules === preambleHash(blocks.rules) ? "" : blocks.rules) +
     (held?.bots === preambleHash(blocks.bots) ? "" : blocks.bots) +
     (ctx.skillContext ?? "") +
-    (held?.catalog === preambleHash(blocks.catalog) ? "" : blocks.catalog) +
-    (ctx.resourceContext ?? "") +
+    (blocks.catalog && held?.catalog !== preambleHash(blocks.catalog) ? blocks.catalog : "") +
+    (held?.resources === preambleHash(blocks.resources) ? "" : blocks.resources) +
     (ctx.inputContext ?? "") +
+    (held?.botIdentity === preambleHash(blocks.botIdentity) ? "" : blocks.botIdentity) +
     ctx.turnContext +
+    memoryContext +
     (ctx.workspaceNotice ?? "");
   const prefix = resumed
     ? (ctx.unseenTurnsContext ?? "") + perTurn
-    : AGENT_OPERATING_RULES + memoryRules + ctx.bootstrapContext + perTurn;
+    : operatingRulesPrompt(executionCapabilities) + memoryRules + ctx.bootstrapContext + perTurn;
   return `${prefix}<current_user_request>\n${ctx.prompt}\n</current_user_request>`;
 }
 
@@ -242,7 +326,9 @@ export async function composeRunTurnPrompt(
     await ready.recordRetrieval();
   }
   ctx.signal.throwIfAborted();
-  ctx.deliveredPreamble = ctx.commandName ? null : turnPreambleHashes(ctx, executionCapabilities);
+  ctx.deliveredPreamble = ctx.commandName
+    ? null
+    : turnPreambleHashes(ctx, executionCapabilities, process.env, resumed);
   return composeTurnPrompt(ctx, resumed, executionCapabilities);
 }
 import type { ExecutionCapabilitySnapshot } from "@useagent/agent-harness/canonical";

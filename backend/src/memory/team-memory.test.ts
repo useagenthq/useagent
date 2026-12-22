@@ -9,12 +9,16 @@ import {
   BLOCK_FOOTER,
   BLOCK_HEADER,
   deliverTeamMemory,
+  memoryItemKey,
   recallScopedMemory,
   readOrgScenarioMemory,
+  renderNovelMemoryContext,
   searchTeamMemory,
+  splitMemoryBlockEntries,
   type MemoryIdentity,
   type ScopedPool,
 } from "./team-memory";
+import { MEMORY_UNAVAILABLE_NOTE } from "./memory-skill-text";
 
 const ENV_KEYS = [
   "MEMORY_API_URL",
@@ -561,5 +565,83 @@ describe("recallScopedMemory (layered L0-L3) degrades honestly", () => {
     expect(recall.items).toEqual([]);
     expect(recall.degraded).toBe(false);
     expect(called).toBe(false);
+  });
+});
+
+describe("session memory deduplication helpers", () => {
+  test("memoryItemKey produces a stable 16-char lowercase hex key normalized for whitespace and case", () => {
+    const k1 = memoryItemKey("  - [org] API port is 3201  ");
+    const k2 = memoryItemKey("-[org] api port is 3201");
+    const k3 = memoryItemKey("- [org]   api\n\tport   is 3201");
+    expect(k1).toMatch(/^[0-9a-f]{16}$/);
+    expect(k1).toBe(k3);
+    expect(k1).not.toBe(k2);
+  });
+
+  test("renderNovelMemoryContext handles novel, duplicate, and partial-overlap recalls", () => {
+    const line1 = "- [personal] Prefers concise summaries";
+    const line2 = "- [org] Backend runs on port 3201";
+    const rendered = `${BLOCK_HEADER}\n${line1}\n${line2}\n${BLOCK_FOOTER}\n\n`;
+    const key1 = memoryItemKey(line1);
+    const key2 = memoryItemKey(line2);
+
+    // All novel
+    const allNovel = renderNovelMemoryContext({ rendered, items: [] }, new Set());
+    expect(allNovel.rendered).toBe(rendered);
+    expect(allNovel.keys).toEqual([key1, key2]);
+    expect(allNovel.omittedCount).toBe(0);
+
+    // All duplicate -> omits entire block including header and footer
+    const allDup = renderNovelMemoryContext({ rendered, items: [] }, new Set([key1, key2]));
+    expect(allDup.rendered).toBe("");
+    expect(allDup.keys).toEqual([key1, key2]);
+    expect(allDup.omittedCount).toBe(2);
+
+    // Partial overlap -> keeps only novel item with exact header, footer, and scope tag
+    const partial = renderNovelMemoryContext({ rendered, items: [] }, new Set([key1]));
+    expect(partial.rendered).toBe(`${BLOCK_HEADER}\n${line2}\n${BLOCK_FOOTER}\n\n`);
+    expect(partial.keys).toEqual([key1, key2]);
+    expect(partial.omittedCount).toBe(1);
+  });
+
+  test("preserves multi-line L2/L3 facts cleanly via renderedEntries and splitMemoryBlockEntries", () => {
+    const multiLine = "- [org] Org profile:\n  Uses Bun 1.3.14\n  Uses Postgres 16";
+    const singleLine = "- [org] Release cadence is weekly";
+    const parsed = splitMemoryBlockEntries(`${BLOCK_HEADER}\n${multiLine}\n${singleLine}\n${BLOCK_FOOTER}\n\n`);
+    expect(parsed).toEqual([
+      { key: memoryItemKey(multiLine), line: multiLine },
+      { key: memoryItemKey(singleLine), line: singleLine },
+    ]);
+
+    // Multi-line content containing internal "- " lines stays indivisible via renderedEntries
+    const bulletBody = "- Org profile:\n- Uses Bun\n- Uses Postgres";
+    const other = "- Weekly deploy";
+    const entries = [
+      { key: memoryItemKey(bulletBody), line: bulletBody },
+      { key: memoryItemKey(other), line: other },
+    ];
+    const partial = renderNovelMemoryContext(
+      { rendered: "", renderedEntries: entries, items: [] },
+      new Set([entries[0]!.key]),
+    );
+    expect(partial.rendered).toBe(`${BLOCK_HEADER}\n${other}\n${BLOCK_FOOTER}\n\n`);
+    expect(partial.omittedCount).toBe(1);
+  });
+
+  test("degraded outage note is never suppressed even when all recalled items are duplicates or empty", () => {
+    const line = "- Cached fact";
+    const key = memoryItemKey(line);
+    const dupDegraded = renderNovelMemoryContext(
+      { rendered: `${BLOCK_HEADER}\n${line}\n${BLOCK_FOOTER}\n\n`, items: [], degraded: true },
+      new Set([key]),
+    );
+    expect(dupDegraded.rendered).toBe(MEMORY_UNAVAILABLE_NOTE);
+    expect(dupDegraded.omittedCount).toBe(1);
+
+    const emptyDegraded = renderNovelMemoryContext(
+      { rendered: "", items: [], degraded: true },
+      new Set(),
+    );
+    expect(emptyDegraded.rendered).toBe(MEMORY_UNAVAILABLE_NOTE);
   });
 });

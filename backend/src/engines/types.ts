@@ -10,6 +10,7 @@ import type {
 } from "@useagent/agent-harness/canonical";
 
 import type { PreambleHashes } from "./turn-prompt";
+import type { RecalledMemoryContext } from "../memory/memory-block";
 
 export {
   AGENT_OPERATING_RULES,
@@ -17,13 +18,22 @@ export {
   AGENT_WORKFLOW_ROUTING_RULES,
   composeRunTurnPrompt,
   composeTurnPrompt,
+  operatingRulesPrompt,
 } from "./turn-prompt";
 
 /** The worker's gathered prompt context for one turn. */
 export interface PendingTurnContext {
   readonly parts: Pick<
     EngineRunContext,
-    "bootstrapContext" | "unseenTurnsContext" | "turnContext" | "resourceContext" | "skillCatalogContext" | "botContext" | "engine"
+    | "bootstrapContext"
+    | "unseenTurnsContext"
+    | "turnContext"
+    | "recalledMemory"
+    | "resourceContext"
+    | "skillCatalogContext"
+    | "botContext"
+    | "botIdentity"
+    | "engine"
   >;
   /** Durably record what was recalled; called just before the prompt is composed. */
   recordRetrieval(): Promise<void>;
@@ -80,12 +90,15 @@ export interface EngineRunContext {
    *  recalled memory. Never echoed as the user's text; the stored `prompt` stays
    *  the user's raw words. Compose via {@link composeTurnPrompt}. */
   turnContext: string;
+  /** Structured recalled memory for session-level deduplication on resumed turns. */
+  recalledMemory?: RecalledMemoryContext | null;
   /** Whether team memory is configured for this run, so the turn prompt can say
    *  how the memory tools work (or that there are none on this turn). */
   memoryEnabled?: boolean;
   /** Server-authored connected inventory status and run-bound resource facts.
-   *  Injected for every ordinary turn across every engine. It is reference data,
-   *  not authorization: only resolvedResources grants capabilities. */
+   *  Sent on fresh turns, and on resumed turns only when changed since the
+   *  session last received it (priorPreamble). It is reference data, not
+   *  authorization: only resolvedResources grants capabilities. */
   resourceContext?: string;
   /** Pinned-skill instructions for THIS run — the run's selected SKILL.md,
    *  already frame-wrapped as authoritative instructions ("" when no skill). A
@@ -102,6 +115,9 @@ export interface EngineRunContext {
   /** Controller-only bot roster and delegation policy. Empty for bot-owned turns,
    *  chat-engine turns, commands, and when bots or handoffs are unavailable. */
   botContext?: string;
+  /** Owning bot assignment (<bot_assignment>) for bot-owned threads; deduplicated
+   *  by hash across resumed turns so unchanged rules are not resent every turn. */
+  botIdentity?: string;
   /** The run's engine, for a prompt rule that is true of one engine only. */
   engine?: EngineId;
   /** Trusted descriptors for user uploads claimed by this run. Adapters copy

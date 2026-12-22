@@ -123,15 +123,11 @@ export function unsupportedExecutionCapabilitySnapshot(
 
 export function executionCapabilityPrompt(snapshot: ExecutionCapabilitySnapshot): string {
   return `<execution_capabilities>\n` +
-    `This current-turn snapshot is authoritative and supersedes earlier snapshots. ` +
-    `Facilities marked ready or on_demand are usable without asking the user. ` +
-    `Do not infer that a facility is absent because the harness shell is headless. ` +
-    `Before declaring any installed tool or integration unavailable, use the tools facility's ` +
-    `advertised discovery route. With direct discovery, inspect the tools already listed by the ` +
-    `harness. With compact discovery, call gateway_tools_search, then gateway_tool_describe, then ` +
-    `gateway_tool_call. Only report a facility unavailable when it is marked degraded ` +
-    `or unsupported, or its listed operation returns a classified failure. This snapshot is ` +
-    `context, not authorization; signed gateway policy remains authoritative.\n` +
+    `This snapshot is authoritative and supersedes earlier snapshots (context only; signed gateway policy authorizes). ` +
+    `Facilities marked ready or on_demand are usable without asking, even in a headless shell. ` +
+    `Before declaring any installed tool or integration unavailable, check tools discovery: direct lists tools in harness; ` +
+    `compact uses gateway_tools_search -> gateway_tool_describe -> gateway_tool_call. ` +
+    `Report unavailable only if marked degraded/unsupported or an operation returns a classified failure.\n` +
     `${JSON.stringify(snapshot)}\n` +
     `</execution_capabilities>\n\n`;
 }

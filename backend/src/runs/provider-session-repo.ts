@@ -5,7 +5,7 @@ import {
 import { and, desc, eq, isNotNull, isNull, ne } from "drizzle-orm";
 import { db, type Executor } from "../db/client";
 import { runs } from "../db/schema";
-import type { PreambleHashes } from "../engines/turn-prompt";
+import { MAX_PREAMBLE_MEMORY_KEYS, type PreambleHashes } from "../engines/turn-prompt";
 
 type RunRecord = typeof runs.$inferSelect;
 
@@ -55,11 +55,26 @@ export interface ThreadProviderSessionState {
   readonly preambleHashes: PreambleHashes | null;
 }
 
+const memoryKeysOf = (value: unknown): readonly string[] | undefined => {
+  if (!Array.isArray(value)) return undefined;
+  const keys = value
+    .filter((item): item is string => typeof item === "string" && item.length > 0)
+    .slice(-MAX_PREAMBLE_MEMORY_KEYS);
+  return keys.length > 0 ? keys : undefined;
+};
+
 const preambleHashesOf = (value: unknown): PreambleHashes | null => {
   const hashes = value as Partial<PreambleHashes> | null;
-  return typeof hashes?.rules === "string" && typeof hashes.catalog === "string"
-    ? { rules: hashes.rules, catalog: hashes.catalog, ...(typeof hashes.bots === "string" ? { bots: hashes.bots } : {}) }
-    : null;
+  if (typeof hashes?.rules !== "string" || typeof hashes.catalog !== "string") return null;
+  const memoryKeys = memoryKeysOf(hashes.memoryKeys);
+  return {
+    rules: hashes.rules,
+    catalog: hashes.catalog,
+    ...(typeof hashes.bots === "string" ? { bots: hashes.bots } : {}),
+    ...(typeof hashes.resources === "string" ? { resources: hashes.resources } : {}),
+    ...(typeof hashes.botIdentity === "string" ? { botIdentity: hashes.botIdentity } : {}),
+    ...(memoryKeys ? { memoryKeys } : {}),
+  };
 };
 
 /** Most recent same-engine provider session in a thread, excluding the turn
