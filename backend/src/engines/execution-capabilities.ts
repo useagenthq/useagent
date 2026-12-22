@@ -4,7 +4,7 @@ import type {
   ExecutionCapabilitySnapshot,
   ExecutionFacility,
 } from "@useagent/agent-harness/canonical";
-import { gatewayCompactToolListEnabled } from "../knowledge/gateway/gateway-meta-tools";
+import { gatewayToolDiscoveryMode } from "../knowledge/gateway/gateway-meta-tools";
 
 const BROWSER_OPERATIONS = ["computer_screenshot", "computer_sequence"] as const;
 const DESKTOP_OPERATIONS = [
@@ -35,7 +35,7 @@ function gatewayAccess(
   operations: readonly string[],
   env: Readonly<Record<string, string | undefined>>,
 ): ExecutionFacilityAccess {
-  return gatewayCompactToolListEnabled(env)
+  return gatewayToolDiscoveryMode(env) !== "direct"
     ? {
         kind: "useagent_gateway",
         discovery: "compact",

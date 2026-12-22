@@ -33,7 +33,7 @@ import {
 import {
   executeGatewayMetaTool,
   GATEWAY_META_TOOLS,
-  gatewayCompactToolListEnabled,
+  gatewayToolDiscoveryMode,
   isGatewayMetaToolName,
 } from "./gateway-meta-tools";
 import {
@@ -84,7 +84,29 @@ export interface GatewayToolListOptions {
   readonly productChildThreads?: boolean;
   readonly bots?: boolean; // bot handoffs advertised; defaults to this process's BOTS flag
   readonly orgId?: string | null;
+  readonly memory?: boolean;
+  readonly gcs?: boolean;
+  readonly github?: boolean;
+  readonly desktop?: boolean;
 }
+
+/** High-frequency daily tools kept direct in hybrid discovery mode; heavier or
+ * infrequent families remain discoverable on demand via GATEWAY_META_TOOLS. */
+export const HYBRID_CORE_TOOL_NAMES: ReadonlySet<string> = new Set([
+  "context_search",
+  "context_read",
+  "knowledge_search",
+  "knowledge_read",
+  "memory_search",
+  "memory_remember",
+  "artifact_publish",
+  "resource_catalog_search",
+  "skills_list",
+  "skill_activate",
+  "web_search",
+  "computer_screenshot",
+  "computer_sequence",
+]);
 
 export function baseGatewayToolDescriptors(): readonly GatewayToolDescriptor[] {
   return BASE_TOOL_FAMILIES.flatMap<GatewayToolDescriptor>((family) => [...family.tools]);
@@ -117,11 +139,22 @@ export function advertisedGatewayToolDescriptors(
   options: GatewayToolListOptions,
 ): readonly GatewayToolDescriptor[] {
   return [
-    ...BASE_TOOL_FAMILIES.flatMap<GatewayToolDescriptor>((family) =>
-      family.category === "child_sessions"
-        ? (!options.childSessions ? [] : [...advertisedChildSessionTools(options.productChildThreads, options.orgId ?? null, options.bots)])
-        : [...family.tools],
-    ),
+    ...BASE_TOOL_FAMILIES.flatMap<GatewayToolDescriptor>((family) => {
+      if (family.category === "memory" && options.memory === false) return [];
+      if (family.category === "storage" && options.gcs === false) return [];
+      if (family.category === "github" && options.github === false) return [];
+      if (
+        (family.category === "computer" || family.category === "recording") &&
+        options.desktop === false
+      ) {
+        return [];
+      }
+      return family.category === "child_sessions"
+        ? (!options.childSessions
+            ? []
+            : [...advertisedChildSessionTools(options.productChildThreads, options.orgId ?? null, options.bots)])
+        : [...family.tools];
+    }),
     ...(options.slack ? SLACK_TOOLS : []),
   ].map(advertisedDescriptor);
 }
@@ -130,10 +163,16 @@ export function gatewayToolListDescriptors(
   options: GatewayToolListOptions,
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): readonly GatewayToolDescriptor[] {
-  const tools = gatewayCompactToolListEnabled(env)
-    ? GATEWAY_META_TOOLS
-    : advertisedGatewayToolDescriptors(options);
-  return tools.map(advertisedDescriptor);
+  const mode = gatewayToolDiscoveryMode(env);
+  if (mode === "compact") {
+    return GATEWAY_META_TOOLS.map(advertisedDescriptor);
+  }
+  const advertised = advertisedGatewayToolDescriptors(options);
+  if (mode === "hybrid") {
+    const core = advertised.filter((tool) => HYBRID_CORE_TOOL_NAMES.has(tool.name));
+    return [...core, ...GATEWAY_META_TOOLS].map(advertisedDescriptor);
+  }
+  return advertised.map(advertisedDescriptor);
 }
 
 function availableGatewayToolDescriptors(
@@ -708,4 +747,10 @@ export async function executeRegisteredGatewayTool(
   };
 }
 
-export { gatewayCompactToolListEnabled, isGatewayMetaToolName } from "./gateway-meta-tools";
+export {
+  gatewayCompactToolListEnabled,
+  gatewayToolDiscoveryMode,
+  gatewayUnavailableToolFilteringEnabled,
+  isGatewayMetaToolName,
+  type GatewayToolDiscoveryMode,
+} from "./gateway-meta-tools";

@@ -49,9 +49,7 @@ export const GCS_TOOLS = [
   {
     name: "gcs_list_buckets",
     description:
-      "List Google Cloud Storage bucket names for this workspace through the trusted " +
-      "tenant gateway. The service-account credential remains in the control plane and " +
-      "is never exposed to the sandbox. This tool is read-only.",
+      "List Google Cloud Storage bucket names for this workspace (read-only; credentials stay server-side).",
     inputSchema: {
       type: "object",
       properties: {
@@ -59,7 +57,7 @@ export const GCS_TOOLS = [
           type: "integer",
           minimum: 1,
           maximum: MAX_RESULTS,
-          description: `Maximum bucket names to return (default ${DEFAULT_MAX_RESULTS}).`,
+          description: `Max buckets (default ${DEFAULT_MAX_RESULTS}).`,
         },
       },
       additionalProperties: false,

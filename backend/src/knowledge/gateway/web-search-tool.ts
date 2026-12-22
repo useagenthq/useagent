@@ -30,18 +30,14 @@ export const WEB_SEARCH_TOOLS = [
   {
     name: "web_search",
     description:
-      "Search the live web and get back current results with source URLs and a " +
-      "concise, cited synthesis. Use this to FIND information online (news, " +
-      "companies, prices, docs, people) instead of guessing a URL or scraping " +
-      "search engines with curl. Returns titles + URLs you can pass to webfetch, " +
-      "plus a short summary of what the sources say.",
+      "Search the live web for current info (news, docs, prices, companies) instead of guessing URLs or scraping search engines. Returns cited URLs and a concise summary.",
     inputSchema: {
       type: "object",
       properties: {
-        query: { type: "string", description: "What to search for (natural language)." },
+        query: { type: "string", description: "Search query." },
         max_searches: {
           type: "integer",
-          description: `How many searches the tool may run for this query (1-8, default ${DEFAULT_MAX_USES}).`,
+          description: `Max searches (1-8, default ${DEFAULT_MAX_USES}).`,
           minimum: 1,
           maximum: 8,
         },

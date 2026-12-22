@@ -509,7 +509,7 @@ export const COMPUTER_USE_TOOLS = [
   {
     name: "computer_screenshot",
     description:
-      "Capture the desktop for private model inspection. The image is scaled to 1280 pixels wide; give every coordinate in screenshot pixels and they are scaled to the display. Pass region=[left, top, right, bottom] to zoom into an area at full resolution when text is too small to read. Use it for the initial state and after an uncertain or failed transition.",
+      "Capture desktop screenshot for private inspection (scaled to 1280px wide; give action coordinates in screenshot pixels). Pass region=[l,t,r,b] to zoom at full resolution. Use for initial state or after uncertain/failed transitions.",
     inputSchema: {
       type: "object",
       properties: {
@@ -518,7 +518,7 @@ export const COMPUTER_USE_TOOLS = [
           items: { type: "integer", minimum: 0 },
           minItems: 4,
           maxItems: 4,
-          description: "Optional zoom: [left, top, right, bottom] in screenshot pixels; returns that area at full resolution for reading small text. Coordinates for actions stay in full-screenshot pixels.",
+          description: "Zoom [left, top, right, bottom] in screenshot pixels.",
         },
       },
       additionalProperties: false,
@@ -527,7 +527,7 @@ export const COMPUTER_USE_TOOLS = [
   {
     name: "computer_sequence",
     description:
-      "Primary desktop action tool. Run 1-8 OS-level actions in one ordered batch; by default the batch ends with one private screenshot. Batch every predictable action chain, including click+type+submit, instead of issuing atomic calls, and stop the batch at the first point that needs new visual inspection. Coordinates are screenshot pixels. Actions: click (button, double, triple, modifiers such as shift for range selection), move, drag, type (long text is pasted, not typed), key (with modifiers and repeat), hold_key, hotkey, navigate, scroll (up, down, left, right), wait (up to 30 s). To open a URL use navigate; never type a URL into the address bar. A failure names the action that failed and what did not run.",
+      "Run 1-8 OS-level desktop actions in order (screenshot pixel coords); ends with a private screenshot by default. Batch predictable chains (click+type+submit) and stop when visual inspection is needed. Actions: click, move, drag, type (long text pasted), key (modifiers/repeat), hold_key, hotkey, navigate (use for URLs; never type URLs into address bar), scroll, wait (<=30s).",
     inputSchema: {
       type: "object",
       properties: {
@@ -548,12 +548,12 @@ export const COMPUTER_USE_TOOLS = [
               start_y: { type: "integer" },
               end_x: { type: "integer" },
               end_y: { type: "integer" },
-              url: { type: "string", description: "navigate only: absolute http or https URL to open in the visible browser page" },
+              url: { type: "string", description: "navigate: http/https URL" },
               button: { type: "string", enum: ["left", "middle", "right"] },
               double: { type: "boolean" },
-              triple: { type: "boolean", description: "click only: triple click, selects a line or paragraph" },
-              repeat: { type: "integer", minimum: 1, maximum: 100, description: "key only: press this many times" },
-              duration_ms: { type: "integer", minimum: 1, maximum: MAX_HOLD_MS, description: "hold_key only" },
+              triple: { type: "boolean", description: "click: select line/paragraph" },
+              repeat: { type: "integer", minimum: 1, maximum: 100, description: "key: repeat count" },
+              duration_ms: { type: "integer", minimum: 1, maximum: MAX_HOLD_MS, description: "hold_key ms" },
               text: { type: "string" },
               delay_ms: { type: "integer", minimum: 0, maximum: 1000 },
               key: { type: "string" },
@@ -570,16 +570,15 @@ export const COMPUTER_USE_TOOLS = [
             additionalProperties: false,
           },
         },
-        screenshot: { type: "boolean", description: "Default true: end the batch with a private screenshot. Set false only when the next action does not depend on the result." },
+        screenshot: { type: "boolean", description: "Default true; capture private post-batch screenshot." },
         publish_screenshot: {
           type: "boolean",
-          description:
-            "Only set true when the user explicitly requested durable desktop proof. Requires screenshot=true and purpose=user_requested_proof; publishes only the post-sequence screenshot.",
+          description: "True only when user explicitly requested durable proof (requires screenshot=true and purpose=user_requested_proof).",
         },
         purpose: {
           type: "string",
           enum: [USER_REQUESTED_PROOF_PURPOSE],
-          description: "Required as user_requested_proof when publish_screenshot=true.",
+          description: "Required when publish_screenshot=true.",
         },
       },
       required: ["actions"],

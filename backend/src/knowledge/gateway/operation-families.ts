@@ -80,15 +80,14 @@ function withApprovalRequirement(tool: GatewayToolDescriptor): GatewayToolDescri
   return {
     ...tool,
     description:
-      `${tool.description} This operation requires a server-minted one-shot approval capability bound to these exact arguments.`,
+      `${tool.description} Requires one-shot approvalCapability bound to exact arguments.`,
     inputSchema: {
       ...tool.inputSchema,
       properties: {
         ...properties,
         approvalCapability: {
           type: "string",
-          description:
-            "Opaque, short-lived, one-shot capability minted by the authenticated UseAgent backend for this exact operation.",
+          description: "Server-minted one-shot approval capability for these exact arguments.",
         },
       },
       required: [...new Set([...(schema.required ?? []), "approvalCapability"])],

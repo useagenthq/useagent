@@ -4,9 +4,7 @@ export const BLUEPRINT_MAX_LIMIT = 25;
 export const BLUEPRINT_TOOLS = [
   {
     name: "blueprint_list",
-    description:
-      "List bounded, versioned environment blueprints available to this organization. " +
-      "Blueprints are reference plans stored on the existing playbook substrate; listing never executes setup commands.",
+    description: "List org environment blueprints (reference plans; read-only).",
     inputSchema: {
       type: "object",
       properties: {
@@ -17,8 +15,7 @@ export const BLUEPRINT_TOOLS = [
   },
   {
     name: "blueprint_get",
-    description:
-      "Read one exact immutable blueprint revision from blueprint_list. Identity comes from the signed capability.",
+    description: "Read one immutable blueprint revision from blueprint_list.",
     inputSchema: {
       type: "object",
       properties: {
@@ -31,18 +28,13 @@ export const BLUEPRINT_TOOLS = [
   },
   {
     name: "blueprint_validate",
-    description:
-      "Validate that an exact blueprint revision is structurally usable for a target repository. " +
-      "Returns errors and warnings only; it never executes the blueprint.",
+    description: "Validate a blueprint revision for a target repo (returns errors/warnings; never executes).",
     inputSchema: {
       type: "object",
       properties: {
         blueprintId: { type: "string" },
         version: { type: "integer", minimum: 1 },
-        repository: {
-          type: "string",
-          description: "Exact owner/repository target the caller intends to configure.",
-        },
+        repository: { type: "string", description: "Target owner/repository." },
       },
       required: ["blueprintId", "repository"],
       additionalProperties: false,
@@ -50,9 +42,7 @@ export const BLUEPRINT_TOOLS = [
   },
   {
     name: "blueprint_apply_plan",
-    description:
-      "Create a non-executing, immutable application plan for one validated blueprint and target repository. " +
-      "The result pins blueprint id, version, and content hash; commands remain reference data for a later sandbox task.",
+    description: "Create a non-executing application plan pinning blueprint id, version, and hash for a target repo.",
     inputSchema: {
       type: "object",
       properties: {

@@ -109,12 +109,12 @@ export const ARTIFACT_TOOLS = [
       targetArtifactArgument: "artifact_id",
     },
     description:
-      "Apply the user's explicitly requested edit directly to an existing editable document, " +
-      "spreadsheet, presentation, or PDF text workpiece. Pass the artifact id and the FULL " +
-      "replacement state. This advances the existing workpiece as a new revision immediately, " +
-      "without a second approval prompt, because the user's message already authorized the edit. " +
-      "Revision conflicts fail closed instead of overwriting concurrent user changes. Use " +
-      "workpiece_propose_edit instead for unsolicited suggestions that the user did not request.",
+      "Apply the user's explicitly requested edit directly to an existing workpiece (document, " +
+      "spreadsheet, presentation, or PDF text). Pass the artifact id and the FULL replacement " +
+      "state; it lands as a new revision immediately, without a second approval prompt, because " +
+      "the user's message authorized the edit. Revision conflicts fail closed instead of " +
+      "overwriting concurrent user changes. Use workpiece_propose_edit for unsolicited " +
+      "suggestions that the user did not request.",
     inputSchema: {
       type: "object",
       properties: {
@@ -137,22 +137,14 @@ export const ARTIFACT_TOOLS = [
   {
     name: "workpiece_propose_edit",
     description:
-      "Propose an edit to an existing editable workpiece (a document, spreadsheet, " +
-      "presentation, or PDF text companion you previously published with artifact_publish). " +
-      "The edit is recorded as a PROPOSED revision for the user to review: it does NOT change " +
-      "what the user currently sees until they accept it. Pass the artifact id returned by " +
-      "artifact_publish and the FULL replacement state for the workpiece's kind - document: a themed rich document " +
-      '{"document": {"schemaVersion": 2, "theme": {"background": {"type": "color", "color": "#101020"}, "heading": "#f5f5ff", ' +
-      '"body": "#c8c8e0", "accent": "#ff8844"}, "html": "<h1>...</h1><p>...</p>"}} carrying the theme colors + rich-HTML body ' +
-      '(or, more simply, {"html": string} which is upgraded to a default-themed document, or {"text": string} for a plain-text source doc); spreadsheet: a workbook ' +
-      '{"workbook": {"schemaVersion": 2, "activeSheetId": "sheet-1", "sheets": [{"id","name","rowCount","colCount",' +
-      '"cells": {"A1": {"v": string|number, "f"?: "=SUM(A2:A9)", "fmt"?: {"bold"?, "numFmt"?: "currency"|"percent"|"0"|"0.00"}}}}]}} ' +
-      'or, more simply, {"csv": string} which is upgraded to a single-sheet workbook automatically; presentation: a deck ' +
-      '{"deck": {"schemaVersion": 2, "theme": {...}, "slides": [{"id","blocks":[{id,type,x,y,w,h,content}]}]}} ' +
-      'or, more simply, {"slides": [{"title": string, "body": string, "notes"?: string}]} which is ' +
-      'upgraded to a deck automatically; pdf: {"pdfText": string}. ' +
-      "Optionally include a short summary of what changed. Use this to revise a deliverable after " +
-      "feedback instead of publishing a brand-new file; mainline is untouched until the user accepts.",
+      "Propose an edit to an existing editable workpiece (document, spreadsheet, presentation, " +
+      "or PDF text companion you previously published with artifact_publish). The edit is " +
+      "recorded as a PROPOSED revision for the user to review: it does NOT change what the user " +
+      "currently sees until they accept it. Pass the artifact id returned by artifact_publish " +
+      "and the FULL replacement state for the workpiece's kind (see the state schema: canonical " +
+      "v2 shapes plus legacy shorthands {html}, {text}, {csv}, {slides}). Optionally include a " +
+      "short summary of what changed. Use this to revise a deliverable after feedback instead " +
+      "of publishing a brand-new file; mainline is untouched until the user accepts.",
     inputSchema: {
       type: "object",
       properties: {
@@ -185,12 +177,8 @@ export const ARTIFACT_TOOLS = [
       "produce a document, spreadsheet, or deck the user will read or edit: pass the kind, a name, " +
       "and the canonical v2 state, and UseAgent creates the artifact, renders it natively, and opens " +
       "it in the user's workspace. Export then produces the Office file (DOCX/XLSX/PPTX/PDF). " +
-      "State by kind: document a themed rich document " +
-      "{document:{schemaVersion:2,theme:{background,heading,body,accent},html}} (or {html} / {text}); " +
-      "spreadsheet a workbook {workbook:{schemaVersion:2,activeSheetId,sheets:[{id,name,rowCount,colCount,cells}]}} " +
-      "(or {csv}); presentation a deck {deck:{schemaVersion:2,theme,slides:[{id,blocks:[{id,type,x,y,w,h,content}]}]}} " +
-      "(or {slides:[{title,body,notes?}]}) - publish artwork as separate image artifacts and reference their " +
-      "absolute URLs in image blocks; pdf-text a text-authored PDF {pdfText:string}.",
+      "Legacy shorthands ({html}, {text}, {csv}, {slides}) are upgraded on write; for image " +
+      "blocks, publish artwork as separate image artifacts and reference their absolute URLs.",
     inputSchema: {
       type: "object",
       properties: {

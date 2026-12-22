@@ -9,30 +9,27 @@
 
 const REPO_PROPERTY = {
   type: "string",
-  description:
-    "Repository full name (owner/name). Must be one of the repositories bound to this run.",
+  description: "Bound repo (owner/name).",
 } as const;
 
 const STATE_PROPERTY = {
   type: "string",
   enum: ["open", "closed", "all"],
-  description: "Filter by state. Defaults to open.",
+  description: "State filter (default open).",
 } as const;
 
 const LIMIT_PROPERTY = {
   type: "integer",
   minimum: 1,
   maximum: 50,
-  description: "Maximum results to return. Defaults to 20, capped at 50.",
+  description: "Max results (default 20, max 50).",
 } as const;
 
 export const GITHUB_TOOLS = [
   {
     name: "github_list_prs",
     description:
-      "List pull requests for one of this run's bound GitHub repositories, newest activity first. " +
-      "Read-only: the trusted gateway calls GitHub server-side and credentials never reach the sandbox. " +
-      "Returns a bounded summary per PR (number, title, state, author, branches).",
+      "List pull requests for a bound GitHub repo (read-only, newest activity first).",
     inputSchema: {
       type: "object",
       properties: {
@@ -47,20 +44,12 @@ export const GITHUB_TOOLS = [
   {
     name: "github_pr_detail",
     description:
-      "Read one pull request from a bound repository: title, body, author, branches, merge state, " +
-      "counts, a bounded files-changed summary, and head-revision evidence from check runs, " +
-      "deployments with latest statuses, and legacy commit statuses. HTTPS links in bounded check " +
-      "summaries are extracted for preview discovery. Read-only server-side calls; credentials never " +
-      "reach the sandbox, long fields are truncated, and unavailable evidence is reported explicitly.",
+      "Read one PR from a bound repo: metadata, files changed, checks, deployments, statuses, and preview links (read-only, bounded).",
     inputSchema: {
       type: "object",
       properties: {
         repo: REPO_PROPERTY,
-        number: {
-          type: "integer",
-          minimum: 1,
-          description: "Pull request number.",
-        },
+        number: { type: "integer", minimum: 1, description: "PR number." },
       },
       required: ["repo", "number"],
       additionalProperties: false,
@@ -69,9 +58,7 @@ export const GITHUB_TOOLS = [
   {
     name: "github_list_issues",
     description:
-      "List issues for one of this run's bound GitHub repositories, newest activity first. " +
-      "Pull requests are excluded. Read-only server-side call returning a bounded summary per " +
-      "issue (number, title, state, author, labels, comment count).",
+      "List issues (excluding PRs) for a bound GitHub repo (read-only, newest activity first).",
     inputSchema: {
       type: "object",
       properties: {

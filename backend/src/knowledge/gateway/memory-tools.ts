@@ -55,28 +55,18 @@ export const MEMORY_TOOLS = [
   {
     name: "memory_remember",
     description:
-      "Persist a durable fact about THIS user/organization into UseAgent team memory " +
-      "(backed by TencentDB Agent Memory). Use for stable preferences, where things " +
-      "live, and gotchas worth recalling next session. Writes synchronously and only " +
-      "reports success once the memory provider acknowledges it. Never store secrets, " +
-      "tokens, or PII. Scope (personal vs organization) is decided by the run, not by you.",
+      "Persist a durable preference, fact, or gotcha to team memory. Synchronous; never store secrets, tokens, or PII. Scope is server-derived.",
     inputSchema: {
       type: "object",
       properties: {
-        content: { type: "string", description: "The fact to remember, one clear sentence." },
+        content: { type: "string", description: "Fact to remember (one clear sentence)." },
         kind: {
           type: "string",
           enum: [...EXPLICIT_MEMORY_KINDS],
-          description: "preference | fact | note (defaults to note).",
+          description: "preference | fact | note (default note).",
         },
-        key: {
-          type: "string",
-          description: "Optional stable key (e.g. 'favourite_color') so a later correction can supersede this.",
-        },
-        idempotencyKey: {
-          type: "string",
-          description: "Optional stable id to make a retried write not duplicate the memory.",
-        },
+        key: { type: "string", description: "Optional stable key for later superseding." },
+        idempotencyKey: { type: "string", description: "Optional retry dedupe key." },
       },
       required: ["content"],
       additionalProperties: false,
@@ -85,12 +75,7 @@ export const MEMORY_TOOLS = [
   {
     name: "memory_search",
     description:
-      "Search this user/organization's team memory (Tencent L0 ground evidence, L1 " +
-      "distilled facts, org L2 scenes, and org L3 persona) for relevant facts. Returns " +
-      "bounded, provider-cited results with stable refs (tencent:l0:<id> / " +
-      "tencent:l1:<id> / tencent:l2:<id> / tencent:l3:<id>). A just-finished " +
-      "capture may carry a temporary useagent:provisional:<id> ref until delivery. Use whenever a " +
-      "task references something you should already know about the user.",
+      "Search user/org team memory (L0-L3) for prior facts. Returns bounded results with refs (tencent:l0|l1|l2|l3:<id> or provisional).",
     inputSchema: {
       type: "object",
       properties: {
@@ -109,13 +94,11 @@ export const MEMORY_TOOLS = [
   {
     name: "memory_read",
     description:
-      "Read one memory by its stable ref from a memory_search result " +
-      "(tencent:l1:<id> / tencent:l2:<id> / tencent:l3:<id>). Returns the full " +
-      "bounded content. L0 results are already returned in full by memory_search.",
+      "Read full bounded content for one ref from memory_search (L1/L2/L3; L0 is already full in search).",
     inputSchema: {
       type: "object",
       properties: {
-        memoryRef: { type: "string", description: "A ref from memory_search (e.g. tencent:l1:<id>)." },
+        memoryRef: { type: "string", description: "Ref from memory_search." },
       },
       required: ["memoryRef"],
       additionalProperties: false,
@@ -123,16 +106,13 @@ export const MEMORY_TOOLS = [
   },
   {
     name: "memory_correct",
-    description:
-      "Correct a remembered fact identified by a ref from memory_search. Writes the " +
-      "corrected content and supersedes the old record. Use when a stored memory is " +
-      "wrong or out of date.",
+    description: "Replace a wrong or outdated memory ref from memory_search.",
     inputSchema: {
       type: "object",
       properties: {
-        memoryRef: { type: "string", description: "A ref from memory_search (tencent:l0:<id> / tencent:l1:<id>)." },
-        content: { type: "string", description: "The corrected fact, one clear sentence." },
-        idempotencyKey: { type: "string", description: "Optional stable id so a retried correction does not duplicate." },
+        memoryRef: { type: "string", description: "Ref from memory_search." },
+        content: { type: "string", description: "Corrected fact (one clear sentence)." },
+        idempotencyKey: { type: "string", description: "Optional retry dedupe key." },
       },
       required: ["memoryRef", "content"],
       additionalProperties: false,
@@ -140,15 +120,12 @@ export const MEMORY_TOOLS = [
   },
   {
     name: "memory_forget",
-    description:
-      "Forget a remembered fact identified by a ref from memory_search. Reports " +
-      "honestly whether the provider removed it. Use only when a memory should no " +
-      "longer influence future sessions.",
+    description: "Remove a memory ref from memory_search so it no longer affects future sessions.",
     inputSchema: {
       type: "object",
       properties: {
-        memoryRef: { type: "string", description: "A ref from memory_search (tencent:l0:<id> / tencent:l1:<id>)." },
-        idempotencyKey: { type: "string", description: "Optional stable id so a retried forget is safe." },
+        memoryRef: { type: "string", description: "Ref from memory_search." },
+        idempotencyKey: { type: "string", description: "Optional retry dedupe key." },
       },
       required: ["memoryRef"],
       additionalProperties: false,
