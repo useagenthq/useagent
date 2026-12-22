@@ -18,7 +18,8 @@ import {
 import { clientFromEnv, resolveBaseUrl, resolveConfig } from "./config";
 import { fanCommand, runCommand, statusCommand, type CommandIO } from "./commands";
 import { runMcpServer } from "./mcp";
-import { createHerdrRunIntegration } from "./herdr";
+import { createHerdrRunStatusSink, createRunStatusIntegration } from "./herdr";
+import { createRexRunStatusSink } from "./rex";
 
 function printHelp(command: Parameters<typeof usageFor>[0], io: CommandIO): number {
   io.out(usageFor(command));
@@ -39,13 +40,16 @@ async function main(argv: readonly string[]): Promise<number> {
       const args = parseRunArgs(rest);
       if (isHelpRequest(args)) return printHelp(command, io);
       const client = clientFromEnv(process.env);
-      const herdr = args.watch
-        ? createHerdrRunIntegration(process.env, {
-            baseUrl: client.baseUrl,
-            apiKey: resolveConfig(process.env).apiKey,
-          })
+      const integration = args.watch
+        ? createRunStatusIntegration(
+            [
+              createHerdrRunStatusSink(process.env),
+              createRexRunStatusSink(process.env, { stderr: process.stderr, stdout: process.stdout }),
+            ].filter((sink) => sink !== null),
+            { baseUrl: client.baseUrl, apiKey: resolveConfig(process.env).apiKey },
+          )
         : null;
-      return runCommand(client, args, io, herdr);
+      return runCommand(client, args, io, integration);
     }
     case "fan": {
       const args = parseFanArgs(rest);

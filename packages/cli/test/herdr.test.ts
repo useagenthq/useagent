@@ -6,6 +6,7 @@ import {
   herdrStateForRun,
   initialRunBlockState,
   readEventStream,
+  runBlockKindForRun,
   type HerdrReporterDeps,
 } from "../src/herdr";
 
@@ -60,6 +61,7 @@ describe("Herdr run state mapping", () => {
   test("a question with only a string id waits through replies and rejections", () => {
     let state = applyRunBlockFrame(initialRunBlockState("run-1"), question("run-1", 1, "q"));
     expect(herdrStateForRun(state)).toBe("blocked");
+    expect(runBlockKindForRun(state)).toBe("question");
     state = applyRunBlockFrame(state, questionResolution("run-1", 2, "q", true));
     expect(herdrStateForRun(state)).toBe("working");
   });
@@ -69,6 +71,7 @@ describe("Herdr run state mapping", () => {
     for (const frame of [approval("run-1", 1, "a"), question("run-1", 2, "q")]) {
       state = applyRunBlockFrame(state, frame);
     }
+    expect(runBlockKindForRun(state)).toBe("permission");
     state = applyRunBlockFrame(state, questionResolution("run-1", 3, "q"));
     expect(herdrStateForRun(state)).toBe("blocked");
     state = applyRunBlockFrame(state, approvalResponse("run-1", 4, "a"));

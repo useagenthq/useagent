@@ -61,6 +61,12 @@ Each pane follows one watched run; the CLI stays silent if another agent takes i
 Done or failed remains until the shell prompt returns and Herdr clears it (failed labels expire after one minute). Gateway approvals do not block. On timeout or lost contact, the pane is released while the run continues.
 See [Show runs in Herdr](../../docs-site/docs/getting-started/cli.mdx#show-runs-in-herdr) for details.
 
+### Show runs in Rex
+
+Run `useagent run "..." --watch` to show its state in Rex's tab headers and session picker. Nothing needs installing or adding to Rex's agent integrations. Other CLI commands do not report status.
+The CLI does not show or answer approval and question prompts yet; answer them in the web app. On timeout or lost contact it reports idle. If you stop the CLI with Ctrl-C, the CLI reports idle before it exits.
+See [Show runs in Rex](../../docs-site/docs/getting-started/cli.mdx#show-runs-in-rex) for details.
+
 ### `useagent fan <tasks.jsonl>`
 
 One JSON object per line: `{ "prompt": "...", "engine": "...", "model": "...", "repos": ["owner/name"] }`

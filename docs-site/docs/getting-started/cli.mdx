@@ -54,6 +54,20 @@ it. Done or failed remains until the shell prompt returns and Herdr clears it;
 failed labels expire after one minute. Gateway approvals do not block. On timeout
 or lost contact, the pane is released while the run continues.
 
+## Show runs in Rex
+
+Run `useagent run "..." --watch` in a [Rex](https://www.superlogical.com/rex/)
+pane to show working, waiting for an approval or answer, completed, and failed
+states in Rex's tab headers and session picker. Nothing needs installing and
+UseAgent does not need adding to Rex's agent integrations: the CLI reports its
+state directly through Rex's OSC 7501 status protocol. If the CLI times out or
+loses contact, it reports idle because it is no longer following the run.
+
+Only `run --watch` reports status. `run` without `--watch`, `fan`, `status`, and
+`mcp` do not. The CLI does not show or answer approval and question prompts yet;
+answer them in the web app. If you stop the CLI with Ctrl-C, the CLI reports
+idle before it exits.
+
 ## Fan out a bounded batch
 
 Create one task per line:
