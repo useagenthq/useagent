@@ -152,6 +152,17 @@ function botsReachable(ctx: TurnPromptContext, executionCapabilities: ExecutionC
   return tools.availability === "ready" && tools.access.kind === "useagent_gateway" && ctx.origin === null;
 }
 
+export type TurnPromptSectionName =
+  | "operatingRules" | "memoryRules" | "bootstrapContext" | "unseenTurnsContext"
+  | "executionCapabilities" | "workflowRouting" | "delegationRouting" | "servedPorts"
+  | "leftRunningRules" | "skillDiscovery" | "bots" | "skillContext" | "skillCatalog"
+  | "resourceContext" | "inputContext" | "turnContext" | "workspaceNotice" | "userRequest";
+
+export interface TurnPromptSection {
+  readonly name: TurnPromptSectionName;
+  readonly text: string;
+}
+
 /** The blocks a resumed session is sent only when they changed since it last
  * received them. The skill discovery rule belongs to the rules unless a pinned
  * skill governs the turn, which also replaces the catalog. */
@@ -159,14 +170,18 @@ function preambleBlocks(
   ctx: TurnPromptContext,
   executionCapabilities: ExecutionCapabilitySnapshot,
   env: Readonly<Record<string, string | undefined>>,
-): { readonly rules: string; readonly catalog: string; readonly bots: string } {
+) {
+  const ruleParts: readonly TurnPromptSection[] = [
+    { name: "executionCapabilities", text: executionCapabilityPrompt(executionCapabilities) },
+    { name: "workflowRouting", text: AGENT_WORKFLOW_ROUTING_RULES },
+    { name: "delegationRouting", text: productFanoutRoutingRules(ctx, executionCapabilities, env) },
+    { name: "servedPorts", text: servedPortsContext(ctx, executionCapabilities, env) },
+    { name: "leftRunningRules", text: leftRunningRules(ctx, executionCapabilities) },
+    { name: "skillDiscovery", text: ctx.skillContext ? "" : AGENT_SKILL_DISCOVERY_RULES },
+  ];
   return {
-    rules: executionCapabilityPrompt(executionCapabilities) +
-      AGENT_WORKFLOW_ROUTING_RULES +
-      productFanoutRoutingRules(ctx, executionCapabilities, env) +
-      servedPortsContext(ctx, executionCapabilities, env) +
-      leftRunningRules(ctx, executionCapabilities) +
-      (ctx.skillContext ? "" : AGENT_SKILL_DISCOVERY_RULES),
+    ruleParts,
+    rules: ruleParts.map((part) => part.text).join(""),
     catalog: ctx.skillContext ? "" : (ctx.skillCatalogContext ?? ""),
     bots: botsReachable(ctx, executionCapabilities) ? (ctx.botContext ?? "") : "",
   };
@@ -186,6 +201,49 @@ export function turnPreambleHashes(
 }
 
 /**
+ * Compose the ordered prompt sections for one turn. `composeTurnPrompt` joins
+ * `sections` verbatim; metrics helpers inspect each section directly.
+ */
+export function composeTurnPromptSections(
+  ctx: TurnPromptContext,
+  resumed: boolean,
+  executionCapabilities: ExecutionCapabilitySnapshot,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): { readonly commandVerbatim: boolean; readonly sections: readonly TurnPromptSection[] } {
+  if (ctx.commandName) {
+    return { commandVerbatim: true, sections: [{ name: "userRequest", text: ctx.prompt }] };
+  }
+  const tools = executionCapabilities.facilities.tools;
+  const gatewayReachable = tools.availability === "ready" && tools.access.kind === "useagent_gateway";
+  // Memory works through the same gateway tools on every origin (automations and
+  // handoffs included); a session without them is told so rather than left to
+  // invent a memory file in the sandbox. Said once per session with the operating
+  // rules: a resumed session still holds it, and only the recalled facts change.
+  const memoryRules = ctx.memoryEnabled ? (gatewayReachable ? MEMORY_TURN_GUIDANCE : MEMORY_TURN_GUIDANCE_NO_TOOLS) : "";
+  const blocks = preambleBlocks(ctx, executionCapabilities, env);
+  const held = resumed ? ctx.priorPreamble : null;
+  const sections: TurnPromptSection[] = resumed
+    ? [{ name: "unseenTurnsContext", text: ctx.unseenTurnsContext ?? "" }]
+    : [
+        { name: "operatingRules", text: AGENT_OPERATING_RULES },
+        { name: "memoryRules", text: memoryRules },
+        { name: "bootstrapContext", text: ctx.bootstrapContext },
+      ];
+  if (held?.rules !== preambleHash(blocks.rules)) sections.push(...blocks.ruleParts);
+  if (held?.bots !== preambleHash(blocks.bots)) sections.push({ name: "bots", text: blocks.bots });
+  sections.push({ name: "skillContext", text: ctx.skillContext ?? "" });
+  if (held?.catalog !== preambleHash(blocks.catalog)) sections.push({ name: "skillCatalog", text: blocks.catalog });
+  sections.push(
+    { name: "resourceContext", text: ctx.resourceContext ?? "" },
+    { name: "inputContext", text: ctx.inputContext ?? "" },
+    { name: "turnContext", text: ctx.turnContext },
+    { name: "workspaceNotice", text: ctx.workspaceNotice ?? "" },
+    { name: "userRequest", text: `<current_user_request>\n${ctx.prompt}\n</current_user_request>` },
+  );
+  return { commandVerbatim: false, sections };
+}
+
+/**
  * Compose the exact text sent to an engine for one turn. Fresh sessions receive
  * reconstructed thread history and global rules. Resumed sessions receive the
  * thread turns their native history lacks, the rule blocks, skill catalog and
@@ -199,29 +257,9 @@ export function composeTurnPrompt(
   executionCapabilities: ExecutionCapabilitySnapshot,
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): string {
-  if (ctx.commandName) return ctx.prompt;
-  const tools = executionCapabilities.facilities.tools;
-  const gatewayReachable = tools.availability === "ready" && tools.access.kind === "useagent_gateway";
-  // Memory works through the same gateway tools on every origin (automations and
-  // handoffs included); a session without them is told so rather than left to
-  // invent a memory file in the sandbox. Said once per session with the operating
-  // rules: a resumed session still holds it, and only the recalled facts change.
-  const memoryRules = ctx.memoryEnabled ? (gatewayReachable ? MEMORY_TURN_GUIDANCE : MEMORY_TURN_GUIDANCE_NO_TOOLS) : "";
-  const blocks = preambleBlocks(ctx, executionCapabilities, env);
-  const held = resumed ? ctx.priorPreamble : null;
-  const perTurn =
-    (held?.rules === preambleHash(blocks.rules) ? "" : blocks.rules) +
-    (held?.bots === preambleHash(blocks.bots) ? "" : blocks.bots) +
-    (ctx.skillContext ?? "") +
-    (held?.catalog === preambleHash(blocks.catalog) ? "" : blocks.catalog) +
-    (ctx.resourceContext ?? "") +
-    (ctx.inputContext ?? "") +
-    ctx.turnContext +
-    (ctx.workspaceNotice ?? "");
-  const prefix = resumed
-    ? (ctx.unseenTurnsContext ?? "") + perTurn
-    : AGENT_OPERATING_RULES + memoryRules + ctx.bootstrapContext + perTurn;
-  return `${prefix}<current_user_request>\n${ctx.prompt}\n</current_user_request>`;
+  return composeTurnPromptSections(ctx, resumed, executionCapabilities, env)
+    .sections.map((section) => section.text)
+    .join("");
 }
 
 /**
