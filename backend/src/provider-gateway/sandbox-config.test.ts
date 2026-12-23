@@ -598,16 +598,23 @@ describe("sandbox provider gateway config", () => {
       CLAUDE_CODE_SUBAGENT_MODEL: model,
       ENABLE_TOOL_SEARCH: "false",
     });
+    const policy = { CLAUDE_CODE_DISABLE_CRON: "1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1", BASH_MAX_TIMEOUT_MS: "2147483647" };
     // Claude Code asks 128K of a 1M-context Opus: past the gateway's 65,536 it was refused before the audit.
     expect((await settingsOf("claude-opus-5")).env).toEqual({
       ...slots("claude-opus-5[1m]"),
       CLAUDE_CODE_API_KEY_HELPER_TTL_MS: "1",
       CLAUDE_CODE_MAX_OUTPUT_TOKENS: "64000",
+      ...policy,
     });
     expect((await settingsOf("claude-haiku-4-5")).env).toEqual({
       ...slots("claude-haiku-4-5"),
       CLAUDE_CODE_API_KEY_HELPER_TTL_MS: "1",
       CLAUDE_CODE_MAX_OUTPUT_TOKENS: "64000",
+      ...policy,
+    });
+    // The tools it would schedule its own later turns with are out of its tool list.
+    expect(await settingsOf("claude-opus-5")).toMatchObject({
+      permissions: { deny: ["CronCreate", "CronDelete", "CronList", "RemoteTrigger", "ScheduleWakeup"] },
     });
   });
 

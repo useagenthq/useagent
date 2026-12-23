@@ -1,6 +1,7 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, not } from "drizzle-orm";
 import { db } from "../db/client";
 import { runs, type EngineId } from "../db/schema";
+import { turnEndRecorded } from "../runs/turn-liveness";
 
 export interface GatewayRun {
   readonly id: string;
@@ -11,6 +12,9 @@ export interface GatewayRun {
   readonly model: string;
   readonly status: "running";
 }
+
+/** A turn is served until its end is recorded; its row reads running for a while after that. */
+const live = and(eq(runs.status, "running"), not(turnEndRecorded(runs.id)));
 
 /** Resolve THE currently-running turn of a thread for a thread-scoped capability
  *  (perf run-invariant-config slice). The durable command mailbox guarantees at
@@ -37,7 +41,7 @@ export async function findActiveThreadGatewayRun(input: {
         eq(runs.orgId, input.orgId),
         eq(runs.threadId, input.threadId),
         eq(runs.engine, input.engine),
-        eq(runs.status, "running"),
+        live,
       ),
     )
     .limit(2);
@@ -70,7 +74,7 @@ export async function findRunningGatewayRun(input: {
         eq(runs.orgId, input.orgId),
         eq(runs.threadId, input.threadId),
         eq(runs.engine, input.engine),
-        eq(runs.status, "running"),
+        live,
       ),
     )
     .limit(1);

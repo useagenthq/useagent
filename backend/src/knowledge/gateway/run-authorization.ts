@@ -1,6 +1,7 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, not } from "drizzle-orm";
 import { db } from "../../db/client";
 import { runs, type MemoryScope } from "../../db/schema";
+import { turnEndRecorded } from "../../runs/turn-liveness";
 import type { ToolTokenClaims } from "./token";
 
 export interface AuthorizedToolRun {
@@ -13,7 +14,8 @@ export interface AuthorizedToolRun {
 }
 
 /**
- * A tool capability is usable only while its bound turn is live.
+ * A tool capability is usable only while its bound turn is live: running, with no
+ * Stop or time limit recorded for it (runs/turn-liveness.ts).
  *
  * "run" scope (legacy default): the exact run it was minted for must be running
  * and still belong to the same tenant, user, and thread - an older turn's token
@@ -44,6 +46,7 @@ export async function resolveAuthorizedToolRun(
     eq(runs.orgId, claims.orgId),
     eq(runs.threadId, claims.threadId),
     eq(runs.status, "running"),
+    not(turnEndRecorded(runs.id)),
   );
   const rows = await db
     .select({

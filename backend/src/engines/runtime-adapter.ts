@@ -50,6 +50,7 @@ import { runtimeRunSnapshot } from "./runtime-snapshot";
 import { prepareSandboxTurn } from "./sandbox-turn-preparation";
 import { buildExecutionCapabilitySnapshot } from "./execution-capabilities";
 import { reloadRetainedSession } from "./runtime-session-stop";
+import { reloadClaudeSessionOnPolicyChange } from "./runtime-claude-policy-reload";
 import { readCodexConfigChange, stampCodexConfig } from "./runtime-codex-config-stamp";
 import {
   recoverStuckCodexSubscriptionStart,
@@ -293,6 +294,8 @@ export function makeRuntimeAdapter(engine: RuntimeEngineId, driver: ProviderDriv
           })) {
             await stampCodexConfig(sandbox, threadId, configRevision);
           }
+        } else if (engine === "claude") {
+          await reloadClaudeSessionOnPolicyChange({ sandbox, signal: ctx.signal, threadId, threadExists });
         }
         const createdAt = new Date().toISOString();
         // The run's own policy; the operator posture only covers runs created without one.

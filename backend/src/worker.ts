@@ -37,6 +37,7 @@ import { buildChatContext } from "./chat/context";
 import { chatFailure, chatTurnCredential, chatTurnStream } from "./chat/turn";
 import { subscribeNative } from "./runs/native-events";
 import { createSlidingInactivityWatchdog } from "./runs/inactivity-watchdog";
+import { recordTurnTimeLimit } from "./runs/turn-liveness";
 import { readTurnTimeLimits, turnTimeoutText } from "./runs/turn-time-limits";
 import { runMock } from "./worker-mock.js";
 import { bus, channel, RUN_SPAWNED, type BusEvent } from "./worker-events.js";
@@ -200,6 +201,7 @@ async function runWorker(runId: string): Promise<void> {
   const timeOutAfter = (limitMs: number) => (): void => {
     firedLimitMs ??= limitMs;
     ac.abort();
+    void recordTurnTimeLimit(runId);
   };
   const timedOutAfter = (): number | null => firedLimitMs;
 

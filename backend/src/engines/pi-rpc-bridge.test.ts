@@ -646,7 +646,7 @@ describe("Pi RPC frame parsing", () => {
       },
     } as unknown as SandboxHandle;
 
-    await expect(cleanupOwnedPiTransports(sandbox, { timeoutMs: 5 }))
+    await expect(cleanupOwnedPiTransports(sandbox, { timeoutMs: 250 }))
       .rejects.toThrow("Pi remote cleanup timed out");
     releaseDelete.resolve();
     await new Promise((resolve) => setTimeout(resolve, 10));

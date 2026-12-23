@@ -268,7 +268,7 @@ describe("T3 provider bridge", () => {
             return { exitCode: 0, result: "" };
           }
           if (command.includes("base64 -d > ~/.config/opencode/opencode.json")) {
-            const encoded = command.match(/printf %s '([^']+)' \| base64 -d/)?.[1];
+            const encoded = command.match(/printf %s '([^']+)' \| base64 -d > ~\/\.config\/opencode\/opencode\.json/)?.[1];
             expect(encoded).toBeDefined();
             config = Buffer.from(encoded!, "base64").toString("utf8");
             return { exitCode: 0, result: "" };

@@ -1362,7 +1362,7 @@ describe("slack native stream and Block Kit fallback", () => {
     expect(task).toMatchObject({ type: "task_card", task_id: "thread", title: "stream stop", status: "complete" });
     expect(task.output).toBeUndefined();
     expect(update.text).toBe("stream stop");
-    expect(finalAnswerFor(t.channel, t.ts)).toBe(composeSlackReplyText("completed", "the answer"));
+    expect(await waitFor(async () => finalAnswerFor(t.channel, t.ts))).toBe(composeSlackReplyText("completed", "the answer"));
     // Re-finalizing never double-posts (idempotent by slack-reply:<runId>).
     const before = rec.streams.length + rec.updates.length + rec.messages.length;
     await finalizeRun(t.runId, "completed", "the answer", 1);
@@ -1496,7 +1496,7 @@ describe("slack native stream and Block Kit fallback", () => {
     const stopped = await waitFor(async () =>
       rec.streams.find((s) => s.op === "stop" && s.channel === t.channel) ?? null,
     );
-    expect(finalAnswerFor(t.channel, t.ts)).toBe("!");
+    expect(await waitFor(async () => finalAnswerFor(t.channel, t.ts))).toBe("!");
     expect(stopped.chunks).toEqual([{ type: "markdown_text", text: "!" }]);
     expect(stopped.blocks).toBeUndefined();
   });
@@ -1804,7 +1804,7 @@ describe("slack native stream and Block Kit fallback", () => {
     const settled = await waitFor(async () => t.cards().find((c) => c.status === "complete") ?? null);
     expect(verbOf(settled)).toBeUndefined();
     // Nothing streamed, so the answer arrives whole as its own plain message.
-    expect(finalAnswerFor(t.channel, t.ts)).toBe("Use --timeout.");
+    expect(await waitFor(async () => finalAnswerFor(t.channel, t.ts))).toBe("Use --timeout.");
     expect(rec.streams.some((s) => s.channel === t.channel)).toBe(false);
   });
 
