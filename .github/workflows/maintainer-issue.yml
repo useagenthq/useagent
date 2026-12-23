@@ -1,6 +1,6 @@
 name: maintainer-issue
 
-# Opens, edits or closes issues as github-actions[bot], so maintainer automation never acts from a person's account.
+# Opens, edits or closes issues, or deletes a spam comment, as github-actions[bot], so maintainer automation never acts from a person's account.
 # Only people with write access can dispatch it. Inputs reach the shell through env, never through
 # ${{ }} inside the script, so an issue title, body or note cannot inject shell commands.
 
@@ -38,8 +38,15 @@ on:
         type: string
         default: ""
 
+      delete_comment:
+        description: 'A spam comment to delete, as "comment:ID" (issue or pull request) or "review:ID" (on a line of code)'
+        required: false
+        type: string
+        default: ""
+
 permissions:
   issues: write
+  pull-requests: write
 
 jobs:
   run:
@@ -56,8 +63,15 @@ jobs:
           CLOSE: ${{ inputs.close }}
           NOTE: ${{ inputs.note }}
           EDIT: ${{ inputs.edit }}
+          DELETE_COMMENT: ${{ inputs.delete_comment }}
         run: |
           set -euo pipefail
+          if [ -n "$DELETE_COMMENT" ]; then
+            if ! [[ "$DELETE_COMMENT" =~ ^(comment|review):([0-9]+)$ ]]; then echo "Not a comment: $DELETE_COMMENT"; exit 1; fi
+            case "${BASH_REMATCH[1]}" in comment) kind=issues ;; review) kind=pulls ;; esac
+            gh api --method DELETE "repos/$GH_REPO/$kind/comments/${BASH_REMATCH[2]}"
+            exit 0
+          fi
           if [ -n "$CLOSE" ]; then
             IFS=',' read -ra numbers <<< "$CLOSE"
             for n in "${numbers[@]}"; do
