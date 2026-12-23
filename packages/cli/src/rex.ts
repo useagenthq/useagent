@@ -5,6 +5,7 @@ export type RexState = "idle" | "working" | "blocked" | "done" | "error";
 export interface RexTerminalStream {
   readonly isTTY?: boolean;
   write(value: string): unknown;
+  on?(event: "error", listener: () => void): unknown;
 }
 
 export interface RexReporterIO {
@@ -54,10 +55,15 @@ export function createRexReporter(
   const stream = io.stderr.isTTY ? io.stderr : io.stdout.isTTY ? io.stdout : null;
   if (!stream) return null;
   let last = "";
+  let closed = false;
+  // A terminal that went away fails a write only later, as an error event; without a listener it ends the CLI.
+  stream.on?.("error", () => {
+    closed = true;
+  });
   return {
     report(state: RexState, message: string, kind?: Exclude<RunBlockKind, null>) {
       const sequence = rexSequence(state, message, kind);
-      if (sequence === last) return;
+      if (closed || sequence === last) return;
       try {
         stream.write(sequence);
         last = sequence;

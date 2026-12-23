@@ -424,9 +424,19 @@ export function createHerdrRunStatusSink(
 ): RunStatusSink | null {
   const reporter = createHerdrReporter(env, deps);
   if (!reporter) return null;
+  let state: HerdrState = "working";
   return {
-    started: () => reporter.report("working"),
-    changed: (kind) => reporter.report(kind === null ? "working" : "blocked"),
+    started() {
+      state = "working";
+      reporter.report(state);
+    },
+    changed(kind) {
+      // Herdr has one blocked state: a wait that only changes its kind is no news to it.
+      const next = kind === null ? "working" : "blocked";
+      if (next === state) return;
+      state = next;
+      reporter.report(state);
+    },
     async finished(status) {
       if (status === "timeout" || status === "lost-contact") await reporter.release();
       else await reporter.finish("idle", status === "failed");

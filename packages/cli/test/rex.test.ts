@@ -331,3 +331,28 @@ describe("watched runs in Rex", () => {
     expect(output.stderr.every((sequence) => sequence.length < 4096 && !sequence.includes(runId))).toBe(true);
   });
 });
+
+test("a terminal that closes during the run does not end the CLI", async () => {
+  // Closing the terminal sends SIGHUP: the child reports into the dead terminal then, and lives on to exit 0.
+  const child = `
+    import { createRexReporter } from ${JSON.stringify(new URL("../src/rex.ts", import.meta.url).href)};
+    const reporter = createRexReporter({ REX_BLOCK: "block-1" }, { stderr: { isTTY: false, write() {} }, stdout: process.stdout });
+    process.on("SIGHUP", () => {
+      reporter.report("blocked", "Answer required", "question");
+      setTimeout(() => process.exit(0), 200);
+    });
+    setInterval(() => {}, 1000);
+    reporter.report("working", "Run is working");
+  `;
+  const reported = Promise.withResolvers<void>();
+  const proc = Bun.spawn([process.execPath, "-e", child], {
+    terminal: {
+      data: (_terminal, data) => {
+        if (new TextDecoder().decode(data).includes("state=working")) reported.resolve();
+      },
+    },
+  });
+  await reported.promise;
+  proc.terminal!.close();
+  expect(await proc.exited).toBe(0);
+});
