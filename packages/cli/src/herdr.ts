@@ -8,6 +8,7 @@ import { createAgentClient } from "@useagent/agent-client/api";
 import type { EventSourceLike, TimerHost } from "@useagent/agent-client/connection";
 
 export type HerdrState = "working" | "blocked" | "idle";
+export type RunBlockKind = "permission" | "question" | null;
 
 export interface RunBlockState {
   readonly runId: string;
@@ -44,7 +45,7 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-export function herdrStateForRun(state: RunBlockState): HerdrState {
+export function runBlockKindForRun(state: RunBlockState): RunBlockKind {
   const approvals = new Set<string>();
   const questions = new Set<string>();
   for (const frame of [...state.frames.values()].sort((a, b) => a.seq - b.seq)) {
@@ -71,7 +72,11 @@ export function herdrStateForRun(state: RunBlockState): HerdrState {
         questions.delete(payload.requestID);
     }
   }
-  return approvals.size > 0 || questions.size > 0 ? "blocked" : "working";
+  return approvals.size > 0 ? "permission" : questions.size > 0 ? "question" : null;
+}
+
+export function herdrStateForRun(state: RunBlockState): HerdrState {
+  return runBlockKindForRun(state) === null ? "working" : "blocked";
 }
 
 interface SpawnedCommand {
@@ -371,21 +376,26 @@ export interface HerdrRunIntegration {
   finished(status: "completed" | "failed" | "timeout" | "lost-contact"): Promise<void>;
 }
 
-export function createHerdrRunIntegration(
-  env: Record<string, string | undefined>,
+export interface RunStatusSink {
+  started(): void;
+  changed(kind: RunBlockKind): void;
+  finished(status: "completed" | "failed" | "timeout" | "lost-contact"): Promise<void>;
+}
+
+export function createRunStatusIntegration(
+  sinks: readonly RunStatusSink[],
   config: { baseUrl: string; apiKey: string },
-  deps: HerdrReporterDeps = defaultReporterDeps,
   watcherDeps: RunEventWatcherDeps = {},
 ): HerdrRunIntegration | null {
-  const reporter = createHerdrReporter(env, deps);
-  if (!reporter) return null;
+  if (sinks.length === 0) return null;
   let watcher: RunEventWatcher | null = null;
   let blockState: RunBlockState | null = null;
-  let visible: HerdrState = "working";
+  let visible: RunBlockKind = null;
   return {
     started(runId) {
-      reporter.report("working");
+      for (const sink of sinks) sink.started();
       blockState = initialRunBlockState(runId);
+      visible = null;
       watcher = watchRunEvents(
         runId,
         config,
@@ -393,19 +403,53 @@ export function createHerdrRunIntegration(
           const nextState = applyRunBlockFrame(blockState!, frame);
           if (nextState === blockState) return;
           blockState = nextState;
-          const next = herdrStateForRun(blockState);
-          if (next !== visible) {
-            visible = next;
-            reporter.report(next);
-          }
+          const next = runBlockKindForRun(blockState);
+          if (next === visible) return;
+          visible = next;
+          for (const sink of sinks) sink.changed(next);
         },
         watcherDeps,
       );
     },
     async finished(status) {
       watcher?.stop();
+      await Promise.all(sinks.map((sink) => sink.finished(status)));
+    },
+  };
+}
+
+export function createHerdrRunStatusSink(
+  env: Record<string, string | undefined>,
+  deps: HerdrReporterDeps = defaultReporterDeps,
+): RunStatusSink | null {
+  const reporter = createHerdrReporter(env, deps);
+  if (!reporter) return null;
+  let state: HerdrState = "working";
+  return {
+    started() {
+      state = "working";
+      reporter.report(state);
+    },
+    changed(kind) {
+      // Herdr has one blocked state: a wait that only changes its kind is no news to it.
+      const next = kind === null ? "working" : "blocked";
+      if (next === state) return;
+      state = next;
+      reporter.report(state);
+    },
+    async finished(status) {
       if (status === "timeout" || status === "lost-contact") await reporter.release();
       else await reporter.finish("idle", status === "failed");
     },
   };
+}
+
+export function createHerdrRunIntegration(
+  env: Record<string, string | undefined>,
+  config: { baseUrl: string; apiKey: string },
+  deps: HerdrReporterDeps = defaultReporterDeps,
+  watcherDeps: RunEventWatcherDeps = {},
+): HerdrRunIntegration | null {
+  const sink = createHerdrRunStatusSink(env, deps);
+  return sink ? createRunStatusIntegration([sink], config, watcherDeps) : null;
 }

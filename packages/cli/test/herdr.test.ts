@@ -3,9 +3,11 @@ import {
   applyRunBlockFrame,
   createHerdrReporter,
   createHerdrRunIntegration,
+  createHerdrRunStatusSink,
   herdrStateForRun,
   initialRunBlockState,
   readEventStream,
+  runBlockKindForRun,
   type HerdrReporterDeps,
 } from "../src/herdr";
 
@@ -60,6 +62,7 @@ describe("Herdr run state mapping", () => {
   test("a question with only a string id waits through replies and rejections", () => {
     let state = applyRunBlockFrame(initialRunBlockState("run-1"), question("run-1", 1, "q"));
     expect(herdrStateForRun(state)).toBe("blocked");
+    expect(runBlockKindForRun(state)).toBe("question");
     state = applyRunBlockFrame(state, questionResolution("run-1", 2, "q", true));
     expect(herdrStateForRun(state)).toBe("working");
   });
@@ -69,6 +72,7 @@ describe("Herdr run state mapping", () => {
     for (const frame of [approval("run-1", 1, "a"), question("run-1", 2, "q")]) {
       state = applyRunBlockFrame(state, frame);
     }
+    expect(runBlockKindForRun(state)).toBe("permission");
     state = applyRunBlockFrame(state, questionResolution("run-1", 3, "q"));
     expect(herdrStateForRun(state)).toBe("blocked");
     state = applyRunBlockFrame(state, approvalResponse("run-1", 4, "a"));
@@ -374,6 +378,27 @@ describe("Herdr reporter", () => {
     await reporter.finish("idle");
     expect(calls.filter((argv) => argv[2] === "report-agent")).toHaveLength(2);
     expect(killed).toBe(2);
+  });
+
+  test("an approval joining a waiting question does not report blocked again", async () => {
+    const calls: string[][] = [];
+    // Every report fails, so nothing but the sink itself can tell a repeat.
+    const sink = createHerdrRunStatusSink(
+      activeEnv,
+      reporterDeps(calls, undefined, () => ({ exited: Promise.resolve(1), kill() {} })),
+    )!;
+    const states = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return calls
+        .filter((argv) => argv[2] === "report-agent")
+        .map((argv) => argv[argv.indexOf("--state") + 1]);
+    };
+    sink.changed("question");
+    expect(await states()).toEqual(["blocked", "blocked"]);
+    sink.changed("permission");
+    expect(await states()).toEqual(["blocked", "blocked"]);
+    sink.changed(null);
+    expect(await states()).toEqual(["blocked", "blocked", "working", "working"]);
   });
 
   test("finish cannot lose a report in the child-exit microtask gap", async () => {
