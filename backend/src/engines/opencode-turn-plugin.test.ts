@@ -77,8 +77,8 @@ describe("the OpenCode turn plugin", () => {
     await Bun.sleep(80);
     expect(sent).toBe(false);
     state.tools = [listed("memory_search", "useagent"), listed("shell")];
-    await prompt;
-    expect(sent).toBe(true);
+    // At once, not only when the 15 seconds are over.
+    expect(await Promise.race([prompt.then(() => "sent"), Bun.sleep(1_000).then(() => "waiting")])).toBe("sent");
   });
 
   test("a prompt does not wait for a gateway that failed or is not configured, nor for another server", async () => {
