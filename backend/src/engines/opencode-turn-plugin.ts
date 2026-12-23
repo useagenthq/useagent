@@ -36,16 +36,26 @@ export default {
       return !(await ctx.tool.list()).some((tool) => tool.id.startsWith(server + "_"));
     };
     await ctx.session.hook("prompt", async ({ sessionID }) => {
-      if (!(await waiting())) return;
-      // A subagent's prompt: the turn it belongs to has waited already.
-      if ((await ctx.session.get({ sessionID })).parentID) return;
-      const deadline = performance.now() + ${TOOLS_READY_WITHIN_MS};
-      while (await waiting()) {
-        if (performance.now() > deadline) {
+      let late = false;
+      const ready = async () => {
+        if (!(await waiting())) return;
+        // A subagent's prompt: the turn it belongs to has waited already.
+        if ((await ctx.session.get({ sessionID })).parentID) return;
+        while (!late && (await waiting())) await new Promise((resolve) => setTimeout(resolve, ${TOOLS_POLL_MS}));
+      };
+      // A clock of its own: one of the questions above may itself get no answer.
+      let timer;
+      const deadline = new Promise((resolve) => {
+        timer = setTimeout(() => {
+          late = true;
           console.warn("[useagent] prompt sent before the gateway's tools were ready");
-          return;
-        }
-        await new Promise((resolve) => setTimeout(resolve, ${TOOLS_POLL_MS}));
+          resolve();
+        }, ${TOOLS_READY_WITHIN_MS});
+      });
+      try {
+        await Promise.race([ready(), deadline]);
+      } finally {
+        clearTimeout(timer);
       }
     });
     // Every kind of model request, so each one offers the same tool.

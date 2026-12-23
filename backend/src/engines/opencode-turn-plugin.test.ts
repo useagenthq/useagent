@@ -36,7 +36,7 @@ async function writePlugin(home: string): Promise<string> {
 }
 
 /** Load the written plugin into a stand-in for OpenCode's plugin context. */
-async function loadPlugin(state: { servers: Server[]; tools: string[]; parentID?: string }) {
+async function loadPlugin(state: { servers: Server[]; tools: string[]; parentID?: string; listServers?: () => Promise<{ data: Server[] }> }) {
   const file = await writePlugin(tempDir("opencode-turn-plugin-"));
   const hooks = new Map<string, (event: unknown) => unknown>();
   const hook = async (name: string, run: (event: unknown) => unknown) => void hooks.set(name, run);
@@ -44,7 +44,7 @@ async function loadPlugin(state: { servers: Server[]; tools: string[]; parentID?
   await plugin.default.setup({
     session: { hook, get: async ({ sessionID }: { sessionID: string }) => ({ id: sessionID, parentID: state.parentID }) },
     tool: { hook, list: async () => state.tools.map((id) => ({ id })) },
-    mcp: { list: async () => ({ data: state.servers }) },
+    mcp: { list: state.listServers ?? (async () => ({ data: state.servers })) },
   });
   return {
     prompt: async () => { await hooks.get("prompt")!({ sessionID: "ses_1" }); },
@@ -74,6 +74,39 @@ describe("the OpenCode turn plugin", () => {
   test("a prompt does not wait for a gateway that failed or is not configured, nor for another server", async () => {
     for (const servers of [[], [gateway("failed")], [{ name: "other", status: { status: "pending" } }]]) {
       await (await loadPlugin({ servers, tools: ["shell"] })).prompt();
+    }
+  });
+
+  test("a prompt goes out after 15 seconds, and OpenCode is asked no more, even when it never answers", async () => {
+    for (const answers of [true, false]) {
+      let asked = 0;
+      const plugin = await loadPlugin({
+        servers: [],
+        tools: [],
+        listServers: () => {
+          asked += 1;
+          return answers ? Promise.resolve({ data: [gateway("pending")] }) : new Promise(() => {});
+        },
+      });
+      const { setTimeout: realSetTimeout } = globalThis;
+      const waits: number[] = [];
+      // The plugin's own clock, a thousand times faster.
+      globalThis.setTimeout = ((run: () => void, ms: number) => {
+        if (ms > 1_000) waits.push(ms);
+        return realSetTimeout(run, ms > 1_000 ? ms / 1_000 : ms);
+      }) as typeof setTimeout;
+      try {
+        await plugin.prompt();
+      } finally {
+        globalThis.setTimeout = realSetTimeout;
+      }
+      expect(waits).toEqual([15_000]);
+      const atExpiry = asked;
+      await Bun.sleep(80);
+      expect(asked).toBeLessThanOrEqual(atExpiry + 1);
+      const settled = asked;
+      await Bun.sleep(80);
+      expect(asked).toBe(settled);
     }
   });
 
