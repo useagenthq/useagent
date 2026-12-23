@@ -147,4 +147,27 @@ describe("sandbox login", () => {
     await installSandboxLogin(root.sandbox, ctx(), { engine: "claude", path: "/run/useagent/logins/claude/.credentials.json" }, { runsAsRoot: true });
     expect(root.commands.join("\n")).toContain(`install -d -o 1000 -g 1000 -m 700 '/tmp/${SANDBOX_NAME_PREFIX}-claude-config'`);
   });
+
+  test("a Claude login's settings keep Claude Code from scheduling its own work or working in the background, and carry nothing a gateway run adds", async () => {
+    for (const runsAsRoot of [false, true]) {
+      const { sandbox, commands } = fakeSandbox();
+      await installSandboxLogin(sandbox, ctx(), { engine: "claude", path: "/run/useagent/logins/claude/.credentials.json" }, { runsAsRoot });
+      // Each file as written: in place, or beside it and then renamed over it.
+      const files: Record<string, string> = {};
+      for (const command of commands) {
+        for (const [, encoded, path] of command.matchAll(/printf %s '([^']+)' \| base64 -d > ([^ ]+)/g)) {
+          files[path!] = Buffer.from(encoded!, "base64").toString("utf8");
+        }
+        for (const [, from, to] of command.matchAll(/renameSync\(process\.argv\[1\],process\.argv\[2\]\)'\s+([^ ]+)\s+([^ &]+)/g)) {
+          files[to!] = files[from!]!;
+        }
+      }
+      for (const name of ["settings.json", "useagent-settings.json"]) {
+        expect(JSON.parse(files[`/tmp/useagent-claude-capability/${name}`]!)).toEqual({
+          env: { CLAUDE_CODE_DISABLE_CRON: "1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1", BASH_MAX_TIMEOUT_MS: "2147483647" },
+          permissions: { deny: ["CronCreate", "CronDelete", "CronList", "RemoteTrigger", "ScheduleWakeup"] },
+        });
+      }
+    }
+  });
 });

@@ -23,6 +23,7 @@ import type { SandboxBinding } from "../sandboxes/binding";
 import type { SandboxHandle } from "../sandboxes/provider";
 import type { SandboxRuntimeLayout } from "../sandboxes/provider";
 import { TOOL_GATEWAY_SERVER_NAME, toCodexToolGatewayConfig } from "../knowledge/gateway/descriptor";
+import { CLAUDE_RUN_POLICY } from "../provider-gateway/claude-run-policy";
 import {
   CLAUDE_ACP_SETTINGS_FILE,
   CLAUDE_CONFIG_DIR,
@@ -182,9 +183,11 @@ export async function installSandboxLogin(
     ]);
     await run(sandbox, `install -d -m 700 "$HOME/.codex" && cp -- '${login}' "$HOME/.codex/auth.json" && chmod 600 "$HOME/.codex/auth.json"`, "install the Codex login");
   } else {
+    // A login has no gateway token or model slots to add to the policy every Claude run carries.
+    const settings = JSON.stringify(CLAUDE_RUN_POLICY);
     const files = [
-      { path: CLAUDE_ACP_SETTINGS_FILE, content: "{}" },
-      { path: CLAUDE_SETTINGS_FILE, content: "{}" },
+      { path: CLAUDE_ACP_SETTINGS_FILE, content: settings },
+      { path: CLAUDE_SETTINGS_FILE, content: settings },
       { path: CLAUDE_MCP_CONFIG_FILE, content: claudeMcpConfig(toolGatewayDescriptor(ctx, "claude")) },
     ];
     await (layout.runsAsRoot ? writeClaudeCapabilityFiles(sandbox, files) : writeUserClaudeCapabilityFiles(sandbox, files));
