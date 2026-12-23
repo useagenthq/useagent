@@ -219,6 +219,10 @@ describe("T3 run adapter gate", () => {
     expect(codexStampIdx).toBeGreaterThan(ackIdx);
     expect(establishIdx).toBeGreaterThan(codexStampIdx);
     expect(source.indexOf("readCodexConfigChange(sandbox, runtimeThreadId(ctx))")).toBeLessThan(source.indexOf("const shell = "));
+    // So does Claude Code a session started before its run policy.
+    const policyIdx = source.indexOf("await reloadClaudeSessionOnPolicyChange({");
+    expect(policyIdx).toBeGreaterThan(ackIdx);
+    expect(establishIdx).toBeGreaterThan(policyIdx);
     expect(steerIdx).toBeGreaterThan(establishIdx);
     const reloadModuleSource = readFileSync(
       new URL("./runtime-session-stop.ts", import.meta.url),
