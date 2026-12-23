@@ -220,6 +220,13 @@ describe("a turn whose end is recorded is served nothing new, while its row stil
     expect(await findRunningGatewayRun({ runId: id, orgId, threadId, engine: "opencode" })).toBeNull();
   }, 20_000);
 
+  test("a turn past both its time limits has one record", async () => {
+    const { id } = await runningTurn();
+    await recordTurnTimeLimit(id);
+    await recordTurnTimeLimit(id);
+    expect(await db.select({ kind: commands.kind }).from(commands).where(eq(commands.runId, id))).toEqual([{ kind: "run.time_limit" }]);
+  });
+
   test("a time limit that fires once the turn has settled records nothing", async () => {
     const { id } = await runningTurn();
     await db.update(runs).set({ status: "completed" }).where(eq(runs.id, id));

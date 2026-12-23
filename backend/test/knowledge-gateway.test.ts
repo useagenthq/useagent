@@ -382,6 +382,30 @@ describe("knowledge MCP gateway", () => {
     expect(response.body).toEqual({ error: "inactive_capability" });
   });
 
+  test("a request still arriving when its turn ends is not carried over to the thread's next run", async () => {
+    const threadId = uid();
+    const run = (id: string) => ({
+      id, orgId: orgA, userId: "user-a", prompt: "turn", model: "claude-haiku-4-5", engine: "codex" as const, status: "running" as const, threadId,
+    });
+    const [firstId, nextId] = [uid(), uid()];
+    await db.insert(runs).values(run(firstId));
+    const token = mintToolToken({ orgId: orgA, userId: "user-a", threadId, runId: firstId, scope: "thread" }, 60_000);
+    // The body is read only once the request was let in on the first run.
+    const body = new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        await db.update(runs).set({ status: "failed" }).where(eq(runs.id, firstId));
+        await db.insert(runs).values(run(nextId));
+        controller.enqueue(new TextEncoder().encode(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" })));
+        controller.close();
+      },
+    }, { highWaterMark: 0 });
+    const response = await gateway.request(MCP, { method: "POST", headers: { authorization: `Bearer ${token}` }, body });
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({ error: "inactive_capability" });
+    // The next run's own request with the same token is served.
+    expect((await rpc(token, { jsonrpc: "2.0", id: 2, method: "tools/list" })).status).toBe(200);
+  });
+
   test("rejects an oversized JSON-RPC batch", async () => {
     const response = await rpc(
       tokenA,

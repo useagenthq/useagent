@@ -33,13 +33,14 @@ export async function recordTurnTimeLimit(runId: string): Promise<void> {
         .for("key share");
       if (!run) return;
       await tx.insert(commands).values({
-        id: crypto.randomUUID(),
+        // One record a run: a second limit, or a repeat after a lost answer, finds it there.
+        id: `${RUN_TIME_LIMIT}:${runId}`,
         orgId: run.orgId,
         kind: RUN_TIME_LIMIT,
         runId,
         threadId: run.threadId,
         state: "completed",
-      });
+      }).onConflictDoNothing({ target: commands.id });
     }));
   } catch (error) {
     console.error(`[turn-liveness] the time limit of run ${runId} was not recorded:`, errorMessage(error));
