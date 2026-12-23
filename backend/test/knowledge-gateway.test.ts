@@ -1,9 +1,11 @@
-import { beforeAll, describe, expect, test } from "bun:test";
+import { beforeAll, describe, expect, setSystemTime, spyOn, test } from "bun:test";
 import { and, eq } from "drizzle-orm";
 import { db } from "../src/db/client";
 import { providerEvents, runs, schedules } from "../src/db/schema";
 import { createGatewayApp } from "../src/gateway-app";
-import { mintToolToken, verifyToolToken } from "../src/knowledge/gateway/token";
+import * as registry from "../src/knowledge/gateway/operation-registry";
+import { resolveAuthorizedToolRun } from "../src/knowledge/gateway/run-authorization";
+import { mintToolToken, verifyToolToken, type ToolTokenClaims } from "../src/knowledge/gateway/token";
 import { mintApprovalCapability } from "../src/knowledge/gateway/approval-capability";
 import { KNOWLEDGE_RETRIEVED } from "../src/knowledge/gateway/tools";
 import { ingestOne } from "../src/knowledge/ingest";
@@ -404,6 +406,50 @@ describe("knowledge MCP gateway", () => {
     expect(await response.json()).toEqual({ error: "inactive_capability" });
     // The next run's own request with the same token is served.
     expect((await rpc(token, { jsonrpc: "2.0", id: 2, method: "tools/list" })).status).toBe(200);
+  });
+
+  describe("a turn that ends while its batch is worked on", () => {
+    /** Stands in for a turn that ends, and its thread's next run, during the batch's first tool call. */
+    async function batchOverTurnEnd(messages: unknown[], end: "stopped" | "expired") {
+      const threadId = uid();
+      const run = (id: string) => ({
+        id, orgId: orgA, userId: "user-a", prompt: "turn", model: "claude-haiku-4-5", engine: "codex" as const, status: "running" as const, threadId,
+      });
+      const [firstId, nextId] = [uid(), uid()];
+      await db.insert(runs).values(run(firstId));
+      const token = mintToolToken({ orgId: orgA, userId: "user-a", threadId, runId: firstId, scope: "thread" }, 60_000);
+      const seen: ToolTokenClaims[] = [];
+      const execute = spyOn(registry, "executeRegisteredGatewayTool").mockImplementation(async (claims) => {
+        seen.push(claims);
+        if (end === "stopped") {
+          await db.update(runs).set({ status: "failed" }).where(eq(runs.id, firstId));
+          await db.insert(runs).values(run(nextId));
+        } else setSystemTime(new Date(Date.now() + 61_000));
+        return { matched: true, result: { content: [{ type: "text", text: "created task-1" }] } };
+      });
+      try {
+        return { response: await rpc(token, messages), seen, firstId };
+      } finally {
+        execute.mockRestore();
+        setSystemTime();
+      }
+    }
+
+    test("the finished item's answer still goes back, and nothing more is started", async () => {
+      for (const end of ["stopped", "expired"] as const) {
+        const { response, seen } = await batchOverTurnEnd([call(1, "task_create", {}), call(2, "task_create", {})], end);
+        expect(response.status).toBe(200);
+        expect(response.body[0].result.content[0].text).toBe("created task-1");
+        expect(response.body[1]).toMatchObject({ id: 2, error: { message: "inactive_capability" } });
+        expect(seen).toHaveLength(1);
+      }
+    });
+
+    test("a lookup of the tool's own finds the run that sent the request or none", async () => {
+      const { seen, firstId } = await batchOverTurnEnd([call(1, "task_create", {})], "stopped");
+      expect(seen[0]).toMatchObject({ runId: firstId, scope: "run" });
+      expect(await resolveAuthorizedToolRun(seen[0]!)).toBeNull();
+    });
   });
 
   test("rejects an oversized JSON-RPC batch", async () => {
