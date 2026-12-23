@@ -203,6 +203,23 @@ describe("a turn whose end is recorded is served nothing new, while its row stil
     expect(await settled.promise).toEqual({ outcome: "responded", upstreamStatus: 200 });
   });
 
+  test("a time limit is recorded however long another write holds the run's row", async () => {
+    const { id, orgId, threadId } = await runningTurn();
+    const held = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const holder = db.transaction(async (tx) => {
+      await tx.select({ id: runs.id }).from(runs).where(eq(runs.id, id)).for("update");
+      held.resolve();
+      await release.promise;
+    });
+    await held.promise;
+    const recorded = recordTurnTimeLimit(id);
+    // Past the five seconds that a lock wait is cut short at elsewhere.
+    setTimeout(release.resolve, 5_500);
+    await Promise.all([holder, recorded]);
+    expect(await findRunningGatewayRun({ runId: id, orgId, threadId, engine: "opencode" })).toBeNull();
+  }, 20_000);
+
   test("a time limit that fires once the turn has settled records nothing", async () => {
     const { id } = await runningTurn();
     await db.update(runs).set({ status: "completed" }).where(eq(runs.id, id));
