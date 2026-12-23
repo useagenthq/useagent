@@ -2,6 +2,7 @@ import { SANDBOX_NAME_PREFIX, SANDBOX_STATE_HOME } from "../sandboxes/sandbox-na
 import type { EngineId } from "../db/schema";
 import type { EngineRunContext } from "../engines/types";
 import type { SandboxHandle } from "../sandboxes/provider";
+import { CLAUDE_RUN_POLICY } from "./claude-run-policy";
 import { providerGatewayConfig, PROVIDER_GATEWAY_PATH } from "./config";
 import { type ProviderId } from "./provider";
 import { mintProviderToken } from "./token";
@@ -601,7 +602,9 @@ function claudeManagedSettings(model: string | undefined): Record<string, unknow
       ...claudeModelSlots(model),
       CLAUDE_CODE_API_KEY_HELPER_TTL_MS: "1",
       CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(ANTHROPIC_ENGINE_OUTPUT_TOKENS),
+      ...CLAUDE_RUN_POLICY.env,
     },
+    permissions: CLAUDE_RUN_POLICY.permissions,
   };
 }
 

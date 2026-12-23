@@ -3,6 +3,10 @@ import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { buildExecutionCapabilitySnapshot } from "../src/engines/execution-capabilities";
 import { composeRunTurnPrompt, type EngineRunContext } from "../src/engines/types";
+import { turnPreambleHashes } from "../src/engines/turn-prompt";
+import { eq } from "drizzle-orm";
+import { db } from "../src/db/client";
+import { runs } from "../src/db/schema";
 import { createRun, getRun, setRunEngineSession } from "../src/runs/repo";
 import { liveActorRunIds, RUNS_ROOT, spawnWorker } from "../src/worker";
 import { DEV_ORG_ID } from "../src/dev-org";
@@ -63,7 +67,7 @@ afterEach(() => {
   recalledPrompts.length = 0;
 });
 
-async function runTurn(input: { prompt: string; threadId?: string; parentRunId?: string | null }): Promise<string> {
+async function runTurn(input: { prompt: string; engine?: "opencode" | "claude"; threadId?: string; parentRunId?: string | null }): Promise<string> {
   const id = crypto.randomUUID();
   const threadId = input.threadId ?? id;
   threads.push(threadId);
@@ -71,7 +75,7 @@ async function runTurn(input: { prompt: string; threadId?: string; parentRunId?:
     id,
     prompt: input.prompt,
     model: "test-model",
-    engine: "opencode",
+    engine: input.engine ?? "opencode",
     orgId: ORG_ID,
     userId: null,
     parentRunId: input.parentRunId ?? null,
@@ -141,6 +145,30 @@ describe("turn context overlaps sandbox preparation", () => {
 });
 
 describe("resumed preamble and recall on follow-ups", () => {
+  test("a Claude Code chat from before the rule about programs left running gets it on its next turn, then never again", async () => {
+    botContext = async () => ({ identity: "", delegation: "" });
+    const rule = "<programs_left_running>";
+    const first = completingAdapter(false);
+    const rootId = await runTurn({ prompt: "hello", engine: "claude" });
+    expect(first.prompt()).toContain(rule);
+    await setRunEngineSession(rootId, "ses-old");
+    // As the release before the rule stored it.
+    const { engine: _engine, ...before } = first.ctx();
+    await db.update(runs).set({ preambleHashes: turnPreambleHashes(before, EXECUTION) }).where(eq(runs.id, rootId));
+
+    const second = completingAdapter(true);
+    const secondId = await runTurn({ prompt: "and now?", engine: "claude", threadId: rootId, parentRunId: rootId });
+    expect(second.prompt()).toContain(rule);
+    await setRunEngineSession(secondId, "ses-old");
+    const third = completingAdapter(true);
+    await runTurn({ prompt: "and then?", engine: "claude", threadId: rootId, parentRunId: secondId });
+    expect(third.prompt()).not.toContain(rule);
+
+    const other = completingAdapter(false);
+    await runTurn({ prompt: "hello" });
+    expect(other.prompt()).not.toContain(rule);
+  });
+
   test("a resumed follow-up skips the rule blocks its session holds; a short acknowledgement skips recall", async () => {
     process.env.MEMORY_API_URL = "http://memory.invalid";
     botContext = async () => ({ identity: "", delegation: "" });

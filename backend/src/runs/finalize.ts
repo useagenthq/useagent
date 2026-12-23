@@ -123,10 +123,12 @@ function cutAt(text: string, at: number): number {
  *  already terminal, and serialized on the family root's row: two sibling
  *  finalizers otherwise each see the other's uncommitted terminal state as
  *  still running and both leave the card spinning with nobody left to
- *  settle it. The second waits here until the first has committed. */
+ *  settle it. The second waits here until the first has committed. The root
+ *  may still be running, so rows that refer to it, such as the record that its
+ *  time limit fired, do not wait. */
 async function familyHasLiveRuns(tx: Executor, orgId: string, familyThreadId: string, runId: string): Promise<boolean> {
   await familyLivenessBarrier?.(runId);
-  await tx.select({ id: runs.id }).from(runs).where(eq(runs.id, familyThreadId)).for("update");
+  await tx.select({ id: runs.id }).from(runs).where(eq(runs.id, familyThreadId)).for("no key update");
   const children = await tx
     .select({ threadId: threadRelationships.threadId })
     .from(threadRelationships)

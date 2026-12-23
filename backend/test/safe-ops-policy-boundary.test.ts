@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from "bun:test";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { db } from "../src/db/client";
 import { providerEvents, reconcileQueue, runs } from "../src/db/schema";
 import { createTurnProjector } from "../src/engines/turn-projector";
@@ -473,7 +473,9 @@ test("a tick that lost its claim cannot overwrite its replacement tick's approva
   releaseReply();
   expect((await staleTick).lost).toBe(1);
 
-  const [stored] = await db.select().from(providerEvents).where(eq(providerEvents.runId, runId));
+  // The replacement tick also records its reprobe, so name the row this test is about.
+  const [stored] = await db.select().from(providerEvents)
+    .where(and(eq(providerEvents.runId, runId), eq(providerEvents.eventType, "approval.requested")));
   expect(JSON.parse(stored!.payload!)).toEqual({
     id: "approval-1", sessionID: "session-1", requestKind: "command", detail: "ls -la",
     answered_by: "safe-operations",
