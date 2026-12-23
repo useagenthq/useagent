@@ -379,8 +379,9 @@ export function createProviderGatewayRoutes(deps: ProviderRouteDeps = {}): Hono 
     }
 
     // The body, the credential, the audit and each retry's wait take time, and
-    // the turn may end meanwhile: it is looked up again right before each send,
-    // and once it has ended nothing more is sent.
+    // the turn may end meanwhile: it is looked up again right before each send.
+    // After its end is recorded no later call is sent; one already on its way,
+    // past this lookup, may finish.
     const ended = new AbortController();
     const fetchWhileLive: FetchLike = async (input, init) => {
       if ((await findLiveRun())?.id !== run.id) ended.abort(new Error("the turn has ended"));
