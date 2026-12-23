@@ -30,13 +30,11 @@ export default {
   setup: async (ctx) => {
     // Connected is not enough: OpenCode lists a server's tools a moment later.
     const waiting = async (clock) => {
-      const servers = (await ctx.mcp.list()).data;
-      const status = servers.find((item) => item.name === server)?.status.status;
+      const status = (await ctx.mcp.list()).data.find((item) => item.name === server)?.status.status;
       if (clock.late || (status !== "pending" && status !== "connected")) return false;
       if (status === "pending") return true;
-      // A tool's id starts with its server's name, and so may another server's name.
-      const others = servers.filter((item) => item.name.startsWith(server + "_")).map((item) => item.name + "_");
-      return !(await ctx.tool.list()).some(({ id }) => id.startsWith(server + "_") && !others.some((other) => id.startsWith(other)));
+      // OpenCode lists a server's tools under a namespace of the server's own name.
+      return !(await ctx.tool.list()).some((tool) => tool.options?.namespace === server);
     };
     await ctx.session.hook("prompt", async ({ sessionID }) => {
       const clock = { late: false };

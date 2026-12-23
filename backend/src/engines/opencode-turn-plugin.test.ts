@@ -35,15 +35,20 @@ async function writePlugin(home: string): Promise<string> {
   return pluginFile(home);
 }
 
+/** A tool as OpenCode 2.2.5 lists it: a server's under that server's namespace, which its id starts with. */
+const listed = (name: string, namespace?: string) => ({
+  id: namespace ? `${namespace}_${name}` : name, name, ...(namespace && { options: { namespace, codemode: true } }),
+});
+
 /** Load the written plugin into a stand-in for OpenCode's plugin context. */
-async function loadPlugin(state: { servers: Server[]; tools: string[]; parentID?: string; listServers?: () => Promise<{ data: Server[] }> }) {
+async function loadPlugin(state: { servers: Server[]; tools: ReturnType<typeof listed>[]; parentID?: string; listServers?: () => Promise<{ data: Server[] }> }) {
   const file = await writePlugin(tempDir("opencode-turn-plugin-"));
   const hooks = new Map<string, (event: unknown) => unknown>();
   const hook = async (name: string, run: (event: unknown) => unknown) => void hooks.set(name, run);
   const plugin = (await import(file)) as { default: { id: string; setup: (ctx: unknown) => Promise<void> } };
   await plugin.default.setup({
     session: { hook, get: async ({ sessionID }: { sessionID: string }) => ({ id: sessionID, parentID: state.parentID }) },
-    tool: { hook, list: async () => state.tools.map((id) => ({ id })) },
+    tool: { hook, list: async () => state.tools },
     mcp: { list: state.listServers ?? (async () => ({ data: state.servers })) },
   });
   return {
@@ -57,7 +62,7 @@ const gateway = (status: string): Server => ({ name: "useagent", status: { statu
 
 describe("the OpenCode turn plugin", () => {
   test("a prompt on a fresh server waits until the gateway's tools are listed, not just connected", async () => {
-    const state = { servers: [gateway("pending")], tools: ["shell"] };
+    const state = { servers: [gateway("pending")], tools: [listed("shell")] };
     const plugin = await loadPlugin(state);
     let sent = false;
     const prompt = plugin.prompt().then(() => { sent = true; });
@@ -67,18 +72,18 @@ describe("the OpenCode turn plugin", () => {
     await Bun.sleep(80);
     expect(sent).toBe(false);
     // Another server's tools, whose name only begins like the gateway's.
-    state.servers = [gateway("connected"), { name: "useagent_notes", status: { status: "connected" } }];
-    state.tools = ["useagent_notes_search", "shell"];
+    state.servers = [gateway("connected"), { name: "useagent_memory", status: { status: "connected" } }];
+    state.tools = [listed("search", "useagent_memory"), listed("shell")];
     await Bun.sleep(80);
     expect(sent).toBe(false);
-    state.tools = ["useagent_approval_poll", "shell"];
+    state.tools = [listed("memory_search", "useagent"), listed("shell")];
     await prompt;
     expect(sent).toBe(true);
   });
 
   test("a prompt does not wait for a gateway that failed or is not configured, nor for another server", async () => {
     for (const servers of [[], [gateway("failed")], [{ name: "other", status: { status: "pending" } }]]) {
-      await (await loadPlugin({ servers, tools: ["shell"] })).prompt();
+      await (await loadPlugin({ servers, tools: [listed("shell")] })).prompt();
     }
   });
 
@@ -116,7 +121,7 @@ describe("the OpenCode turn plugin", () => {
   });
 
   test("a subagent's prompt does not wait again for a gateway its turn has waited for", async () => {
-    const plugin = await loadPlugin({ servers: [gateway("pending")], tools: ["shell"], parentID: "ses_0" });
+    const plugin = await loadPlugin({ servers: [gateway("pending")], tools: [listed("shell")], parentID: "ses_0" });
     expect(await Promise.race([plugin.prompt().then(() => "sent"), Bun.sleep(1_000).then(() => "waiting")])).toBe("sent");
   });
 
