@@ -140,10 +140,24 @@ function rewriteFormulaForExcel(formula: string, exportedNames: ReadonlyMap<stri
     let name: string | null = null;
     let end = i + 1;
     if (ch === "'") {
-      const close = formula.indexOf("'", i + 1);
-      if (close < 0) return out + formula.slice(i);
-      name = formula.slice(i + 1, close);
-      end = close + 1;
+      let value = "";
+      let closed = false;
+      while (end < formula.length) {
+        if (formula[end] === "'" && formula[end + 1] === "'") {
+          value += "'";
+          end += 2;
+          continue;
+        }
+        if (formula[end] === "'") {
+          end += 1;
+          closed = true;
+          break;
+        }
+        value += formula[end];
+        end += 1;
+      }
+      if (!closed) return out + formula.slice(i);
+      name = value;
     } else if (/[A-Za-z_]/.test(ch)) {
       name = /^[A-Za-z_][A-Za-z0-9_.]*/.exec(formula.slice(i))![0];
       end = i + name.length;

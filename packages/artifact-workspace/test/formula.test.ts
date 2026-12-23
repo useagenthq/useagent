@@ -12,10 +12,11 @@ import {
 function workbook(
   sheet1: Record<string, SheetCell>,
   sheet2?: Record<string, SheetCell>,
+  sheet2Name = "Sheet2",
 ): Workbook {
   const sheets = [
     { id: "s1", name: "Sheet1", rowCount: 50, colCount: 12, cells: sheet1 },
-    ...(sheet2 ? [{ id: "s2", name: "Sheet2", rowCount: 50, colCount: 12, cells: sheet2 }] : []),
+    ...(sheet2 ? [{ id: "s2", name: sheet2Name, rowCount: 50, colCount: 12, cells: sheet2 }] : []),
   ];
   return { schemaVersion: 2 as const, sheets, activeSheetId: "s1" };
 }
@@ -175,6 +176,56 @@ describe("cross-sheet references", () => {
       workbook({ A1: { v: "", f: "=Sheet2!A1*2" } }, { A1: { v: 21 } }),
     );
     expect(evaluation.cell("s1", "A1").display).toBe("42");
+  });
+
+  test("resolves a quoted sheet name without apostrophes", () => {
+    const book = workbook(
+      { A1: { v: "", f: "='Quarter One'!A1*2" } },
+      { A1: { v: 21 } },
+      "Quarter One",
+    );
+
+    expect(evaluateWorkbook(book).cell("s1", "A1").display).toBe("42");
+  });
+
+  test("resolves a doubled apostrophe in a quoted sheet name", () => {
+    const book = workbook(
+      { A1: { v: "", f: "='O''Brien'!A1*2" } },
+      { A1: { v: 21 } },
+      "O'Brien",
+    );
+
+    expect(evaluateWorkbook(book).cell("s1", "A1").display).toBe("42");
+  });
+
+  test("resolves a range on a quoted sheet name with an apostrophe", () => {
+    const book = workbook(
+      { A1: { v: "", f: "=SUM('O''Brien'!A1:A2)" } },
+      { A1: { v: 20 }, A2: { v: 22 } },
+      "O'Brien",
+    );
+
+    expect(evaluateWorkbook(book).cell("s1", "A1").display).toBe("42");
+  });
+
+  test("resolves two doubled apostrophes in one quoted sheet name", () => {
+    const book = workbook(
+      { A1: { v: "", f: "='Rock ''n'' Roll'!A1*2" } },
+      { A1: { v: 21 } },
+      "Rock 'n' Roll",
+    );
+
+    expect(evaluateWorkbook(book).cell("s1", "A1").display).toBe("42");
+  });
+
+  test("an unterminated quoted sheet name with an escaped apostrophe is #ERR!", () => {
+    const book = workbook(
+      { A1: { v: "", f: "='O''Brien!A1" } },
+      { A1: { v: 21 } },
+      "O'Brien",
+    );
+
+    expect(evaluateWorkbook(book).cell("s1", "A1").display).toBe("#ERR!");
   });
 
   test("an unknown sheet name is #REF!", () => {
