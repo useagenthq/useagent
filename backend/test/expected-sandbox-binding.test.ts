@@ -13,8 +13,29 @@ import {
   sandboxBindingExpectation,
   type SandboxBinding,
 } from "../src/sandboxes/binding";
+import { parseExpectedSandboxBinding } from "../src/sandboxes/expected-binding";
 
 const orgId = `expected-binding-${crypto.randomUUID()}`;
+
+test("a deployment-wide Floo sandbox is a valid persisted binding", () => {
+  expect(parseExpectedSandboxBinding({
+    version: 1,
+    sandboxId: "floo_123",
+    provider: "floo",
+    credential: "env",
+    ownerOrgId: "org_123",
+    ownerUserId: null,
+    credentialGeneration: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  })).toEqual({
+    version: 1,
+    sandboxId: "floo_123",
+    provider: "floo",
+    credential: "env",
+    ownerOrgId: "org_123",
+    ownerUserId: null,
+    credentialGeneration: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  });
+});
 
 afterAll(async () => {
   await db.delete(runs).where(eq(runs.orgId, orgId));

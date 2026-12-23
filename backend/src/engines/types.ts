@@ -23,7 +23,7 @@ export {
 export interface PendingTurnContext {
   readonly parts: Pick<
     EngineRunContext,
-    "bootstrapContext" | "unseenTurnsContext" | "turnContext" | "resourceContext" | "skillCatalogContext" | "botContext"
+    "bootstrapContext" | "unseenTurnsContext" | "turnContext" | "resourceContext" | "skillCatalogContext" | "botContext" | "engine"
   >;
   /** Durably record what was recalled; called just before the prompt is composed. */
   recordRetrieval(): Promise<void>;
@@ -102,6 +102,8 @@ export interface EngineRunContext {
   /** Controller-only bot roster and delegation policy. Empty for bot-owned turns,
    *  chat-engine turns, commands, and when bots or handoffs are unavailable. */
   botContext?: string;
+  /** The run's engine, for a prompt rule that is true of one engine only. */
+  engine?: EngineId;
   /** Trusted descriptors for user uploads claimed by this run. Adapters copy
    * the bytes into sandboxPath before dispatch; only paths and metadata enter
    * the model context. */

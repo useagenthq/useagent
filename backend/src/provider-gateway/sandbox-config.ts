@@ -2,6 +2,7 @@ import { SANDBOX_NAME_PREFIX, SANDBOX_STATE_HOME } from "../sandboxes/sandbox-na
 import type { EngineId } from "../db/schema";
 import type { EngineRunContext } from "../engines/types";
 import type { SandboxHandle } from "../sandboxes/provider";
+import { CLAUDE_RUN_POLICY } from "./claude-run-policy";
 import { providerGatewayConfig, PROVIDER_GATEWAY_PATH } from "./config";
 import { type ProviderId } from "./provider";
 import { mintProviderToken } from "./token";
@@ -45,11 +46,13 @@ export interface OpenCodeProviderOptions {
   readonly apiKey: string;
 }
 
-// The context of each Anthropic model OpenCode may run (models.dev, Oct 2026).
+// The context of each Anthropic model OpenCode may run (models.dev, Dec 2026).
 // Its catalog gives every one but Claude Haiku 4.5 128,000 output tokens, past
 // the gateway's per-request ceiling (limits.ts), which refuses such a call
 // (output_limit_exceeded) before it is sent: OpenCode asks for all of it.
 const OPENCODE_ANTHROPIC_CONTEXT: Readonly<Record<string, number>> = {
+  "claude-opus-5-6": 1_000_000,
+  "claude-sonnet-5-6": 1_000_000,
   "claude-opus-5": 1_000_000,
   "claude-sonnet-5": 1_000_000,
   "claude-fable-5": 1_000_000,
@@ -138,6 +141,8 @@ export const CLAUDE_SETTINGS_FILE = `${CLAUDE_CAPABILITY_DIR}/useagent-settings.
 export const CLAUDE_MCP_CONFIG_FILE = `${CLAUDE_CAPABILITY_DIR}/useagent-mcp.json`;
 const ANTHROPIC_TOKEN_FILE = `${CLAUDE_CAPABILITY_DIR}/provider-anthropic.token`;
 const CLAUDE_ONE_MILLION_CONTEXT_MODELS = new Set([
+  "claude-opus-5-6",
+  "claude-sonnet-5-6",
   "claude-opus-5",
   "claude-sonnet-5",
 ]);
@@ -597,7 +602,9 @@ function claudeManagedSettings(model: string | undefined): Record<string, unknow
       ...claudeModelSlots(model),
       CLAUDE_CODE_API_KEY_HELPER_TTL_MS: "1",
       CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(ANTHROPIC_ENGINE_OUTPUT_TOKENS),
+      ...CLAUDE_RUN_POLICY.env,
     },
+    permissions: CLAUDE_RUN_POLICY.permissions,
   };
 }
 

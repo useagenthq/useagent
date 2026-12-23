@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { and, eq, like, sql } from "drizzle-orm";
 import { db } from "../src/db/client";
-import { artifacts, providerEvents, slackOutbox, slackThreads } from "../src/db/schema";
+import { artifacts, commands, providerEvents, slackOutbox, slackThreads } from "../src/db/schema";
 import { acceptRunCommand } from "../src/commands";
 import { finalizeRun, setFamilyLivenessBarrierForTest } from "../src/runs/finalize";
 import { recoverStaleRuns, type ReconcileProbe } from "../src/runs/recovery";
@@ -12,6 +12,7 @@ import {
   linkSlackThread,
 } from "../src/slack/repo";
 import {
+  enqueuePostMessageTx,
   getSlackOutbox,
   slackArtifactDeliveryIdempotencyKey,
 } from "../src/slack/outbox";
@@ -19,6 +20,7 @@ import { createRun, setRunProviderSession, setRunSandbox, setRunStatus } from ".
 import { providerSessionBinding } from "@useagent/agent-harness/canonical";
 import { providerProtocolIdentity } from "@useagent/agent-harness/control";
 import { t3ProviderDrivers } from "../src/engines/t3-provider-driver";
+import { recordTurnTimeLimit } from "../src/runs/turn-liveness";
 import { insertThreadRelationship } from "../src/runs/thread-relationship-repo";
 import { insertCommandWithRun } from "../src/commands/repo";
 import { DEV_ORG_ID } from "../src/dev-org";
@@ -473,6 +475,33 @@ describe("slack reply durability at finalization (GAP 3)", () => {
     };
     const first = await child("Design the calendar", "Calendar design");
     const second = await child("Design the inbox", "Inbox design");
+
+    // The root's own turn may still run while a child settles: held after it
+    // took the root's row (here by another holder of its card's key), the child
+    // does not keep the root's time limit from being recorded.
+    await setRunStatus(root.runId, "running");
+    const header = await child("Design the header", "Header design");
+    const blocker = Promise.withResolvers<void>();
+    const keyHeld = Promise.withResolvers<void>();
+    const rollback = new Error("the key's other holder gives it up");
+    const holder = db.transaction(async (tx) => {
+      await enqueuePostMessageTx(tx, {
+        idempotencyKey: `slack-card:final:${TEAM}:${header}`, orgId: ORG, teamId: TEAM, channel: "C1", threadTs: "1.1", runId: header, text: "held",
+      });
+      keyHeld.resolve();
+      await blocker.promise;
+      throw rollback;
+    });
+    await keyHeld.promise;
+    const settling = finalizeRun(header, "completed", "Header done", 100);
+    const childWaits = sql`select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock' and query ilike '%insert into "slack_outbox"%'`;
+    while ((await db.execute(childWaits)).length === 0) await Bun.sleep(10);
+    const recorded = recordTurnTimeLimit(root.runId).then(() => "recorded");
+    const outcome = await Promise.race([recorded, Bun.sleep(2_000).then(() => "waits for the child")]);
+    blocker.resolve();
+    await Promise.all([expect(holder).rejects.toBe(rollback), settling, recorded]);
+    expect(outcome).toBe("recorded");
+    expect(await db.select({ id: commands.id }).from(commands).where(and(eq(commands.runId, root.runId), eq(commands.kind, "run.time_limit")))).toHaveLength(1);
     await setRunStatus(root.runId, "completed");
 
     // Both finalize concurrently and are HELD at the contested point: each

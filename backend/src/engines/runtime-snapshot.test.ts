@@ -11,6 +11,8 @@ const env = {
   CUBE_TEMPLATE_ID: "cube-tpl",
   RUNTIME_BOX_SNAPSHOT: "box-runtime-snap",
   BOX_SNAPSHOT: "box-generic",
+  RUNTIME_FLOO_SNAPSHOT: "floo-runtime-image",
+  FLOO_SNAPSHOT: "floo-generic-image",
 };
 
 describe("runtime snapshot per provider", () => {
@@ -19,6 +21,7 @@ describe("runtime snapshot per provider", () => {
     expect(runtimeRunSnapshot(env, "daytona")).toBe("daytona-snap");
     expect(runtimeRunSnapshot(env, "cube")).toBe("cube-tpl");
     expect(runtimeRunSnapshot(env, "box")).toBe("box-runtime-snap");
+    expect(runtimeRunSnapshot(env, "floo")).toBe("floo-runtime-image");
     expect(() => runtimeRunSnapshot({ SANDBOX_PROVIDER: "daytona" }, "cube")).toThrow("RUNTIME_CUBE_TEMPLATE_ID");
   });
 
@@ -27,9 +30,10 @@ describe("runtime snapshot per provider", () => {
       ({ kind, provider, snapshot: null, credential: "env", userId: null, logins: [] });
     // The deployment default keeps the caller's snapshot.
     expect(snapshotForBinding(envBinding("daytona"), "daytona-snap", env)).toBe("daytona-snap");
-    // A preferred Cube or Box gets its own template; the Daytona name is never handed to it.
+    // A preferred Cube, Box, or Floo provider gets its own template; the Daytona name is never handed to it.
     expect(snapshotForBinding(envBinding("cube"), "daytona-snap", env)).toBe("cube-tpl");
     expect(snapshotForBinding(envBinding("box"), "daytona-snap", env)).toBe("box-runtime-snap");
+    expect(snapshotForBinding(envBinding("floo"), "daytona-snap", env)).toBe("floo-runtime-image");
     // A personal computer keeps the snapshot its connection carries; a machine has none.
     expect(snapshotForBinding({ ...envBinding("box"), credential: "user", userId: "u1", snapshot: "mine" }, "daytona-snap", env)).toBe("mine");
     expect(snapshotForBinding({ ...envBinding("local"), credential: "user", userId: "u1" }, "daytona-snap", env)).toBe("");

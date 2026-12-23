@@ -20,10 +20,13 @@ export const MODELS: { value: string; label: string }[] = [
     value: "google/gemini-3.7-flash",
     label: "Gemini 3.7 Flash · Fast",
   },
+  { value: "claude-opus-5-6", label: "Opus 5.6" },
+  { value: "claude-sonnet-5-6", label: "Sonnet 5.6" },
   { value: "claude-opus-5", label: "Opus 5" },
   { value: "claude-sonnet-5", label: "Sonnet 5" },
   { value: "claude-fable-5", label: "Fable 5" },
   { value: "claude-haiku-4-5", label: "Haiku 4.5" },
+  { value: "openai/gpt-6.3-astra", label: "GPT-6.3 Astra" },
   { value: "openai/gpt-5.6-sol", label: "GPT-5.6 Sol" },
   { value: "openai/gpt-5.6-terra", label: "GPT-5.6 Terra" },
 ];
@@ -72,6 +75,7 @@ export const CODEX_MODELS: { value: string; label: string }[] = [
   { value: "gpt-5.6-luna", label: "GPT-5.6 Luna · Fast" },
   { value: "gpt-5.6-terra", label: "GPT-5.6 Terra" },
   { value: "gpt-5.6-sol", label: "GPT-5.6 Sol" },
+  { value: "gpt-6.3-astra", label: "GPT-6.3 Astra" },
   { value: "gpt-6-astra", label: "GPT-6 Astra" },
   { value: "gpt-6-luna", label: "GPT-6 Luna" },
   { value: "gpt-6-sol", label: "GPT-6 Sol" },
@@ -87,6 +91,18 @@ export const CHAT_MODELS: { value: string; label: string }[] = [
   {
     value: "anthropic/claude-sonnet-5",
     label: "Claude Sonnet 5",
+  },
+  {
+    value: "anthropic/claude-opus-5.6",
+    label: "Claude Opus 5.6",
+  },
+  {
+    value: "anthropic/claude-sonnet-5.6",
+    label: "Claude Sonnet 5.6",
+  },
+  {
+    value: "openai/gpt-6.3-astra",
+    label: "GPT-6.3 Astra",
   },
   {
     value: "anthropic/claude-opus-4.8",

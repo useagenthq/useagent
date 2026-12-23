@@ -21,7 +21,10 @@ export interface ChatModelInfo {
 /** Curated to the slugs the key serves (verified against OpenRouter /models). */
 const SERVED: ChatModelInfo[] = [
   { value: "anthropic/claude-sonnet-5", label: "Claude Sonnet 5", description: "Fast and strong - the default" },
-  { value: "anthropic/claude-opus-4.8", label: "Claude Opus 4.8", description: "Highest quality, slower" },
+  { value: "anthropic/claude-opus-5.6", label: "Claude Opus 5.6", description: "For hard, long work" },
+  { value: "anthropic/claude-sonnet-5.6", label: "Claude Sonnet 5.6", description: "For everyday work" },
+  { value: "openai/gpt-6.3-astra", label: "GPT-6.3 Astra", description: "For hard work, by OpenAI" },
+  { value: "anthropic/claude-opus-4.8", label: "Claude Opus 4.8", description: "An earlier Opus, slower" },
   { value: "anthropic/claude-haiku-4.5", label: "Claude Haiku 4.5", description: "Cheapest and fastest" },
   { value: "z-ai/glm-5.2", label: "GLM 5.2", description: "Open-weight alternative" },
 ];

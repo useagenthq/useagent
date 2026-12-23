@@ -5,6 +5,7 @@ import {
   buildOpencodeConfigWriteCommand,
   prepareOpencodeSandboxConfig,
 } from "./opencode-sandbox-config";
+import { OPENCODE_TURN_PLUGIN_ENTRY, openCodeTurnPluginCommand } from "./opencode-turn-plugin";
 import { verifyToolToken } from "../knowledge/gateway/token";
 import { LEGACY_TOOL_GATEWAY_SERVER_NAME, TOOL_GATEWAY_SERVER_NAME } from "../knowledge/gateway/descriptor";
 
@@ -48,6 +49,23 @@ describe("OpenCode generated config placement", () => {
     expect(command).toContain("chmod 600 ~/.config/opencode/opencode.json");
     expect(command).toContain("rm -f -- ~/work/opencode.json");
     expect(command).not.toContain("tee");
+  });
+
+  test("names the turn plugin once, after the user's own plugins, where a wildcard cannot drop it", async () => {
+    process.env.GATEWAY_PUBLIC_URL = "https://gateway.example.test";
+    process.env.PROVIDER_GATEWAY_SECRET = "provider-test-0123456789abcdef0123456789abcdef";
+    const pluginsAfter = async (config: Record<string, unknown>) =>
+      (await prepareOpencodeSandboxConfig({} as SandboxHandle, runContext(), config))?.config.plugins;
+    expect(OPENCODE_TURN_PLUGIN_ENTRY).toBe("../../.useagent/opencode-turn");
+    expect(await pluginsAfter({})).toEqual([OPENCODE_TURN_PLUGIN_ENTRY]);
+    expect(await pluginsAfter({ plugins: [OPENCODE_TURN_PLUGIN_ENTRY, "some-plugin", "-*"] }))
+      .toEqual(["some-plugin", "-*", OPENCODE_TURN_PLUGIN_ENTRY]);
+  });
+
+  test("puts the turn plugin in place before the config that names it", () => {
+    const command = buildOpencodeConfigWriteCommand("e30=");
+    expect(command.startsWith(`${openCodeTurnPluginCommand()} && `)).toBe(true);
+    expect(command.indexOf(".useagent/opencode-turn/index.js")).toBeLessThan(command.indexOf("> ~/.config/opencode/opencode.json"));
   });
 
   test("warms OpenCode's model catalog cache before the config is written", () => {

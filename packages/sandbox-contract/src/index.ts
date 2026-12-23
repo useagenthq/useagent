@@ -11,7 +11,7 @@
 // Keep this file a pure leaf with zero imports or external runtime dependencies, so any
 // runtime can depend on the contract without pulling server code.
 
-export type SandboxProviderKind = "daytona" | "cube" | "box" | "local";
+export type SandboxProviderKind = "daytona" | "cube" | "box" | "floo" | "local";
 
 /** A provider's top-level metadata lookup proved that the sandbox itself is absent. */
 export class SandboxNotFoundError extends Error {
@@ -167,7 +167,7 @@ export interface SandboxPreviewLink {
   url: string;
   token?: string;
   /** Request headers every request to this link must carry: the provider's
-   *  token header (Daytona, Cube) or Box's port-auth cookie. Providers fill
+   *  token header (Daytona, Cube, Floo) or Box's port-auth cookie. Providers fill
    *  this; consumers send it as-is. */
   headers?: Readonly<Record<string, string>>;
   /** Provider-issued values that the browser-side preview client must see in

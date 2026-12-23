@@ -34,6 +34,7 @@ const ctx = (
     orgId: string | null;
     origin: string | null;
     memoryEnabled: boolean;
+    engine: EngineRunContext["engine"];
   }> = {},
 ) => ({
   prompt: "USER",
@@ -318,6 +319,37 @@ describe("served ports", () => {
       { ...EXECUTION, runtime: "managed" },
       env,
     )).not.toContain("<served_ports>");
+  });
+});
+
+describe("programs a Claude Code turn leaves running", () => {
+  const RULE = "<programs_left_running>";
+
+  test("Claude Code is told they stop, and what to do instead, in a new chat", () => {
+    for (const engine of ["claude", "claude-sdk"] as const) {
+      const out = composeTurnPrompt(ctx({ engine }), false, EXECUTION, {});
+      expect(out).toContain(RULE);
+      expect(out).toContain("may be stopped about two minutes after your reply");
+      expect(out).toContain("it may end when that terminal closes or reconnects. An idle workspace can pause or stop.");
+      expect(out).toContain("run_in_background is not available");
+      expect(out).toContain("more than 10 minutes is allowed");
+    }
+  });
+
+  test("a chat that holds the rules from before it is sent them once", () => {
+    // What a chat's last turn stored before the rule existed: the same rules without it.
+    const priorPreamble = turnPreambleHashes(ctx(), EXECUTION, {});
+    const next = ctx({ engine: "claude" });
+    expect(composeTurnPrompt({ ...next, priorPreamble }, true, EXECUTION, {})).toContain(RULE);
+    expect(composeTurnPrompt({ ...next, priorPreamble: turnPreambleHashes(next, EXECUTION, {}) }, true, EXECUTION, {})).not.toContain(RULE);
+  });
+
+  test("no other engine, no native command and no managed runtime is told so", () => {
+    for (const engine of ["codex", "opencode", "pi", undefined] as const) {
+      expect(composeTurnPrompt(ctx({ engine }), false, EXECUTION, {})).not.toContain(RULE);
+    }
+    expect(composeTurnPrompt(ctx({ engine: "claude", commandName: "compact" }), true, EXECUTION, {})).toBe("USER");
+    expect(composeTurnPrompt(ctx({ engine: "claude" }), false, { ...EXECUTION, runtime: "managed" }, {})).not.toContain(RULE);
   });
 });
 

@@ -21,6 +21,7 @@
         "@useagent/sandbox-contract": "file:../packages/sandbox-contract",
         "@useagent/sandbox-cube": "file:../packages/sandbox-cube",
         "@useagent/sandbox-daytona": "file:../packages/sandbox-daytona",
+        "@useagent/sandbox-floo": "file:../packages/sandbox-floo",
         "@useagent/sandbox-local": "file:../packages/sandbox-local",
         "better-auth": "1.6.25",
         "drizzle-orm": "^0.45.2",
@@ -470,6 +471,8 @@
     "@useagent/sandbox-cube": ["@useagent/sandbox-cube@file:../packages/sandbox-cube", { "dependencies": { "@useagent/sandbox-contract": "file:../sandbox-contract", "e2b": "2.38.3" }, "devDependencies": { "@types/bun": "^1.3.14" } }],
 
     "@useagent/sandbox-daytona": ["@useagent/sandbox-daytona@file:../packages/sandbox-daytona", { "dependencies": { "@daytona/sdk": "^0.203.0", "@useagent/sandbox-contract": "file:../sandbox-contract" }, "devDependencies": { "@types/bun": "^1.3.14" } }],
+
+    "@useagent/sandbox-floo": ["@useagent/sandbox-floo@file:../packages/sandbox-floo", { "dependencies": { "@useagent/sandbox-contract": "file:../sandbox-contract" }, "devDependencies": { "@types/bun": "^1.3.14" } }],
 
     "@useagent/sandbox-local": ["@useagent/sandbox-local@file:../packages/sandbox-local", { "dependencies": { "@useagent/runner-protocol": "file:../runner-protocol", "@useagent/sandbox-contract": "file:../sandbox-contract" }, "devDependencies": { "@types/bun": "^1.3.14" } }],
 
@@ -1226,6 +1229,8 @@
     "@useagent/sandbox-cube/@useagent/sandbox-contract": ["@useagent/sandbox-contract@file:../packages/sandbox-contract", { "devDependencies": { "@types/bun": "^1.3.14" } }],
 
     "@useagent/sandbox-daytona/@useagent/sandbox-contract": ["@useagent/sandbox-contract@file:../packages/sandbox-contract", { "devDependencies": { "@types/bun": "^1.3.14" } }],
+
+    "@useagent/sandbox-floo/@useagent/sandbox-contract": ["@useagent/sandbox-contract@file:../packages/sandbox-contract", { "devDependencies": { "@types/bun": "^1.3.14" } }],
 
     "@useagent/sandbox-local/@useagent/runner-protocol": ["@useagent/runner-protocol@file:../packages/runner-protocol", { "devDependencies": { "@types/bun": "^1.3.14" } }],
 

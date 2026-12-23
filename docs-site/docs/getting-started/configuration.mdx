@@ -125,7 +125,7 @@ their enrolled runner instead of becoming the deployment default.
 
 | Variable | Default | What it changes | Gateway |
 | --- | --- | --- | --- |
-| `SANDBOX_PROVIDER` | `daytona` | Selects `daytona`, `cube`, or `box` as the deployment sandbox provider. | Yes |
+| `SANDBOX_PROVIDER` | `daytona` | Selects `daytona`, `cube`, `box`, or `floo` as the deployment sandbox provider. | Yes |
 | `DAYTONA_API_KEY` | none; required when Daytona is selected | Authenticates Daytona. Keep it secret. | Yes |
 | `DAYTONA_SNAPSHOT` | The snapshot named in `DAYTONA_SNAPSHOT_DEFAULTS` in `packages/sandbox-daytona/src/plugin.ts` | Names the Daytona snapshot used for new sandboxes. | Yes |
 | `DAYTONA_API_URL` | `https://app.daytona.io/api` | Changes the Daytona API endpoint. | Yes |
@@ -152,6 +152,11 @@ their enrolled runner instead of becoming the deployment default.
 | `BOX_MACHINE_TYPE` | `default` | Selects `small`, `default`, or `large`. | Yes |
 | `BOX_ENVIRONMENT` | none | Names an optional Box account environment bundle. | Yes |
 | `BOX_HOSTING_DOMAIN` | `on.ascii.dev` | Sets the allowed Box preview domain. | Yes |
+| `FLOO_API_KEY` | none; required when Floo is selected | Authenticates Floo. Keep it secret. | Yes |
+| `FLOO_SNAPSHOT` | none | Names an optional Floo snapshot image id. | Yes |
+| `FLOO_API_URL` | `https://api.getfloo.com` | Changes the Floo API endpoint. | Yes |
+| `FLOO_PREVIEW_PORTS` | `3000,3001,3002,3003,5173,6080,8000,8080` | Declares up to eight private preview tunnels when a sandbox is created. | Yes |
+| `FLOO_PREVIEW_DOMAIN` | `getfloo.com` | Sets the allowed Floo preview domain. | Yes |
 | `LOCAL_RUNNERS` | On | Controls local runner execution. Unset means on. The values `off`, `0`, and `false`, ignoring case and surrounding spaces, turn it off. Every other value leaves it on. | Yes |
 | `SANDBOX_IMAGE_REF` | none | Names the local sandbox image. It works only with the matching digest. | Yes |
 | `SANDBOX_IMAGE_DIGEST` | none | Pins the local image as `sha256:{64-lowercase-hex}`. It works only with the matching image reference. | Yes |

@@ -44,10 +44,10 @@ jobs:
         include:
           - platform: linux/amd64
             arch: amd64
-            runner: blacksmith-4vcpu-ubuntu-2404
+            runner: ubuntu-24.04
           - platform: linux/arm64
             arch: arm64
-            runner: blacksmith-4vcpu-ubuntu-2404-arm
+            runner: ubuntu-24.04-arm
     outputs:
       name: ${{ steps.render.outputs.name }}
       base-amd64: ${{ steps.digests.outputs.base-amd64 }}
@@ -135,7 +135,7 @@ jobs:
   publish:
     name: Publish the multi-platform image
     needs: build
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
       contents: read

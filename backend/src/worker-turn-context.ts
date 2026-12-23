@@ -138,7 +138,7 @@ async function gather({
     );
   }
   return {
-    parts: { ...history, turnContext, resourceContext, skillCatalogContext, botContext: bot.delegation },
+    parts: { ...history, turnContext, resourceContext, skillCatalogContext, botContext: bot.delegation, engine: run.engine },
     // Retrieval ledger (Phase 3a): durably record + stream what was recalled as a
     // `context.retrieved` native frame, awaited before the prompt is sent (a
     // crash must not lose the record of what context a run used). A persist
