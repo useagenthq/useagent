@@ -2,17 +2,36 @@
 
 This composite action starts one UseAgent run, waits for it to settle, and posts the result on the issue or pull request that triggered the workflow. Pull request comments use GitHub's issue comment endpoint.
 
+It also supports two opt-in pull request automations:
+
+- **Automated PR review (`pr-review: "true"`)**: on `pull_request` (`opened` and `synchronize`) events for same-repository pull requests, runs a focused review and posts only high-severity findings with exact file paths and line numbers.
+- **Automated CI repair (`fix-ci: "true"`)**: on failed `workflow_run`, `check_suite`, or `check_run` events for same-repository pull requests, collects bounded and redacted failure logs and starts a scoped UseAgent run to push a fix commit to the pull request branch.
+
 ## Set up
 
 1. Open UseAgent and select **API keys** in the Settings rail.
 2. Enter a name in the **API key name** field and select **Create key**.
 3. When **Copy your new key** appears, select **Copy** and store the key. It is not shown again.
 4. In the GitHub repository, create an Actions secret named `USEAGENT_API_KEY` with that value.
-5. Copy either `integrations/github-action/examples/issue-labeled.yml` or `integrations/github-action/examples/issue-comment.yml` into the repository's `.github/workflows/` folder.
+5. Copy one or more example workflows into the repository's `.github/workflows/` folder:
+   - `integrations/github-action/examples/issue-labeled.yml`
+   - `integrations/github-action/examples/issue-comment.yml`
+   - `integrations/github-action/examples/pr-review.yml`
+   - `integrations/github-action/examples/fix-ci.yml`
 
 The comment example accepts commands from an `OWNER`, `MEMBER`, or `COLLABORATOR`. GitHub's `COLLABORATOR` association can include read-only collaborators. For stricter control, allow only `OWNER` and `MEMBER`. It requires `/useagent` followed by a space. GitHub evaluates `startsWith()` without regard to case, and the action removes the command word without regard to case, so `/UseAgent fix` sends `fix`. Keep the `author_association` guard so an untrusted commenter cannot spend the organization's UseAgent credits.
 
 For `pull_request` workflows from forks, GitHub does not pass the `USEAGENT_API_KEY` secret and gives `GITHUB_TOKEN` read-only access. The action fails in that situation. A `pull_request_target` workflow, or an `issues` workflow that copies untrusted issue text into `prompt`, can expose that text to the agent. Keep an author or label guard before invoking the action. The label example is safe because only people with triage access or greater can add labels.
+
+### Security for PR review and CI repair
+
+Both `pr-review` and `fix-ci` are disabled by default and opt-in per repository:
+
+- Neither mode ever runs with secrets on pull requests from forks. Both enforce same-repository ownership (`head.repo.full_name == base.repo.full_name == github.repository` and `!head.repo.fork`) and fail closed if repository metadata is missing or mismatched.
+- `pr-review` rejects `pull_request_target` events outright.
+- `fix-ci` verifies that the pull request is open, belongs to the same repository, matches the failing commit SHA, and does not target the repository's default or base branch.
+- Failure logs and diffs are bounded and redacted for common tokens, keys, and secret assignments before being sent to UseAgent.
+- Deterministic HTML markers prevent duplicate reviews on unchanged commit SHAs, duplicate inline findings, and duplicate CI repair runs. Execution limits cap findings per review (`max-review-findings`, default `10`) and repair attempts per commit (`max-ci-fix-attempts`, default `2`).
 
 ## Use
 
@@ -23,7 +42,25 @@ For `pull_request` workflows from forks, GitHub does not pass the `USEAGENT_API_
     prompt: ${{ github.event.issue.title }}
 ```
 
-The action supports `issues`, `issue_comment`, `pull_request`, and `pull_request_target` event payloads. It still starts the run for another event, but logs that there is no issue or pull request and skips the comment.
+For automated PR review:
+
+```yaml
+- uses: useagenthq/useagent/integrations/github-action@main
+  with:
+    api-key: ${{ secrets.USEAGENT_API_KEY }}
+    pr-review: "true"
+```
+
+For automated CI repair:
+
+```yaml
+- uses: useagenthq/useagent/integrations/github-action@main
+  with:
+    api-key: ${{ secrets.USEAGENT_API_KEY }}
+    fix-ci: "true"
+```
+
+In prompt mode, the action supports `issues`, `issue_comment`, `pull_request`, and `pull_request_target` event payloads. It still starts the run for another event, but logs that there is no issue or pull request and skips the comment.
 
 The action first runs the repository's package installer for `agent-client`, then installs the action folder from its lockfile. This is required because Bun copies `file:` packages without installing the copied package's own dependencies. A fresh checkout would otherwise be unable to load dependencies such as `@useagent/artifact-workspace`.
 
@@ -36,19 +73,23 @@ The examples use `@main` because no current release tag contains this action fol
 | Input | Required | Default | Meaning |
 |---|---:|---|---|
 | `api-key` | Yes | | UseAgent workspace API key. |
-| `prompt` | Yes | | Run prompt. One leading `/useagent` command word is removed without regard to case when whitespace or the end follows it. An empty result is rejected before a run starts. |
+| `prompt` | No | `""` | Run prompt. Required unless `pr-review` or `fix-ci` is enabled. One leading `/useagent` command word is removed without regard to case when whitespace or the end follows it. An empty result is rejected before a run starts in prompt mode. |
+| `pr-review` | No | `"false"` | Set to `"true"` to opt in to automated high-severity pull request review on `pull_request` (`opened`, `synchronize`) events. |
+| `fix-ci` | No | `"false"` | Set to `"true"` to opt in to automated CI repair on failed `workflow_run`, `check_suite`, or `check_run` events for same-repository pull requests. |
+| `max-review-findings` | No | `10` | Maximum number of high-severity inline review findings posted per pull request review (integer from `1` to `50`). |
+| `max-ci-fix-attempts` | No | `2` | Maximum number of automated CI repair attempts per pull request commit SHA (integer from `1` to `5`). |
 | `engine` | No | Workspace default | Agent engine. |
 | `model` | No | Workspace default | Model. |
 | `base-url` | No | Hosted UseAgent origin | Origin for a self-hosted UseAgent server, such as `https://useagent.example.com`. An empty value uses the default owned by `@useagent/agent-client`. |
 | `timeout-minutes` | No | 15 | Positive number of minutes to wait for the result. An empty value uses the client default of 15 minutes. |
-| `github-token` | No | `${{ github.token }}` | Token used to create the issue or pull request comment. |
+| `github-token` | No | `${{ github.token }}` | Token used to read PR metadata/logs and create reviews or comments. |
 
 ## Outputs
 
 | Output | Meaning |
 |---|---|
 | `run-id` | UseAgent run ID. |
-| `status` | `completed`, `failed`, `timeout`, `unknown`, or `not-started`. `unknown` means polling failed. `not-started` means dispatch did not return a confirmed run. |
+| `status` | `completed`, `failed`, `timeout`, `unknown`, `not-started`, or `skipped`. `unknown` means polling failed. `not-started` means dispatch did not return a confirmed run. `skipped` means an opt-in trigger was disabled, duplicated, ineligible, or rejected. |
 | `url` | Link to the UseAgent thread. |
 
 ## Result comment
