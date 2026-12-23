@@ -66,6 +66,7 @@ describe("runner location", () => {
   test("keeps the vendor for a title: the deployment's own label, else the plugin's name", () => {
     expect(sandboxVendorLabel("daytona")).toBe("Daytona");
     expect(sandboxVendorLabel("cube")).toBe("Cube");
+    expect(sandboxVendorLabel("floo")).toBe("Floo");
     // The E2B-protocol plugin keeps its id; the name follows what the deployment points at.
     expect(sandboxVendorLabel("cube", { ...PROVIDER_NAMES, cube: "E2B" })).toBe("E2B");
     expect(sandboxVendorLabel("daytona", { ...PROVIDER_NAMES, cube: "E2B" })).toBe("Daytona");

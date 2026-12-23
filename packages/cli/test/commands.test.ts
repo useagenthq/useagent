@@ -3,6 +3,7 @@ import { AgentClientError } from "@useagent/agent-client/api";
 import { fanCommand, runCommand, statusCommand, type CommandIO } from "../src/commands";
 import { CliError, toCliError } from "../src/errors";
 import { fakeClient, makeApiRun } from "./fake-client";
+import { createHerdrRunIntegration, type HerdrReporterDeps } from "../src/herdr";
 
 function captureIO(files: Record<string, string> = {}): CommandIO & { stdout: string[]; stderr: string[]; written: Record<string, string> } {
   const stdout: string[] = [];
@@ -46,6 +47,169 @@ describe("runCommand", () => {
     expect(io.stderr).toContain("... running");
     expect(io.stderr).toContain("status: completed");
     expect(io.stdout).toContain("the answer");
+  });
+
+  test("does not report a run without --watch", async () => {
+    const calls: string[] = [];
+    const code = await runCommand(
+      fakeClient(),
+      { prompt: "hi", repos: [], watch: false },
+      captureIO(),
+      {
+        started: () => calls.push("started"),
+        finished: async () => { calls.push("finished"); },
+      },
+    );
+    expect(code).toBe(0);
+    expect(calls).toEqual([]);
+  });
+
+  test("inside Herdr reports working, approval blocked, working, then finished", async () => {
+    const reports: string[] = [];
+    const deps: HerdrReporterDeps = {
+      spawn: (argv, capture) => {
+        if (capture) return {
+          exited: Promise.resolve(0),
+          stdout: Promise.resolve(JSON.stringify({ result: { pane: {} } })),
+          kill() {},
+        };
+        if (argv[2] === "report-agent") {
+          const state = argv[argv.indexOf("--state") + 1]!;
+          reports.push(state === "idle" ? "finished" : state);
+        }
+        return { exited: Promise.resolve(0), kill() {} };
+      },
+      nowNs: () => 100n,
+      setTimeout: (fn, ms) => setTimeout(fn, ms),
+      clearTimeout: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
+    };
+    const native = (eventType: string, payload: object, seq: number): string =>
+      `event: native\ndata: ${JSON.stringify({
+        threadId: "run_x",
+        runId: "run_x",
+        frame: {
+          schemaVersion: 1,
+          eventId: `${eventType}:${seq}`,
+          seq,
+          provider: "t3",
+          eventType,
+          native: { sessionId: "session-1", parentSessionId: null, messageId: null, partId: null, callId: null },
+          payload,
+        },
+      })}\n\n`;
+    const frames = [
+      native("approval.requested", { id: "a", sessionID: "session-1", requestKind: "command" }, 1),
+      native("approval.responded", { requestId: "a", decision: "accept" }, 2),
+    ];
+    const streamRequest: { input: string; authorization: string | null } = {
+      input: "",
+      authorization: null,
+    };
+    const fetch = async (input: string, init?: RequestInit): Promise<Response> => new Response(new ReadableStream<Uint8Array>({
+      start() {
+        streamRequest.input = input;
+        streamRequest.authorization = new Headers(init?.headers).get("Authorization");
+      },
+      async pull(controller) {
+        await new Promise((resolve) => setTimeout(resolve, 2));
+        const frame = frames.shift();
+        if (frame) controller.enqueue(new TextEncoder().encode(frame));
+        else controller.close();
+      },
+    }));
+    const herdr = createHerdrRunIntegration(
+      { HERDR_ENV: "1", HERDR_BIN_PATH: "/bin/herdr", HERDR_PANE_ID: "w1:p1" },
+      { baseUrl: "https://fleet.test", apiKey: "key" },
+      deps,
+      { fetch },
+    );
+    const client = fakeClient({
+      awaitSettled: async (runId) => {
+        await new Promise((resolve) => setTimeout(resolve, 15));
+        return { runId, status: "completed", run: null, answer: "done", url: "u" };
+      },
+    });
+    expect(await runCommand(client, { prompt: "hi", repos: [], watch: true }, captureIO(), herdr)).toBe(0);
+    expect(reports).toEqual(["working", "blocked", "working", "finished"]);
+    expect(streamRequest).toEqual({
+      input: "https://fleet.test/api/runs/run_x/thread-events",
+      authorization: "Bearer key",
+    });
+  });
+
+  test("inside Herdr gives a failed run visible state labels", async () => {
+    const calls: string[][] = [];
+    const herdr = createHerdrRunIntegration(
+      { HERDR_ENV: "1", HERDR_BIN_PATH: "/bin/herdr", HERDR_PANE_ID: "w1:p1" },
+      { baseUrl: "https://fleet.test", apiKey: "key" },
+      {
+        spawn: (argv, capture) => {
+          calls.push([...argv]);
+          return capture
+            ? { exited: Promise.resolve(0), stdout: Promise.resolve(JSON.stringify({ result: { pane: {} } })), kill() {} }
+            : { exited: Promise.resolve(0), kill() {} };
+        },
+        nowNs: () => 100n,
+        setTimeout: (fn, ms) => setTimeout(fn, ms),
+        clearTimeout: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
+      },
+      { fetch: () => new Promise(() => {}) },
+    );
+    const client = fakeClient({
+      awaitSettled: async (runId) => ({ runId, status: "failed", run: null, answer: "", url: "u" }),
+    });
+    expect(await runCommand(client, { prompt: "hi", repos: [], watch: true }, captureIO(), herdr)).toBe(1);
+    const final = calls.filter((argv) => argv[2] === "report-agent").at(-1)!;
+    expect(final[final.indexOf("--state") + 1]).toBe("idle");
+    const metadata = calls.filter((argv) => argv[2] === "report-metadata").at(-1)!;
+    expect(metadata).toContain("idle=failed");
+    expect(metadata).toContain("done=failed");
+  });
+
+  test("prints the final result before awaiting Herdr", async () => {
+    const events: string[] = [];
+    const code = await runCommand(
+      fakeClient({
+        awaitSettled: async (runId) => ({ runId, status: "completed", run: null, answer: "answer", url: "u" }),
+      }),
+      { prompt: "hi", repos: [], watch: true },
+      {
+        ...captureIO(),
+        out: (line) => events.push(`out:${line}`),
+        err: (line) => events.push(`err:${line}`),
+      },
+      {
+        started() {},
+        async finished() { events.push("herdr:finished"); },
+      },
+    );
+    expect(code).toBe(0);
+    expect(events.slice(-3)).toEqual(["err:status: completed", "out:answer", "herdr:finished"]);
+  });
+
+  test("a watcher exception has identical stderr with and without Herdr", async () => {
+    const plainIO = captureIO();
+    const herdrIO = captureIO();
+    const outcomes: string[] = [];
+    const plainError = await runCommand(
+      fakeClient({ awaitSettled: async () => { throw new Error("502"); } }),
+      { prompt: "hi", repos: [], watch: true },
+      plainIO,
+    ).catch((caught: unknown) => caught);
+    const herdrError = await runCommand(
+      fakeClient({ awaitSettled: async () => { throw new Error("502"); } }),
+      { prompt: "hi", repos: [], watch: true },
+      herdrIO,
+      {
+        started() {},
+        async finished(status) { outcomes.push(status); },
+      },
+    ).catch((caught: unknown) => caught);
+    expect(plainError).toBeInstanceOf(Error);
+    expect(herdrError).toBeInstanceOf(Error);
+    expect(herdrIO.stderr).toEqual(plainIO.stderr);
+    expect(herdrIO.stderr).toEqual([]);
+    expect(outcomes).toEqual(["lost-contact"]);
   });
 });
 

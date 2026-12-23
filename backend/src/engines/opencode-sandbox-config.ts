@@ -21,6 +21,7 @@ import {
 } from "../provider-gateway/sandbox-config";
 import { providerOfferedToUser, restrictedProviders } from "../provider-gateway/provider-accounts";
 import type { SandboxHandle } from "../sandboxes/provider";
+import { OPENCODE_TURN_PLUGIN_ENTRY, openCodeTurnPluginCommand } from "./opencode-turn-plugin";
 import {
   THREAD_TOKEN_REUSE_WINDOW_MS,
   ThreadTokenMemo,
@@ -65,6 +66,8 @@ export function buildOpencodeConfigWriteCommand(encodedConfig: string): string {
     throw new Error("opencode config must be base64 encoded");
   }
   return (
+    // Before the config that names it: a running server loads the plugin as soon as it reads the config.
+    `${openCodeTurnPluginCommand()} && ` +
     `mkdir -p ~/.config/opencode ~/work && chmod 700 ~/.config ~/.config/opencode && ` +
     `${OPENCODE_CATALOG_WARM_COMMAND} && ` +
     `printf %s '${encodedConfig}' | base64 -d > ~/.config/opencode/opencode.json && ` +
@@ -209,6 +212,9 @@ export async function prepareOpencodeSandboxConfig(
     }
     for (const provider of withheld) delete providers[provider];
     if (Object.keys(providerOptions).length > 0) cfg.provider = providers;
+    // After the user's own entries, where a wildcard disable cannot drop it.
+    const plugins = Array.isArray(cfg.plugins) ? cfg.plugins : [];
+    cfg.plugins = [...plugins.filter((entry) => entry !== OPENCODE_TURN_PLUGIN_ENTRY), OPENCODE_TURN_PLUGIN_ENTRY];
     console.log(
       `[opencode] sandbox gateways prepared for run ${ctx.runId} ` +
         `(knowledge=${state.knowledge} provider=${state.provider} browser=${state.browser})`,

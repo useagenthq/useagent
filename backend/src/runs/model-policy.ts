@@ -17,6 +17,7 @@ export const CODEX_ALLOWED_MODELS = [
   FAST_CODEX_MODEL,
   "gpt-5.6-terra",
   "gpt-5.6-sol",
+  "gpt-6.3-astra",
   "gpt-6-astra",
   "gpt-6-luna",
   "gpt-6-sol",
@@ -26,6 +27,8 @@ export const CODEX_ALLOWED_MODELS = [
 /** Models that the OpenCode picker and provider gateway are allowed to spend. */
 export const OPENCODE_ALLOWED_MODELS = {
   anthropic: [
+    "claude-opus-5-6",
+    "claude-sonnet-5-6",
     "claude-opus-5",
     "claude-sonnet-5",
     "claude-fable-5",
@@ -35,6 +38,7 @@ export const OPENCODE_ALLOWED_MODELS = {
     "openai/gpt-5.6-sol",
     FAST_OPENCODE_MODEL,
     "openai/gpt-5.6-terra",
+    "openai/gpt-6.3-astra",
   ],
   openrouter: [
     KIMI_K3_MODEL,

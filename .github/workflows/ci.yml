@@ -42,7 +42,7 @@ env:
 
 jobs:
   compose-health:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
@@ -86,7 +86,7 @@ jobs:
 
   # ── Types across both apps and every discovered package ────────────────────
   typecheck:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -138,7 +138,7 @@ jobs:
 
   # ── Backend unit/integration tests against an isolated Postgres ──────────────
   backend-test:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     services:
       postgres:
@@ -197,12 +197,12 @@ jobs:
   # projection, nor the sandbox contract's import-boundary (it must stay a pure
   # leaf, importing no backend/frontend/provider code).
   package-test:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        package: [agent-harness, agent-client, conformance, sandbox-contract, sandbox-daytona, sandbox-cube, sandbox-box, runner-protocol, runner, sandbox-local, cli, artifact-formats, artifact-workspace]
+        package: [agent-harness, agent-client, conformance, sandbox-contract, sandbox-daytona, sandbox-cube, sandbox-box, sandbox-floo, runner-protocol, runner, sandbox-local, cli, artifact-formats, artifact-workspace]
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
@@ -222,7 +222,7 @@ jobs:
         working-directory: packages/${{ matrix.package }}
 
   github-action-test:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -276,7 +276,7 @@ jobs:
 
   # ── Frontend: chat logic tests + a real production build ─────────────────────
   frontend:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
@@ -316,7 +316,7 @@ jobs:
   # biome.jsonc is the guardrail for real defects (a11y, unused code, floating
   # promises). Errors fail this job; warnings are reported but do not gate.
   frontend-lint:
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4

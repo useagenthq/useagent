@@ -625,13 +625,13 @@ describe("slack event → run", () => {
         type: "app_mention",
         channel,
         user: "U-HUMAN",
-        text: `<@${BOT}> model:sonnet build ${marker}`,
+        text: `<@${BOT}> model:sonnet-5-6 build ${marker}`,
         ts: `${uid("ts")}.1`,
       }),
     );
     expect(res.status).toBe(200);
     const run = await waitFor(async () => findRunByPrompt(`build ${marker}`));
-    expect(run.model).toBe("claude-sonnet-5");
+    expect(run.model).toBe("claude-sonnet-5-6");
     expect(run.engine).toBe("opencode");
   });
 
@@ -1078,7 +1078,7 @@ describe("slack event → run", () => {
     const channel = `C${uid("ch")}`;
     const ts = `${uid("ts")}.1`;
     await postSlack(
-      eventCallback({ type: "app_mention", channel, user: "U-HUMAN", text: `<@${BOT}> model:sonnet do <@U-X-${marker}|dana> ${marker}`, ts }),
+      eventCallback({ type: "app_mention", channel, user: "U-HUMAN", text: `<@${BOT}> model:sonnet-5-6 do <@U-X-${marker}|dana> ${marker}`, ts }),
     );
     const run = await waitFor(async () => findRunByPrompt(`do @dana ${marker}`));
     const [command] = await db
@@ -1362,7 +1362,7 @@ describe("slack native stream and Block Kit fallback", () => {
     expect(task).toMatchObject({ type: "task_card", task_id: "thread", title: "stream stop", status: "complete" });
     expect(task.output).toBeUndefined();
     expect(update.text).toBe("stream stop");
-    expect(finalAnswerFor(t.channel, t.ts)).toBe(composeSlackReplyText("completed", "the answer"));
+    expect(await waitFor(async () => finalAnswerFor(t.channel, t.ts))).toBe(composeSlackReplyText("completed", "the answer"));
     // Re-finalizing never double-posts (idempotent by slack-reply:<runId>).
     const before = rec.streams.length + rec.updates.length + rec.messages.length;
     await finalizeRun(t.runId, "completed", "the answer", 1);
@@ -1496,7 +1496,7 @@ describe("slack native stream and Block Kit fallback", () => {
     const stopped = await waitFor(async () =>
       rec.streams.find((s) => s.op === "stop" && s.channel === t.channel) ?? null,
     );
-    expect(finalAnswerFor(t.channel, t.ts)).toBe("!");
+    expect(await waitFor(async () => finalAnswerFor(t.channel, t.ts))).toBe("!");
     expect(stopped.chunks).toEqual([{ type: "markdown_text", text: "!" }]);
     expect(stopped.blocks).toBeUndefined();
   });
@@ -1804,7 +1804,7 @@ describe("slack native stream and Block Kit fallback", () => {
     const settled = await waitFor(async () => t.cards().find((c) => c.status === "complete") ?? null);
     expect(verbOf(settled)).toBeUndefined();
     // Nothing streamed, so the answer arrives whole as its own plain message.
-    expect(finalAnswerFor(t.channel, t.ts)).toBe("Use --timeout.");
+    expect(await waitFor(async () => finalAnswerFor(t.channel, t.ts))).toBe("Use --timeout.");
     expect(rec.streams.some((s) => s.channel === t.channel)).toBe(false);
   });
 

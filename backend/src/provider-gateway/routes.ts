@@ -264,19 +264,20 @@ export function createProviderGatewayRoutes(deps: ProviderRouteDeps = {}): Hono 
     // "run" scope: the exact minted turn must be live. "thread" scope: resolve
     // the thread's single live turn (fail closed on none or - invariant breach -
     // more than one); enforcement below keys to the resolved run.
-    const run =
+    const findLiveRun = () =>
       claims.scope === "thread"
-        ? await findActiveThreadRun({
+        ? findActiveThreadRun({
             orgId: claims.orgId,
             threadId: claims.threadId,
             engine: claims.engine,
           })
-        : await findRunningRun({
+        : findRunningRun({
             runId: claims.issuedRunId,
             orgId: claims.orgId,
             threadId: claims.threadId,
             engine: claims.engine,
           });
+    const run = await findLiveRun();
     const mismatch = bindingMismatch(claims, target, run);
     if (!run || mismatch) return refuse(403, "forbidden", run?.id ?? claims.issuedRunId, `forbidden_${mismatch}`);
 
@@ -377,10 +378,21 @@ export function createProviderGatewayRoutes(deps: ProviderRouteDeps = {}): Hono 
       return c.json({ error: "audit_unavailable" }, 503);
     }
 
+    // The body, the credential, the audit and each retry's wait take time, and
+    // the turn may end meanwhile: it is looked up again right before each send.
+    // After its end is recorded no later call is sent; one already on its way,
+    // past this lookup, may finish.
+    const ended = new AbortController();
+    const fetchWhileLive: FetchLike = async (input, init) => {
+      if ((await findLiveRun())?.id !== run.id) ended.abort(new Error("the turn has ended"));
+      init?.signal?.throwIfAborted();
+      return fetchUpstream(input, init);
+    };
     try {
       const upstreamSignal = AbortSignal.any([
         c.req.raw.signal,
         AbortSignal.timeout(limits.upstreamTimeoutMs),
+        ended.signal,
       ]);
       const upstream = await fetchProviderUpstream(
         `${providerUpstreamOrigin(target.provider)}${target.upstreamPath}${new URL(c.req.url).search}`,
@@ -392,7 +404,7 @@ export function createProviderGatewayRoutes(deps: ProviderRouteDeps = {}): Hono 
           signal: upstreamSignal,
         },
         {
-          fetch: fetchUpstream,
+          fetch: fetchWhileLive,
           maxRetries: providerGatewayMaxRetries(),
           onRetry: ({ attempt, delayMs, status }) => {
             console.warn(
@@ -437,6 +449,7 @@ export function createProviderGatewayRoutes(deps: ProviderRouteDeps = {}): Hono 
         outcome: "failed",
         durationMs: Date.now() - requestedAt,
       }).catch(() => undefined);
+      if (ended.signal.aborted) return refuse(403, "forbidden", run.id, "forbidden_no_live_run");
       console.error(
         `[provider-gateway] ${target.provider} request failed for run ${run.id}:`,
         error instanceof Error ? error.message : error,

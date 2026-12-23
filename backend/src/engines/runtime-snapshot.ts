@@ -8,7 +8,7 @@ import { runtimeGeneration } from "./runtime-environment";
  * The template a runtime-lane sandbox starts from on a given provider: the
  * deployment's default provider unless a kind is named (a member's preferred
  * provider gets its own template, never the default provider's, since a
- * Daytona snapshot name means nothing to Cube or Box).
+ * Daytona snapshot name means nothing to Cube, Box or Floo).
  */
 export function runtimeRunSnapshot(
   env: Readonly<Record<string, string | undefined>> = process.env,
@@ -41,6 +41,13 @@ export function runtimeRunSnapshot(
     return (
       operatorEnv(env, "RUNTIME_BOX_SNAPSHOT", "T3_BOX_SNAPSHOT")?.trim() ||
       env.BOX_SNAPSHOT?.trim() ||
+      ""
+    );
+  }
+  if (kind === "floo") {
+    return (
+      operatorEnv(env, "RUNTIME_FLOO_SNAPSHOT", "T3_FLOO_SNAPSHOT")?.trim() ||
+      env.FLOO_SNAPSHOT?.trim() ||
       ""
     );
   }

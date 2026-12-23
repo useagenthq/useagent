@@ -4,6 +4,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { DaytonaProvider } from "@useagent/sandbox-daytona";
 import {
   boxApiConfig,
+  flooApiConfig,
   sandboxPreviewHeaders,
   sandboxProvider,
   sandboxProviderApiKey,
@@ -25,7 +26,7 @@ describe("sandbox provider selection", () => {
   });
 
   test("a developer's machine is never the deployment's default provider", () => {
-    expect(() => sandboxProviderKind({ SANDBOX_PROVIDER: "local" })).toThrow(/must be daytona, cube, box/);
+    expect(() => sandboxProviderKind({ SANDBOX_PROVIDER: "local" })).toThrow(/must be daytona, cube, box, floo/);
     expect(sandboxRuntimeLayout("local")).toEqual({
       home: "/home/user",
       workdir: "/home/user/work",
@@ -53,6 +54,12 @@ describe("sandbox provider selection", () => {
       runsAsRoot: false,
       bunExecutable: "/usr/local/bin/bun",
     });
+    expect(sandboxRuntimeLayout("floo")).toEqual({
+      home: "/root",
+      workdir: "/root/work",
+      runsAsRoot: true,
+      bunExecutable: "/usr/local/bin/bun",
+    });
   });
 
   test("constructs the explicit Daytona adapter", () => {
@@ -66,7 +73,7 @@ describe("sandbox provider selection", () => {
 
   test("rejects unknown providers instead of silently falling back", () => {
     expect(() => sandboxProviderKind({ SANDBOX_PROVIDER: "other" })).toThrow(
-      "SANDBOX_PROVIDER must be daytona, cube, box",
+      "SANDBOX_PROVIDER must be daytona, cube, box, floo",
     );
   });
 
@@ -122,6 +129,31 @@ describe("Box provider selection", () => {
   });
 });
 
+describe("Floo provider selection", () => {
+  test("selects Floo explicitly and reads its own key, image id, and tunnels", () => {
+    const env = {
+      SANDBOX_PROVIDER: "floo",
+      FLOO_API_KEY: " floo_key ",
+      FLOO_SNAPSHOT: " image_123 ",
+      FLOO_PREVIEW_PORTS: "3000,5173",
+    };
+    expect(sandboxProviderKind(env)).toBe("floo");
+    expect(sandboxProviderApiKey(env)).toBe("floo_key");
+    expect(sandboxTemplate("DAYTONA_SNAPSHOT", env)).toBe("image_123");
+    expect(flooApiConfig("floo_key", env)).toEqual({
+      apiKey: "floo_key",
+      apiUrl: "https://api.getfloo.com",
+      previewPorts: [3000, 5173],
+    });
+  });
+
+  test("Floo preview auth uses only the tunnel token", () => {
+    expect(sandboxPreviewHeaders("tok", "floo")).toEqual({
+      "x-floo-tunnel-token": "tok",
+    });
+  });
+});
+
 describe("sandbox preview authentication", () => {
   test("emits only Daytona preview authentication for Daytona", () => {
     expect(sandboxPreviewHeaders("preview-token", "daytona")).toEqual({
@@ -163,6 +195,7 @@ describe("sandbox provider label", () => {
   test("the other kinds carry their plugin's label regardless of the URL", () => {
     expect(sandboxProviderLabel("daytona", { CUBE_API_URL: "https://api.e2b.app" })).toBe(sandboxPlugin("daytona").label);
     expect(sandboxProviderLabel("box", {})).toBe(sandboxPlugin("box").label);
+    expect(sandboxProviderLabel("floo", {})).toBe(sandboxPlugin("floo").label);
   });
 });
 
@@ -176,6 +209,9 @@ test("text a member reads never names the sandbox vendor", async () => {
   );
   expect(withoutSandboxVendor("Box terminals need the Box CLI installed")).toBe(
     "Cloud terminals need the Cloud CLI installed",
+  );
+  expect(withoutSandboxVendor("Floo provider rejected the command")).toBe(
+    "Cloud provider rejected the command",
   );
   // An everyday "box" is not the vendor.
   expect(withoutSandboxVendor("Tick the Box above the reply box")).toBe("Tick the Box above the reply box");

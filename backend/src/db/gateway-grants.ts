@@ -34,6 +34,10 @@ export const GATEWAY_GRANTS: readonly string[] = [
   // and the tool returns HTTP 500. Exactly the two columns the EXISTS reads; the
   // gateway never writes batches.
   "GRANT SELECT (org_id, child_run_id) ON child_thread_batch_items TO useagent_gateway",
+  // A turn ends at its Stop or time limit, while its row still reads running
+  // (runs/turn-liveness.ts): the run lookups read whether an end is recorded,
+  // never who asked for it or anything else a command holds.
+  "GRANT SELECT (run_id, kind) ON commands TO useagent_gateway",
   // A developer's machine as a sandbox: the gateway resolves a run's local sandbox to its
   // machine (id, owner, enrolment, the token hash behind the binding fingerprint) and the
   // organisation's local-execution policy; it never holds a link or a token.

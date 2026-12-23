@@ -202,16 +202,22 @@ knowledgeMcpRoutes.post("/", async (c) => {
   const responses: RpcResponse[] = [];
   for (const raw of messages) {
     // Re-resolve before every item: an expensive batch cannot outlive the
-    // capability that admitted its first tool call, and a thread-scoped batch
-    // must track the CURRENT live run's identity item by item.
+    // capability that admitted its first tool call. A request belongs to the
+    // run that sent it: one still arriving, or still working, when that turn
+    // ended is not carried over to the thread's next run, by a later lookup of
+    // the tool's own either (scope "run").
     const current = await resolveToolRunIdentity(claims).catch(() => null);
-    if (!current) return c.json({ error: "inactive_capability" }, 403);
+    const live = current?.runId === resolved.runId && claims.exp > Date.now();
+    if (!live && responses.length === 0) return c.json({ error: "inactive_capability" }, 403);
     // Classify with the official SDK schemas (replaces the hand-rolled isRequest):
     // a valid JSON-RPC request is handled; a notification or malformed message
     // gets no response, exactly as before.
     const req = JSONRPCRequestSchema.safeParse(raw);
     if (req.success) {
-      const res = await handleMcpMessage(current, req.data as unknown as RpcRequest);
+      // What the items before it did stands, so their answers still go back.
+      const res = live
+        ? await handleMcpMessage({ ...current, scope: "run" }, req.data as unknown as RpcRequest)
+        : err(req.data.id, ErrorCode.InvalidRequest, "inactive_capability");
       if (res) responses.push(res);
     }
   }

@@ -31,7 +31,7 @@ test("GET /api/config reports the deployment-provided providers and follows the 
   expect(JSON.stringify(served.body)).not.toContain("sk-test-deployment");
   // The config never says where sandboxes come from; a member reads "Cloud".
   expect(served.body.sandbox).toEqual({ userComputers: false });
-  expect(JSON.stringify(served.body.sandbox)).not.toMatch(/daytona|cube|e2b|box/i);
+  expect(JSON.stringify(served.body.sandbox)).not.toMatch(/daytona|cube|e2b|box|floo/i);
   // The operator's own route names the provider a person reads, following where
   // the deployment points: the test environment (development, so open) runs the
   // default provider, and the E2B-protocol plugin reads as E2B on e2b.app and
