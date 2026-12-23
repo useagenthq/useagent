@@ -1,6 +1,9 @@
 import { afterAll, afterEach, beforeAll, describe, expect, mock, test } from "bun:test";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
+import { eq } from "drizzle-orm";
+import { db } from "../src/db/client";
+import { commands } from "../src/db/schema";
 import type { EngineRunContext } from "../src/engines/types";
 import { createRun, getRun, getStepsApi } from "../src/runs/repo";
 import { liveActorRunIds, RUNS_ROOT, spawnWorker } from "../src/worker";
@@ -172,6 +175,26 @@ describe("turn time limits name the limit that fired", () => {
     const result = await runTurn();
     expect(result.status).toBe("completed");
     expect(result.summary).toBe("done");
+  });
+});
+
+describe("a time limit records the end of the turn it aborts", () => {
+  test("the record is there while the turn still unwinds, and is no member's Stop", async () => {
+    delete process.env.ENGINE_TIMEOUT_MS;
+    process.env.ENGINE_MAX_MS = "150";
+    let recorded: string[] = [];
+    adapter = async (ctx) => {
+      await hangUntilAborted(ctx).catch(() => undefined);
+      const deadline = Date.now() + 5_000;
+      while (recorded.length === 0 && Date.now() < deadline) {
+        recorded = (await db.select({ kind: commands.kind }).from(commands).where(eq(commands.runId, ctx.runId))).map((row) => row.kind);
+        await Bun.sleep(10);
+      }
+      throw new Error("turn aborted");
+    };
+
+    expect(await runTurn()).toMatchObject({ status: "failed", summary: "timed out after 0.15s" });
+    expect(recorded).toEqual(["run.time_limit"]);
   });
 });
 
