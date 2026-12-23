@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SandboxHandle } from "../sandboxes/provider";
@@ -30,7 +30,7 @@ function chats() {
         return await reload();
       },
     });
-  return { turn, reloads };
+  return { turn, reloads, stamps: join(home, "caches", "claude-policy-sessions") };
 }
 
 test("a chat's session is restarted once for the policy, each chat its own", async () => {
@@ -48,6 +48,21 @@ test("a restart that was declined or failed does not fail the turn, and the next
   await turn("thread-1");
   await turn("thread-1");
   expect(reloads).toHaveLength(3);
+});
+
+test("a link in the stamp's place is replaced, and the file it names is left alone", async () => {
+  const { turn, reloads, stamps } = chats();
+  await turn("thread-1");
+  const [stamp] = readdirSync(stamps);
+  const document = join(stamps, "document");
+  writeFileSync(document, "the member's own");
+  rmSync(join(stamps, stamp!));
+  symlinkSync(document, join(stamps, stamp!));
+  await turn("thread-1");
+  await turn("thread-1");
+  expect(reloads).toHaveLength(2);
+  expect(readFileSync(document, "utf8")).toBe("the member's own");
+  expect(readdirSync(stamps).toSorted()).toEqual([stamp!, "document"].toSorted());
 });
 
 test("a Stop during the restart ends the turn", async () => {

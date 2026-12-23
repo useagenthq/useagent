@@ -32,7 +32,11 @@ export async function reloadClaudeSessionOnPolicyChange(input: {
     });
     // A declined detach leaves the reload owed, so the next turn tries again.
     if (!reloaded) return;
-    const stamped = await run(`mkdir -p ${JSON.stringify(STAMP_DIR)} && printf %s ${POLICY_REVISION} > ${stamp}`);
+    // Renamed into place, so a link there is replaced and never written through.
+    const stamped = await run(
+      `mkdir -p ${JSON.stringify(STAMP_DIR)} && next=$(mktemp ${JSON.stringify(`${STAMP_DIR}/next.XXXXXX`)}) && ` +
+        `printf %s ${POLICY_REVISION} > "$next" && mv -f "$next" ${stamp}`,
+    );
     if (stamped.exitCode !== 0) throw new Error("the stamp was not written");
   } catch (error) {
     signal.throwIfAborted();
