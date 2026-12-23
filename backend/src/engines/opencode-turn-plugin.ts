@@ -29,25 +29,28 @@ export default {
   id: "useagent.turn." + new URL(import.meta.url).pathname,
   setup: async (ctx) => {
     // Connected is not enough: OpenCode lists a server's tools a moment later.
-    const waiting = async () => {
-      const entry = (await ctx.mcp.list()).data.find((item) => item.name === server);
-      if (entry?.status.status === "pending") return true;
-      if (entry?.status.status !== "connected") return false;
-      return !(await ctx.tool.list()).some((tool) => tool.id.startsWith(server + "_"));
+    const waiting = async (clock) => {
+      const servers = (await ctx.mcp.list()).data;
+      const status = servers.find((item) => item.name === server)?.status.status;
+      if (clock.late || (status !== "pending" && status !== "connected")) return false;
+      if (status === "pending") return true;
+      // A tool's id starts with its server's name, and so may another server's name.
+      const others = servers.filter((item) => item.name.startsWith(server + "_")).map((item) => item.name + "_");
+      return !(await ctx.tool.list()).some(({ id }) => id.startsWith(server + "_") && !others.some((other) => id.startsWith(other)));
     };
     await ctx.session.hook("prompt", async ({ sessionID }) => {
-      let late = false;
+      const clock = { late: false };
       const ready = async () => {
-        if (!(await waiting())) return;
+        if (!(await waiting(clock)) || clock.late) return;
         // A subagent's prompt: the turn it belongs to has waited already.
         if ((await ctx.session.get({ sessionID })).parentID) return;
-        while (!late && (await waiting())) await new Promise((resolve) => setTimeout(resolve, ${TOOLS_POLL_MS}));
+        while (!clock.late && (await waiting(clock))) await new Promise((resolve) => setTimeout(resolve, ${TOOLS_POLL_MS}));
       };
       // A clock of its own: one of the questions above may itself get no answer.
       let timer;
       const deadline = new Promise((resolve) => {
         timer = setTimeout(() => {
-          late = true;
+          clock.late = true;
           console.warn("[useagent] prompt sent before the gateway's tools were ready");
           resolve();
         }, ${TOOLS_READY_WITHIN_MS});

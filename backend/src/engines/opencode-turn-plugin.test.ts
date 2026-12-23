@@ -66,6 +66,11 @@ describe("the OpenCode turn plugin", () => {
     state.servers = [gateway("connected")];
     await Bun.sleep(80);
     expect(sent).toBe(false);
+    // Another server's tools, whose name only begins like the gateway's.
+    state.servers = [gateway("connected"), { name: "useagent_notes", status: { status: "connected" } }];
+    state.tools = ["useagent_notes_search", "shell"];
+    await Bun.sleep(80);
+    expect(sent).toBe(false);
     state.tools = ["useagent_approval_poll", "shell"];
     await prompt;
     expect(sent).toBe(true);
