@@ -25,6 +25,8 @@ export interface TurnPromptContext {
   readonly workspaceNotice?: string;
   /** What a resumed session already holds; absent or null sends every block. */
   readonly priorPreamble?: PreambleHashes | null;
+  /** The run's engine, for a rule that is true of one engine only. */
+  readonly engine?: EngineId;
 }
 
 /**
@@ -114,6 +116,26 @@ function servedPortsContext(
     "</served_ports>\n\n";
 }
 
+/** Claude Code is offered no background commands (provider-gateway/claude-run-policy.ts), and the
+ *  runtime ends its idle process two minutes after a turn with all it started, detached or not;
+ *  a listening server holds that off for some hours. An older chat keeps the tool text it began
+ *  with, so the rule also corrects that. What the desktop or the chat's terminal starts is not the
+ *  agent's, but the terminal's shell can end with its connection, and an idle workspace pauses or
+ *  stops with all its programs. */
+function leftRunningRules(ctx: TurnPromptContext, executionCapabilities: ExecutionCapabilitySnapshot): string {
+  if (!ctx.engine || canonicalEngine(ctx.engine) !== "claude" || executionCapabilities.runtime !== "sandbox") return "";
+  return "<programs_left_running>\n" +
+    "A program you start with & (nohup, setsid and tmux included) may be stopped about two minutes after your " +
+    "reply; a server listening on a port can stay up longer. So never tell the user that a program keeps running " +
+    "or that a window you opened stays open. run_in_background is not available, even if a tool's text offers " +
+    "it. Run long work in the foreground with a timeout long enough for it: more than 10 minutes is allowed, " +
+    "even if a tool's text says otherwise. A program the user wants to keep using they start themselves, from the " +
+    "workspace's desktop, or in the chat's terminal, where it may end when that terminal closes or reconnects. An " +
+    "idle workspace can pause or stop. If they will work in such a program, tell them to save before they leave " +
+    "and that they may have to start it again.\n" +
+    "</programs_left_running>\n\n";
+}
+
 /** Content hashes of the preamble blocks a native session holds: the fixed rule
  * blocks, the skill catalog page and the bot roster. Stored with the run that
  * delivered them; rows stored before the roster was hashed have no `bots`. */
@@ -143,6 +165,7 @@ function preambleBlocks(
       AGENT_WORKFLOW_ROUTING_RULES +
       productFanoutRoutingRules(ctx, executionCapabilities, env) +
       servedPortsContext(ctx, executionCapabilities, env) +
+      leftRunningRules(ctx, executionCapabilities) +
       (ctx.skillContext ? "" : AGENT_SKILL_DISCOVERY_RULES),
     catalog: ctx.skillContext ? "" : (ctx.skillCatalogContext ?? ""),
     bots: botsReachable(ctx, executionCapabilities) ? (ctx.botContext ?? "") : "",
@@ -223,6 +246,8 @@ export async function composeRunTurnPrompt(
   return composeTurnPrompt(ctx, resumed, executionCapabilities);
 }
 import type { ExecutionCapabilitySnapshot } from "@useagent/agent-harness/canonical";
+import type { EngineId } from "../db/schema";
+import { canonicalEngine } from "./engine-alias";
 import type { EngineRunContext } from "./types";
 import { executionCapabilityPrompt } from "./execution-capabilities";
 import { portProxyUrl } from "../runs/port-proxy-url";
