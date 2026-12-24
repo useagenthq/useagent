@@ -23,6 +23,7 @@ import type { AppEnv } from "../http";
 import { resolveToolRunIdentity } from "../knowledge/gateway/run-authorization";
 import { type ToolTokenClaims, verifyToolToken } from "../knowledge/gateway/token";
 import { getRunForOrg } from "../runs/repo";
+import { holdConnection } from "../security/live-connections";
 import { bearerToken } from "./link";
 import { getRunnerPolicy, localRunnersEnabled } from "./policy";
 import { runnerRegistry } from "./registry";
@@ -97,6 +98,8 @@ export interface RunnerBridgeDeps {
 }
 
 interface Grant {
+  readonly orgId: string;
+  readonly userId: string;
   readonly runnerId: string;
   readonly containerId: string;
 }
@@ -120,7 +123,7 @@ async function grantFor(deps: RunnerBridgeDeps, header: string | undefined, runn
   if (!localRunnersEnabled(deps.env) || !(await deps.policy(current.orgId).catch(() => ({ allowLocalExecution: false }))).allowLocalExecution) {
     return { status: 403, error: "local_execution_disabled" };
   }
-  return { runnerId, containerId: parsed.containerId };
+  return { orgId: current.orgId, userId: current.userId, runnerId, containerId: parsed.containerId };
 }
 
 function targetsContainer(value: unknown, containerId: string): boolean {
@@ -190,6 +193,7 @@ export function createRunnerBridgeRoutes(deps: RunnerBridgeDeps): Hono<AppEnv> {
       let writer: Promise<void> = Promise.resolve();
       let closing = false;
       let recheck: ReturnType<typeof setInterval> | null = null;
+      let release = () => {};
       let ws: WSContext<ServerWebSocket<unknown>> | null = null;
       const stopRecheck = () => {
         if (recheck) clearInterval(recheck);
@@ -248,6 +252,8 @@ export function createRunnerBridgeRoutes(deps: RunnerBridgeDeps): Hono<AppEnv> {
           void grantPromise
             .then(async (grant) => {
               if ("status" in grant) return refuse(grant.error, grant.error);
+              if (terminated) return;
+              release = holdConnection(grant.orgId, grant.userId, () => terminate("the run's member left the workspace"));
               const kind = streamKind(target);
               if (!kind || !BRIDGE_STREAMS.has(kind)) return refuse("stream_not_bridged", "this stream kind is not served through the bridge");
               if (!targetsContainer(target, grant.containerId)) return refuse("sandbox_not_granted", "the target is not this capability's sandbox");
@@ -331,6 +337,7 @@ export function createRunnerBridgeRoutes(deps: RunnerBridgeDeps): Hono<AppEnv> {
           else inbound.push(bytes);
         },
         onClose: () => {
+          release();
           stopRecheck();
           if (settled || terminated) return;
           terminated = "bridge closed";
@@ -339,6 +346,7 @@ export function createRunnerBridgeRoutes(deps: RunnerBridgeDeps): Hono<AppEnv> {
           stream?.reset(terminated);
         },
         onError: () => {
+          release();
           stopRecheck();
           if (settled || terminated) return;
           terminated = "bridge errored";

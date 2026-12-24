@@ -1,6 +1,7 @@
 import { createMiddleware } from "hono/factory";
 import type { AppEnv } from "../http";
 import { isOrgMember, NOT_A_MEMBER } from "../provider-connections/repo";
+import { holdRequest } from "../security/live-connections";
 import { mintSignedCapability, verifySignedCapability } from "../security/signed-capability";
 
 // ---------------------------------------------------------------------------
@@ -102,7 +103,14 @@ export const previewCapabilityScope = createMiddleware<AppEnv>(async (c, next) =
   c.set("orgId", grant.orgId);
   c.set("userId", grant.userId);
   c.set("previewPort", grant.port);
-  // The link outlives the session that opened it, so its member is asked for with every request.
-  if (grant.userId && !(await isOrgMember(grant.orgId, grant.userId))) return c.json(NOT_A_MEMBER, 403);
-  return next();
+  // Held before it is let in, so a membership that ends meanwhile still ends the request.
+  const held = holdRequest(grant.orgId, grant.userId, c.req.raw);
+  c.set("heldRequest", held);
+  try {
+    // The link outlives the session that opened it, so its member is asked for with every request.
+    if (grant.userId && !(await isOrgMember(grant.orgId, grant.userId))) return c.json(NOT_A_MEMBER, 403);
+    return await next();
+  } finally {
+    held.done();
+  }
 });

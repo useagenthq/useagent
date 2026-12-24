@@ -9,7 +9,7 @@ import { CLOSE_TOKEN_REJECTED, type HeartbeatFrame, type HelloFrame, type Mux, t
 import type { SandboxLink, SandboxLinkDirectory } from "@useagent/sandbox-contract";
 import { RunnerOfflineError, RunnerPreparingError } from "@useagent/sandbox-local";
 import { LoopbackForwarders } from "./loopback";
-import { type RunnerRow, markStaleRunnersOffline, recordHeartbeat, recordHello, recordOffline } from "./store";
+import { type RunnerRow, markStaleRunnersOffline, recordHeartbeat, recordHello, recordOffline, revokeFormerMembersRunners } from "./store";
 import { db } from "../db/client";
 import { runners } from "../db/schema";
 import { ne } from "drizzle-orm";
@@ -80,6 +80,8 @@ export class RunnerRegistry {
 
   /** Every enrolled runner from the database, offline until it says hello. */
   async load(): Promise<number> {
+    // Someone may have left while no process was here to revoke their machines.
+    await revokeFormerMembersRunners();
     const rows = await db.select().from(runners).where(ne(runners.status, "revoked"));
     for (const row of rows) this.know(row);
     await this.persist.markStale([...this.live.keys()].filter((id) => this.live.get(id)?.mux));

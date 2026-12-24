@@ -1,5 +1,8 @@
 import { describe, expect, spyOn, test } from "bun:test";
+import { closeConnections } from "../security/live-connections";
 import { SSE_HEARTBEAT_MS, sseResponse } from "./sse";
+
+const member = { orgId: crypto.randomUUID(), userId: crypto.randomUUID() };
 
 /** Read raw text off the response until `until` returns true or the body ends. */
 async function readUntil(res: Response, until: (text: string) => boolean): Promise<{ text: string; done: boolean }> {
@@ -23,7 +26,7 @@ async function readAll(res: Response): Promise<string> {
 
 describe("sseResponse", () => {
   test("sends the four anti-buffering headers and the opening comment", async () => {
-    const res = sseResponse({ signal: new AbortController().signal }, (stream) => {
+    const res = sseResponse({ member, signal: new AbortController().signal }, (stream) => {
       stream.close();
     });
     expect(res.status).toBe(200);
@@ -41,14 +44,14 @@ describe("sseResponse", () => {
   });
 
   test("puts the reconnect delay in the opening comment", async () => {
-    const res = sseResponse({ signal: new AbortController().signal, retryMs: 1500 }, (stream) => {
+    const res = sseResponse({ member, signal: new AbortController().signal, retryMs: 1500 }, (stream) => {
       stream.close();
     });
     expect(await readAll(res)).toBe(": open\nretry: 1500\n\n");
   });
 
   test("sendEvent writes event and JSON data, and send writes a frame as given", async () => {
-    const res = sseResponse({ signal: new AbortController().signal }, (stream) => {
+    const res = sseResponse({ member, signal: new AbortController().signal }, (stream) => {
       stream.sendEvent("step", { idx: 0, text: "a\nb" });
       stream.send(": comment\n\n");
       stream.close();
@@ -64,7 +67,7 @@ describe("sseResponse", () => {
     const cleared = spyOn(globalThis, "clearInterval");
     try {
       let close!: () => void;
-      const res = sseResponse({ signal: new AbortController().signal, heartbeatMs: 5 }, (stream) => {
+      const res = sseResponse({ member, signal: new AbortController().signal, heartbeatMs: 5 }, (stream) => {
         close = stream.close;
       });
       expect(started).toHaveBeenCalledTimes(1);
@@ -91,7 +94,7 @@ describe("sseResponse", () => {
     const controller = new AbortController();
     try {
       expect(() =>
-        sseResponse({ signal: controller.signal }, () => {
+        sseResponse({ member, signal: controller.signal }, () => {
           throw new Error("route failed");
         }),
       ).toThrow("route failed");
@@ -105,7 +108,7 @@ describe("sseResponse", () => {
     const controller = new AbortController();
     let torn = 0;
     let stream!: { closed: boolean; sendEvent(event: string, data: unknown): void };
-    const res = sseResponse({ signal: controller.signal }, (s) => {
+    const res = sseResponse({ member, signal: controller.signal }, (s) => {
       stream = s;
       return () => {
         torn += 1;
@@ -123,11 +126,24 @@ describe("sseResponse", () => {
     expect(text).toBe(": open\n\n");
   });
 
+  test("the member leaving the workspace closes the stream and runs the teardown once", async () => {
+    let torn = 0;
+    const res = sseResponse({ member, signal: new AbortController().signal }, () => () => {
+      torn += 1;
+    });
+    closeConnections({ ...member, orgId: "another workspace" });
+    expect(torn).toBe(0);
+    closeConnections(member);
+    closeConnections(member);
+    expect(torn).toBe(1);
+    expect(await readAll(res)).toBe(": open\n\n");
+  });
+
   test("a request that is already gone never starts the route", async () => {
     const controller = new AbortController();
     controller.abort();
     let started = false;
-    const res = sseResponse({ signal: controller.signal }, () => {
+    const res = sseResponse({ member, signal: controller.signal }, () => {
       started = true;
     });
     expect(started).toBe(false);
@@ -136,7 +152,7 @@ describe("sseResponse", () => {
 
   test("close is idempotent and a write after it is dropped", async () => {
     let torn = 0;
-    const res = sseResponse({ signal: new AbortController().signal }, (stream) => {
+    const res = sseResponse({ member, signal: new AbortController().signal }, (stream) => {
       stream.sendEvent("one", 1);
       stream.close();
       stream.close();
@@ -152,7 +168,7 @@ describe("sseResponse", () => {
   test("a client cancelling the body closes the stream and runs the teardown", async () => {
     let torn = 0;
     let stream!: { closed: boolean };
-    const res = sseResponse({ signal: new AbortController().signal }, (s) => {
+    const res = sseResponse({ member, signal: new AbortController().signal }, (s) => {
       stream = s;
       return () => {
         torn += 1;

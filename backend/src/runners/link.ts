@@ -18,6 +18,7 @@ import {
 } from "@useagent/runner-protocol";
 import type { AppEnv } from "../http";
 import { currentReleaseFingerprint } from "../release";
+import { holdConnection } from "../security/live-connections";
 import { runnerConfigBlock } from "./policy";
 import { env } from "../env";
 import { createRegistryProxyRoutes } from "./registry-proxy";
@@ -95,6 +96,7 @@ export function createRunnerLinkRoutes(deps: RunnerLinkDeps): Hono<AppEnv> {
       let attached = false;
       let finished = false;
       let helloTimer: ReturnType<typeof setTimeout> | null = null;
+      let release = () => {};
       const finish = (code: number, reason: string) => {
         if (finished) return;
         finished = true;
@@ -158,6 +160,8 @@ export function createRunnerLinkRoutes(deps: RunnerLinkDeps): Hono<AppEnv> {
           finish(CLOSE_NOT_CONFIGURED, config.enabled ? "no native image is configured for local sandboxes" : "local runners are switched off");
           return;
         }
+        release();
+        release = holdConnection(row.orgId, row.userId, () => finish(CLOSE_TOKEN_REJECTED, "the runner's owner left the workspace"));
         const live = await deps.registry.attach(row, mux, hello, { close: (code, reason) => finish(code, reason) });
         if (!live || finished) {
           if (!finished) finish(CLOSE_TOKEN_REJECTED, "runner revoked");
@@ -197,11 +201,13 @@ export function createRunnerLinkRoutes(deps: RunnerLinkDeps): Hono<AppEnv> {
         },
         onClose: (event) => {
           finished = true;
+          release();
           if (helloTimer) clearTimeout(helloTimer);
           detach(`link closed (${event.code})`);
         },
         onError: () => {
           finished = true;
+          release();
           if (helloTimer) clearTimeout(helloTimer);
           detach("link errored");
         },

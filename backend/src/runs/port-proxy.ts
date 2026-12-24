@@ -1,6 +1,7 @@
 import { type Context, Hono, type MiddlewareHandler } from "hono";
 import type { AppEnv } from "../http";
 import { orgScope } from "../middleware/org";
+import { NOT_A_MEMBER } from "../provider-connections/repo";
 import { getRunForOrg } from "./repo";
 import { PORT_PROXY_PATH } from "./port-proxy-url";
 import { previewCapabilityScope, previewViewPrefix } from "./preview-capability";
@@ -91,7 +92,8 @@ export function createPortProxyRoutes(
   async function proxyPort(c: Context<AppEnv>): Promise<Response> {
     const threadId = c.req.param("threadId") ?? "";
     const port = c.get("previewPort");
-    if (port === undefined) return c.json({ error: "thread not found" }, 404);
+    const held = c.get("heldRequest");
+    if (port === undefined || !held) return c.json({ error: "thread not found" }, 404);
     const binding = await deps.threadBinding(c.get("orgId"), threadId);
     if (!binding) {
       return c.json({ error: "thread not found" }, 404);
@@ -101,23 +103,25 @@ export function createPortProxyRoutes(
     const prefix = `${PORT_PROXY_PATH}/${threadId}/view/${c.req.param("capability") ?? ""}`;
     const subpath = url.pathname.slice(prefix.length) || "/";
     const method = c.req.method;
-    const body = method === "GET" || method === "HEAD" ? undefined : await c.req.arrayBuffer();
-
-    const forward = (ep: PreviewEndpoint): Promise<Response> =>
-      deps.fetch(`${ep.baseUrl}${subpath}${url.search}`, {
-        method,
-        headers: buildForwardHeaders(c.req.raw.headers, ep.headers),
-        body,
-        redirect: "manual",
-        signal: c.req.raw.signal,
-      });
 
     try {
+      const body = await held.body();
+      const forward = async (ep: PreviewEndpoint): Promise<Response> => {
+        held.signal.throwIfAborted();
+        return deps.fetch(`${ep.baseUrl}${subpath}${url.search}`, {
+          method,
+          headers: buildForwardHeaders(c.req.raw.headers, ep.headers),
+          body,
+          redirect: "manual",
+          signal: held.signal,
+        });
+      };
       let ep = await deps.resolveEndpoint(threadId, port, false, binding.expectedSandbox);
       let upstream: Response;
       try {
         upstream = await forward(ep);
-      } catch {
+      } catch (error) {
+        if (held.membershipEnded()) throw error;
         upstream = new Response(null, { status: 502 });
       }
       // A stale preview link (box stopped or rotated) or an expired preview
@@ -133,11 +137,12 @@ export function createPortProxyRoutes(
           502,
         );
       }
-      const response = buildProxyResponse(upstream);
+      const response = buildProxyResponse(held.answer(upstream));
       const location = rewriteProxyLocation(response.headers.get("location"), prefix);
       if (location) response.headers.set("location", location);
       return response;
     } catch (err) {
+      if (held.membershipEnded()) return c.json(NOT_A_MEMBER, 403);
       deps.invalidateEndpoint(threadId, port);
       const msg = errorMessage(err);
       if (msg === "no-sandbox") {

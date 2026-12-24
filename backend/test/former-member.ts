@@ -19,7 +19,19 @@ export async function runningTurn(orgId: string, userId: string | null, more: Pa
   return id;
 }
 
-export const statusOf = async (id: string) => (await db.select({ status: runs.status }).from(runs).where(eq(runs.id, id)))[0]?.status;
+const statusOf = async (id: string) => (await db.select({ status: runs.status }).from(runs).where(eq(runs.id, id)))[0]?.status;
+
+export async function statusesOf<Name extends string>(ids: Record<Name, string>) {
+  const statuses = await Promise.all(Object.values<string>(ids).map(statusOf));
+  return Object.fromEntries(Object.keys(ids).map((name, index) => [name, statuses[index]])) as Record<Name, Awaited<ReturnType<typeof statusOf>>>;
+}
+
+/** What became of these turns once they had time to stop. */
+export async function afterStop<Name extends string>(ids: Record<Name, string>) {
+  const until = Date.now() + 8_000;
+  while (Date.now() < until && Object.values(await statusesOf(ids)).some((status) => status !== "failed")) await Bun.sleep(25);
+  return statusesOf(ids);
+}
 
 export interface People {
   readonly owner: OrgSession;

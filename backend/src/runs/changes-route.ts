@@ -14,7 +14,7 @@ export function registerRunChangesRoute(routes: Hono<AppEnv>): void {
     const userId = c.get("userId");
     // `retry` has the browser reconnect quickly after a drop; the subscription
     // is the only thing to undo when it leaves.
-    return sseResponse({ signal: c.req.raw.signal, retryMs: 1500 }, (stream) =>
+    return sseResponse({ signal: c.req.raw.signal, member: { orgId, userId }, retryMs: 1500 }, (stream) =>
       subscribeOrg(orgId, (change) => {
         const clientChange = clientOrgChangeForUser(change, userId);
         if (clientChange) stream.sendEvent("change", clientChange);

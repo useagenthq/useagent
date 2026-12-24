@@ -1,3 +1,5 @@
+import type { HeldRequest } from "./security/live-connections";
+
 /** Shared Hono environment: org-scoping middleware populates these per request. */
 export type AppEnv = {
   Bindings: {
@@ -21,5 +23,8 @@ export type AppEnv = {
     /** Set only by the preview capability scope (runs/preview-capability.ts):
      *  the sandbox port a capability-authenticated preview request may reach. */
     previewPort?: number;
+    /** Set with previewPort: the request, held until its answer's last byte so
+     *  that it ends when its member leaves the workspace. */
+    heldRequest?: HeldRequest;
   };
 };

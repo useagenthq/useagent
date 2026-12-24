@@ -11,6 +11,7 @@ import { clearThreadSandbox, getRun } from "../runs/repo";
 import { releaseRunSandbox } from "../runs/sandbox-release";
 import { finalizeRun, resolveDurableFinalizationOutcome } from "../runs/finalize";
 import { settleCommandForRun } from "../commands/dispatch";
+import { sweepFormerMembers } from "../security/membership-ended";
 import { liveActorRunIds, pumpThread } from "../worker";
 import { selectAdmittableThreads } from "./admission";
 import {
@@ -244,6 +245,8 @@ export async function reconcileFleetOnce(): Promise<FleetReconcileSummary> {
   // Refresh provider inventory in the background (never blocks this tick).
   ensureProviderInventory();
   void reconcileRetainedMappingsIfDue();
+  // People who left with no process here to end their work in the workspace.
+  void sweepFormerMembers();
 
   const syncedTerminal = await syncTerminalAdmissions();
   await syncRunningAdmissions();

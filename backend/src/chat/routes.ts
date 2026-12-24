@@ -130,7 +130,7 @@ chatRoutes.post("/", async (c) => {
 
   const signal = c.req.raw.signal;
 
-  return sseResponse({ signal }, (stream) => {
+  return sseResponse({ signal, member: { orgId, userId } }, (stream) => {
     void (async () => {
       try {
         // Read-only retrieval first (best-effort, never throws) so the UI can

@@ -9,6 +9,7 @@ import { allowDevOrg, betterAuthTrustedOrigins, googleAuthEnabled, invitationMai
 import type { AppEnv } from "../http";
 import { operatorAccessAllowed } from "../operator/access";
 import { withOrgLock } from "../org-lock";
+import { endFormerMembersWork } from "../security/membership-ended";
 import { createSignupRoutes, fixedWindow, jsonBody, withJsonBody } from "./signup-routes";
 
 /** Session reads are renderer-reachable (the desktop copies the HttpOnly
@@ -165,13 +166,21 @@ routes.post("/api/auth/organization/update-member-role", async (c) => {
   });
 });
 
+/** Once somebody has left the workspace, what they still have at work in it ends. The answer does not wait
+ *  for that, and a removal that was refused ends nothing. */
+async function membershipEnding(organizationId: string, act: () => Promise<Response>): Promise<Response> {
+  const response = await withOrgLock(organizationId, act);
+  if (response.ok) void endFormerMembersWork(organizationId);
+  return response;
+}
+
 routes.post("/api/auth/organization/remove-member", async (c) => {
   const request = c.req.raw;
   const body = await jsonBody(request);
   if (!body) return auth.handler(request);
   const organizationId = await organisationOf(request, body);
   if (!organizationId) return c.json({ message: "Organization not found" }, 400);
-  return withOrgLock(organizationId, async () => {
+  return membershipEnding(organizationId, async () => {
     const manager = await managerFor(request, { ...body, organizationId });
     if ("status" in manager) return c.json({ message: manager.message }, manager.status);
     const target = typeof body.memberIdOrEmail === "string" ? body.memberIdOrEmail : "";
@@ -188,7 +197,7 @@ routes.post("/api/auth/organization/leave", async (c) => {
   if (!body) return auth.handler(request);
   const organizationId = await organisationOf(request, body);
   if (!organizationId) return c.json({ message: "Organization not found" }, 400);
-  return withOrgLock(organizationId, async () => {
+  return membershipEnding(organizationId, async () => {
     const leaver = await managerFor(request, { ...body, organizationId }, "member");
     if ("status" in leaver) return c.json({ message: leaver.message }, leaver.status);
     if (await onlyOwner(organizationId, { userId: leaver.session.user.id })) return c.json({ message: LAST_OWNER }, 400);

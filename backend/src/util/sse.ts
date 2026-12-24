@@ -1,3 +1,5 @@
+import { holdConnection } from "../security/live-connections";
+
 /** The one server-sent events response behind every stream the backend serves
  *  (the run, thread, chat and changes streams). It owns the ReadableStream, the
  *  opening comment, the heartbeat, the anti-buffering headers and the teardown
@@ -35,6 +37,8 @@ export interface SseStream {
 export interface SseOptions {
   /** The request's signal: the client leaving closes the stream. */
   signal: AbortSignal;
+  /** Whose stream it is: it closes when they leave the workspace. */
+  member: { readonly orgId: string; readonly userId: string | null };
   /** Sent in the opening comment as `retry: <ms>`, the browser's delay before
    *  it reconnects. */
   retryMs?: number;
@@ -47,19 +51,19 @@ export interface SseOptions {
  * `start` runs synchronously once, never for a request that is already gone,
  * and may return a teardown that runs exactly once when the stream closes:
  * the client aborting, the body being cancelled, a write failing because the
- * client left, or the route calling `close()`. The last three close the
- * stream on every route now; before this helper only the changes stream
- * closed on a failed write and no route handled a cancelled body.
+ * client left, its member leaving the workspace, or the route calling
+ * `close()`.
  */
 export function sseResponse(
   options: SseOptions,
   start: (stream: SseStream) => (() => void) | void,
 ): Response {
-  const { signal, retryMs, heartbeatMs = SSE_HEARTBEAT_MS } = options;
+  const { signal, member, retryMs, heartbeatMs = SSE_HEARTBEAT_MS } = options;
   const encoder = new TextEncoder();
   let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
   let heartbeat: ReturnType<typeof setInterval> | undefined;
   let teardown: (() => void) | undefined;
+  let release = () => {};
   let closed = false;
 
   const close = (): void => {
@@ -67,6 +71,7 @@ export function sseResponse(
     closed = true;
     clearInterval(heartbeat);
     signal.removeEventListener("abort", close);
+    release();
     const undo = teardown;
     teardown = undefined;
     if (typeof undo === "function") undo();
@@ -106,6 +111,7 @@ export function sseResponse(
       heartbeat.unref?.();
       if (signal.aborted) return close();
       signal.addEventListener("abort", close);
+      release = holdConnection(member.orgId, member.userId, close);
       let undo: (() => void) | void;
       try {
         undo = start(stream);
