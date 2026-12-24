@@ -2,8 +2,6 @@ import { and, asc, eq, inArray, not } from "drizzle-orm";
 import { db } from "../db/client";
 import { member, runs } from "../db/schema";
 import { notInOrg } from "../provider-connections/repo";
-import { runnerRegistry } from "../runners/registry";
-import { revokeFormerMembersRunners } from "../runners/store";
 import { stopRun } from "../runs/stop";
 import { turnEndRecorded } from "../runs/turn-liveness";
 import { errorMessage } from "../util/error-message";
@@ -11,9 +9,10 @@ import { liveActorRunIds } from "../worker";
 import { closeConnections, connectedMemberships, membershipKey, type Membership } from "./live-connections";
 
 // What someone who left a workspace, or was removed from it, still has at work
-// there: open connections, their own computers, turns. That they are served
-// nothing more is asked where each thing is served (provider-connections/repo.ts)
-// and holds whatever becomes of this; here ends what was let in before.
+// there: open connections, their own computer's among them, and turns. That they
+// are served nothing more is asked where each thing is served
+// (provider-connections/repo.ts) and holds whatever becomes of this; here ends
+// what was let in before.
 
 /** Who stopped such a turn, on its record. */
 const MEMBERSHIP_ENDED_ACTOR = "system:membership-ended";
@@ -43,10 +42,6 @@ async function closeFormerMembersConnections(orgId: string): Promise<void> {
   for (const former of await formerMembersConnected()) if (former.orgId === orgId) closeConnections(former);
 }
 
-async function revokeFormerMembersComputers(orgId: string): Promise<void> {
-  for (const id of await revokeFormerMembersRunners(orgId)) runnerRegistry.forget(id);
-}
-
 /** Stops each of their turns by itself, keeping what it has written. What their turns delegated runs as them and is
  *  among these; a teammate's own reply in a delegated thread is not, and goes on. */
 async function stopFormerMembersTurns(orgId: string): Promise<void> {
@@ -69,7 +64,6 @@ async function stopFormerMembersTurns(orgId: string): Promise<void> {
 export async function endFormerMembersWork(orgId: string): Promise<void> {
   const parts = await Promise.allSettled([
     closeFormerMembersConnections(orgId),
-    revokeFormerMembersComputers(orgId),
     stopFormerMembersTurns(orgId),
   ]);
   for (const part of parts) {

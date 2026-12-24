@@ -6,12 +6,8 @@ import { and, desc, eq, ne } from "drizzle-orm";
 import type { HelloFrame, RunnerCapacity } from "@useagent/runner-protocol";
 import { db } from "../db/client";
 import { runners } from "../db/schema";
-import { notInOrg, orgMembership } from "../provider-connections/repo";
 
 export type RunnerRow = typeof runners.$inferSelect;
-
-/** A machine serves its workspace until it is revoked, and only while its owner is in that workspace. */
-const SERVES_ORG = and(ne(runners.status, "revoked"), orgMembership(runners.orgId, runners.userId));
 
 export function hashRunnerToken(token: string): string {
   return createHash("sha256").update(token.trim()).digest("hex");
@@ -54,10 +50,10 @@ export async function enrolRunner(input: EnrolInput): Promise<{ runner: RunnerRo
   return { runner: runner!, token };
 }
 
-/** The runner a token belongs to, while it serves its workspace. */
+/** The runner a token belongs to, unless it was revoked. */
 export async function runnerForToken(token: string): Promise<RunnerRow | null> {
-  const [row] = await db.select().from(runners).where(and(eq(runners.tokenHash, hashRunnerToken(token)), SERVES_ORG)).limit(1);
-  return row ?? null;
+  const [row] = await db.select().from(runners).where(eq(runners.tokenHash, hashRunnerToken(token))).limit(1);
+  return row && row.status !== "revoked" ? row : null;
 }
 
 export async function listRunners(orgId: string): Promise<RunnerRow[]> {
@@ -78,17 +74,7 @@ export async function revokeRunner(orgId: string, runnerId: string): Promise<Run
   return row ?? null;
 }
 
-/** Revoke the machines of people who are no longer in the workspace, in one workspace or in all; says which. */
-export async function revokeFormerMembersRunners(orgId?: string): Promise<string[]> {
-  const revoked = await db
-    .update(runners)
-    .set({ status: "revoked", revokedAt: new Date() })
-    .where(and(ne(runners.status, "revoked"), notInOrg(runners.orgId, runners.userId), orgId === undefined ? undefined : eq(runners.orgId, orgId)))
-    .returning({ id: runners.id });
-  return revoked.map(({ id }) => id);
-}
-
-/** False when the runner stopped serving its workspace in the meantime: the link must not attach. */
+/** False when the runner was revoked in the meantime: the link must not attach. */
 export async function recordHello(runnerId: string, hello: HelloFrame): Promise<boolean> {
   const updated = await db
     .update(runners)
@@ -102,17 +88,17 @@ export async function recordHello(runnerId: string, hello: HelloFrame): Promise<
       imageDigest: hello.imageDigest,
       lastSeenAt: new Date(),
     })
-    .where(and(eq(runners.id, runnerId), SERVES_ORG))
+    .where(and(eq(runners.id, runnerId), ne(runners.status, "revoked")))
     .returning({ id: runners.id });
   return updated.length > 0;
 }
 
-/** False once the runner no longer serves its workspace: the registry detaches the link. */
+/** False once the runner was revoked: the registry detaches the link. */
 export async function recordHeartbeat(runnerId: string, capacity: RunnerCapacity, logins: readonly string[], imageDigest: string | null): Promise<boolean> {
   const updated = await db
     .update(runners)
     .set({ status: "online", capacity, logins: [...logins], imageDigest, lastSeenAt: new Date() })
-    .where(and(eq(runners.id, runnerId), SERVES_ORG))
+    .where(and(eq(runners.id, runnerId), ne(runners.status, "revoked")))
     .returning({ id: runners.id });
   return updated.length > 0;
 }

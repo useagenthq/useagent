@@ -45,7 +45,7 @@ export function AutomationOverview({
       className="mt-7 grid overflow-hidden rounded-2xl bg-background-primary-default shadow-sm ring-1 ring-inset ring-border-button-default divide-y divide-border-button-default sm:grid-cols-3 sm:divide-x sm:divide-y-0"
     >
       <Stat label="Active" value={String(active)} detail="Running on cadence" live={active > 0} />
-      <Stat label="Paused" value={String(paused)} detail="Waiting for activation" />
+      <Stat label="Paused" value={String(paused)} detail="Not running" />
       <Stat
         label="Latest activity"
         value={latestActivity}

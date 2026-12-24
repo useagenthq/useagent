@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { and, eq } from "drizzle-orm";
 import { Hono } from "hono";
-import { composeLocalSandboxId, Mux, PROTOCOL_VERSION } from "@useagent/runner-protocol";
+import { CLOSE_NOT_CONFIGURED, CLOSE_TOKEN_REJECTED, composeLocalSandboxId, Mux, PROTOCOL_VERSION } from "@useagent/runner-protocol";
 import { db } from "../src/db/client";
 import { commands, runners, runs, threadRelationships } from "../src/db/schema";
 import * as desktop from "../src/engines/desktop";
@@ -11,12 +11,13 @@ import { reconcileFleetOnce } from "../src/fleet/reconciler";
 import type { AppEnv } from "../src/http";
 import server from "../src/index";
 import { mintToolToken } from "../src/knowledge/gateway/token";
-import { runnerForToken } from "../src/runners/store";
 import { createPortProxyRoutes, type PortProxyDeps } from "../src/runs/port-proxy";
 import { previewViewPrefix } from "../src/runs/preview-capability";
+import { resolveSandboxBindingForSandbox } from "../src/sandboxes/binding";
 import type { SandboxHandle } from "../src/sandboxes/provider";
 import * as connections from "../src/security/live-connections";
 import * as ending from "../src/security/membership-ended";
+import { errorMessage } from "../src/util/error-message";
 import * as worker from "../src/worker";
 import { afterStop, ENDINGS, membershipGone, people, runningTurn, statusesOf } from "./former-member";
 import { CookieJar, fetchApi, json, uid, userIdOf } from "./helpers";
@@ -104,29 +105,47 @@ async function socket(path: string, headers: Record<string, string>, ready: stri
   return () => ended;
 }
 
-/** Someone's own computer, linked to the workspace `cookies` is in; it answers a log that goes on. */
+/** A computer says hello with its key. The answer is a welcome, or the code its link was closed with; once welcomed it answers a log that goes on. */
+async function linked({ id, token }: { readonly id: string; readonly token: string }) {
+  const ws = new WebSocket(`${app.url.origin.replace("http", "ws")}/api/internal/runners/link`, { headers: { authorization: `Bearer ${token}` } });
+  opened.push(() => ws.close());
+  ws.binaryType = "arraybuffer";
+  let closedWith: number | null = null;
+  const { promise, resolve } = Promise.withResolvers<"welcome" | number>();
+  const mux = new Mux("runner", { send: (message) => ws.send(message) }, {
+    onWelcome: () => resolve("welcome"),
+    onStreamOpen: (_target, stream) => { void stream.write(bytes("a line")); },
+  });
+  ws.onmessage = ({ data }) => mux.receive(data as string | ArrayBuffer);
+  ws.onclose = ({ code }) => { closedWith = code; resolve(code); };
+  ws.onopen = () => mux.send({
+    t: "hello", runnerId: id, version: "0.1.0", protocol: PROTOCOL_VERSION, backend: "docker", platform: "darwin-arm64",
+    capacity: { cpu: 4, memoryMb: 8192, sandboxes: 0 }, logins: [], imageDigest: IMAGE.SANDBOX_IMAGE_DIGEST,
+  });
+  return { id, token, answer: await promise, link: () => closedWith !== null, closedWith: () => closedWith };
+}
+
+/** Someone's own computer, linked to the workspace `cookies` is in. */
 async function computer(cookies: string) {
   const { status, body } = await json<{ runnerId: string; token: string }>("/api/runners/enrol", {
     method: "POST", cookies, body: { name: "Laptop", platform: "darwin-arm64" },
   });
   expect(status).toBe(201);
-  const ws = new WebSocket(`${app.url.origin.replace("http", "ws")}/api/internal/runners/link`, { headers: { authorization: `Bearer ${body.token}` } });
-  opened.push(() => ws.close());
-  ws.binaryType = "arraybuffer";
-  let ended = false;
-  const { promise, resolve, reject } = Promise.withResolvers<void>();
-  const mux = new Mux("runner", { send: (message) => ws.send(message) }, {
-    onWelcome: () => resolve(),
-    onStreamOpen: (_target, stream) => { void stream.write(bytes("a line")); },
-  });
-  ws.onmessage = ({ data }) => mux.receive(data as string | ArrayBuffer);
-  ws.onclose = () => { ended = true; reject(new Error("the link closed before its welcome")); };
-  ws.onopen = () => mux.send({
-    t: "hello", runnerId: body.runnerId, version: "0.1.0", protocol: PROTOCOL_VERSION, backend: "docker", platform: "darwin-arm64",
-    capacity: { cpu: 4, memoryMb: 8192, sandboxes: 0 }, logins: [], imageDigest: IMAGE.SANDBOX_IMAGE_DIGEST,
-  });
-  await promise;
-  return { id: body.runnerId, token: body.token, link: () => ended };
+  const machine = await linked({ id: body.runnerId, token: body.token });
+  expect(machine.answer).toBe("welcome");
+  return machine;
+}
+
+/** What the door to the sandbox image answers a computer's key. */
+const imageDoor = async (token: string) => (await fetchApi("/v2/token", { headers: { authorization: `Basic ${btoa(`runner:${token}`)}` } })).status;
+
+/** Whose computer a chat that ran in this sandbox finds, or why it finds none. */
+async function chatFinds(sandboxId: string): Promise<string | null> {
+  try {
+    return (await resolveSandboxBindingForSandbox(sandboxId)).userId;
+  } catch (error) {
+    return errorMessage(error);
+  }
 }
 
 /** Everything one person can hold open to a thread. */
@@ -218,16 +237,9 @@ describe("what a person holds in a workspace", () => {
       expect(shellsEnded - shellsBefore).toBe(1);
       const stopped = { turn: here.id, "turn on a teammate's computer": onMates, queued, part };
       const untouched = { mates, servers, elsewhere: elsewhere.id, reply, queuedReply };
-      expect({
-        open,
-        stopped: await statusesOf(stopped),
-        computer: await machineStatus(machines.theirs.id),
-        "computer's key": (await runnerForToken(machines.theirs.token)) !== null,
-      }).toEqual({
+      expect({ open, stopped: await statusesOf(stopped) }).toEqual({
         open: [],
         stopped: { turn: "failed", "turn on a teammate's computer": "failed", queued: "failed", part: "failed" },
-        computer: "revoked",
-        "computer's key": false,
       });
       const [cancel] = await db.select({ actorId: commands.actorId }).from(commands).where(and(eq(commands.runId, here.id), eq(commands.kind, "run.cancel")));
       expect(cancel?.actorId).toBe("system:membership-ended");
@@ -237,14 +249,41 @@ describe("what a person holds in a workspace", () => {
       expect(await stillOpen(abroad, 0)).toEqual(Object.keys(abroad));
       expect(await machineStatus(awayMachine.id)).toBe("online");
 
-      // Invited again, they work at once: their streams open and their computer enrols.
+      // Invited again, they work at once.
       await ensureMember(here.orgId, userId);
       const back = await sessionIn(all.person.email, here.orgId);
       const again = await holdOpen(back, here.orgId, userId, mates);
       expect(await stillOpen(again, 0)).toEqual(Object.keys(again));
-      expect((await computer(back)).link()).toBe(false);
+    }, 60_000);
+
+    test(`${how}: their computer serves the workspace no more, and once they are invited again it is back with the key it kept`, async () => {
+      const all = await people(`former-computer-${how}`);
+      const { person, here, userId } = all;
+      const machine = await computer(person.cookies);
+      const sandboxId = composeLocalSandboxId(machine.id, "c1");
+      await runningTurn(here.orgId, userId, { status: "completed", sandboxId, sandboxProvider: "local", sandboxCredential: "user" });
+      const tried = async () => ({ hello: (await linked(machine)).answer, image: await imageDoor(machine.token), chat: await chatFinds(sandboxId) });
+
+      expect((await end(all)).status).toBe(200);
+      expect(await stillOpen({ link: machine.link }, 8_000)).toEqual([]);
+      while ((await machineStatus(machine.id)) === "online") await Bun.sleep(5);
+      const out = { link: machine.closedWith(), ...await tried(), status: await machineStatus(machine.id) };
+      await ensureMember(here.orgId, userId);
+      // 1013 asks the computer to try again later; on 4401 its program gives up and its app throws the key away.
+      expect({ out, back: await tried() }).toEqual({
+        out: { link: CLOSE_NOT_CONFIGURED, hello: CLOSE_NOT_CONFIGURED, image: 401, chat: userId, status: "offline" },
+        back: { hello: "welcome", image: 200, chat: userId },
+      });
     }, 60_000);
   }
+
+  test("a computer that was revoked is out for good, whoever is in the workspace: it is told not to try again", async () => {
+    const { person } = await people("former-revoked");
+    const machine = await computer(person.cookies);
+    expect((await json(`/api/runners/${machine.id}`, { method: "DELETE", cookies: person.cookies })).status).toBe(200);
+    expect(await stillOpen({ link: machine.link }, 8_000)).toEqual([]);
+    expect([machine.closedWith(), (await linked(machine)).answer]).toEqual([CLOSE_TOKEN_REJECTED, CLOSE_TOKEN_REJECTED]);
+  }, 60_000);
 
   test("a removal that is refused, and the last owner who cannot leave, close nothing", async () => {
     const all = await atWork("former-refused");
