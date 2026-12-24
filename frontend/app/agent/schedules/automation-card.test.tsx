@@ -51,6 +51,13 @@ const render = (record: ScheduleRecord) =>
     />,
   );
 
+test("one whose owner has left the workspace says why it does not run, and is not shown as paused", () => {
+  const reason = "Its owner is no longer a member of this workspace, so it does not run.";
+  expect(render(schedule({ last_result: reason }))).toContain(reason);
+  expect(render(schedule({ last_result: reason }))).toContain("Active");
+  expect(render(schedule({ last_result: null }))).not.toContain("no longer a member");
+});
+
 test("a manual Run now counts as the last run even when the cron guard was never stamped", () => {
   const recent = new Date(Date.now() - 3 * 60_000).toISOString();
   expect(lastRunAt({ last_run_at: recent, last_fired_at: null })).toBe(recent);

@@ -20,6 +20,7 @@ import { validateUploadName } from "../src/uploads/routes";
 import { formatInputContext, sandboxInputPath } from "../src/uploads/materialize";
 import { cleanupExpiredUploadStorage } from "../src/uploads/cleanup";
 import "./helpers";
+import { ensureMember } from "./members";
 import { DEV_ORG_ID } from "../src/dev-org";
 
 const createdRuns = new Set<string>();
@@ -67,7 +68,8 @@ async function expiredUpload(userId = "user-a") {
   return row;
 }
 
-function command(runId: string, attachmentIds: readonly string[], actorId = "user-a") {
+async function command(runId: string, attachmentIds: readonly string[], actorId = "user-a") {
+  await ensureMember(DEV_ORG_ID, actorId);
   return acceptRunCommand({
     idempotencyKey: null,
     orgId: DEV_ORG_ID,

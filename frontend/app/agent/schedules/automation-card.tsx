@@ -119,6 +119,9 @@ export function AutomationCard({
               {lastRun ? `Ran ${relativeTime(lastRun)}` : "Not run yet"}
             </span>
           </p>
+          {schedule.last_result && (
+            <p className="mt-1 text-caption-1-regular text-text-error-primary">{schedule.last_result}</p>
+          )}
         </div>
 
         <div className="flex shrink-0 items-center gap-2">

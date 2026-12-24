@@ -71,6 +71,8 @@ export interface ScheduleRecord {
   last_fired_at: string | null;
   /** When it last ran by any trigger, cron or Run now (newest firing in the log). */
   last_run_at: string | null;
+  /** Why it does not run although nobody paused it, in the server's words; absent from an older backend. */
+  last_result?: string | null;
   created_at: string;
   updated_at: string;
 }

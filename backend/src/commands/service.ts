@@ -14,6 +14,7 @@ import {
   type UnattendedRunOrigin,
 } from "../runs/origin";
 import { isModelAllowedForEngine, isPersistedModelAllowedForEngine } from "../runs/model-policy";
+import { assertOrgMember, NotAMemberError } from "../provider-connections/repo";
 import { modelOfferedToUser } from "../provider-gateway/provider-accounts";
 import { dispatchReadyForUser } from "../engines/sandbox-login";
 import { withThreadLifecycleLock } from "../runs/thread-lifecycle-lock";
@@ -356,6 +357,9 @@ async function acceptRunCommandWithOrigin(
         // close waits for already-accepting transactions, then every later new
         // acceptance observes the durable closed state.
         await assertRunAdmissionOpen(tx);
+        // NEW work only as well: whoever names them as its person, nothing
+        // starts for someone who is no longer in the workspace.
+        await assertOrgMember(input.orgId, input.actorId, tx);
         // The spend cap is checked here, on NEW work only (a keyed replay above
         // still returns its original run), as a lock-free read of the committed
         // figure so this transaction takes no lock that could close a cycle.
@@ -426,11 +430,12 @@ async function acceptRunCommandWithOrigin(
     // A concurrent request with the same org/key but a different root thread can
     // win the unique index. The losing transaction is aborted, so resolve the
     // winner only AFTER withThreadLifecycleLock rolls it back. The same applies
-    // to a spend or minutes refusal: a keyed retry that read the fast path
-    // before its winner committed, then met a cap, still replays the committed winner.
+    // to a spend, minutes or membership refusal: a keyed retry that read the fast path
+    // before its winner committed, then was refused, still replays the committed winner.
     if (
       input.idempotencyKey &&
-      (isUniqueViolation(err) || err instanceof SpendAllowanceExceededError || err instanceof SandboxMinutesExceededError)
+      (isUniqueViolation(err) || err instanceof SpendAllowanceExceededError || err instanceof SandboxMinutesExceededError ||
+        err instanceof NotAMemberError)
     ) {
       const replay = await replayCommittedWinner(input.orgId, input.idempotencyKey, fingerprint, origin, source);
       if (replay) return replay;

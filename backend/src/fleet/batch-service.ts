@@ -4,6 +4,7 @@ import { ENGINE_IDS, type EngineId } from "../db/schema";
 import { insertCommandWithRun } from "../commands/repo";
 import { serializeRunCommandPayload } from "../commands/service";
 import { assertRunAdmissionOpen } from "../commands/admission";
+import { assertOrgMember } from "../provider-connections/repo";
 import { assertSpendAllowance } from "../runs/spend";
 import { assertSandboxMinutes } from "../runs/sandbox-minutes";
 import { runIntentFingerprint } from "../commands/fingerprint";
@@ -275,6 +276,7 @@ export async function acceptFleetBatch(input: {
     if (replay) return { created: false, batch: replay } as const;
 
     await assertRunAdmissionOpen(tx);
+    await assertOrgMember(input.orgId, input.actorId, tx);
     await assertSpendAllowance(input.orgId, input.actorId, tx);
     await assertSandboxMinutes(input.orgId, input.actorId, tx);
     const runIds = input.tasks.map(() => crypto.randomUUID());

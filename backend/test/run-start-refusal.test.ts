@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { RunAdmissionClosedError } from "../src/commands/admission";
 import { RunPromptTooLargeError } from "../src/commands/prompt-policy";
 import { FleetQueueLimitError } from "../src/fleet/intake";
+import { NotAMemberError } from "../src/provider-connections/repo";
 import { SandboxMinutesExceededError } from "../src/runs/sandbox-minutes";
 import { SpendAllowanceExceededError } from "../src/runs/spend";
 import { runStartRefusalResponse } from "../src/runs/start-refusal";
@@ -30,6 +31,13 @@ describe("run start refusal response", () => {
         retryable: true,
         message: "A release is being installed. Send your task again in a moment.",
       },
+    });
+  });
+
+  test("maps someone who is no longer in the workspace", () => {
+    expect(runStartRefusalResponse(new NotAMemberError())).toEqual({
+      status: 403,
+      body: { error: "not_a_member", message: "You are no longer a member of this workspace." },
     });
   });
 

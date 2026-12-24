@@ -13,7 +13,7 @@ import {
   AUTOMATION_TOOLS as AUTOMATION_TOOL_CATALOG,
 } from "./automation-tool-catalog";
 import { getRunForOrg } from "../../runs/repo";
-import { getScheduleForOrg, listFirings, listSchedules, nextRunAt, type ApiFiring, type ApiSchedule, type ScheduleRecord } from "../../schedules/repo";
+import { getScheduleForOrg, lastResult, listFirings, listSchedules, nextRunAt, type ApiFiring, type ApiSchedule, type ScheduleState } from "../../schedules/repo";
 import {
   createScheduleForOrg,
   deleteScheduleForOrg,
@@ -115,7 +115,7 @@ function firingSummaryPreview(summary: string | null): {
 }
 
 export function formatAutomationHistoryText(
-  schedule: Pick<ScheduleRecord, "id" | "name">,
+  schedule: Pick<ScheduleState, "id" | "name">,
   firings: readonly ApiFiring[],
 ): string {
   const shownFirings = firings.slice(0, MAX_TEXT_FIRINGS);
@@ -131,7 +131,7 @@ export function formatAutomationHistoryText(
   ].join("\n");
 }
 
-function automationSummary(schedule: ApiSchedule | ScheduleRecord): Record<string, unknown> {
+function automationSummary(schedule: ApiSchedule | ScheduleState): Record<string, unknown> {
   const api = "org_id" in schedule;
   return {
     id: schedule.id,
@@ -162,6 +162,7 @@ function automationSummary(schedule: ApiSchedule | ScheduleRecord): Record<strin
       ? schedule.last_fired_at
       : schedule.lastFiredAt?.toISOString() ?? null,
     next_due_at: api ? schedule.next_due_at : nextRunAt(schedule, new Date())?.toISOString() ?? null,
+    last_result: api ? schedule.last_result : lastResult(schedule),
     created_at: api ? schedule.created_at : schedule.createdAt.toISOString(),
     updated_at: api ? schedule.updated_at : schedule.updatedAt.toISOString(),
   };

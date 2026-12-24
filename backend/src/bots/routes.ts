@@ -33,7 +33,7 @@ import { memberDisplayNames } from "../team/member-names";
 import { unknownRepos } from "../github/repos";
 import { botsEnabled } from "./rollout";
 import { firingPageBody, firingPageRequest } from "../schedules/history-page";
-import { listFiringPage, markFired, nextRunAt } from "../schedules/repo";
+import { lastResult, listFiringPage, markFired, nextRunAt, type ScheduleState } from "../schedules/repo";
 import {
   createScheduleForOrg,
   deleteScheduleForOrg,
@@ -363,16 +363,7 @@ botsRoutes.post("/:id/messages", async (c) => {
 
 const ROUTINE_PATCH_FIELDS = ["name", "cron", "timezone", "prompt", "enabled"] as const;
 
-function routineView(row: {
-  id: string;
-  name: string;
-  cron: string;
-  timezone: string;
-  prompt: string;
-  enabled: boolean;
-  lastFiredAt: Date | null;
-  createdAt: Date;
-}) {
+function routineView(row: ScheduleState) {
   return {
     id: row.id,
     name: row.name,
@@ -383,6 +374,7 @@ function routineView(row: {
     lastFiredAt: row.lastFiredAt ? row.lastFiredAt.toISOString() : null,
     // The minute the scheduler fires it next (schedules/repo.ts nextRunAt).
     nextDueAt: nextRunAt(row, new Date())?.toISOString() ?? null,
+    lastResult: lastResult(row),
     createdAt: row.createdAt.toISOString(),
   };
 }

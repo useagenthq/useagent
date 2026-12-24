@@ -35,6 +35,23 @@ export async function isOrgMember(orgId: string, userId: string, exec: Executor 
   return row !== undefined;
 }
 
+/** New work refused: the person it would run for is not in the workspace. */
+export class NotAMemberError extends Error {
+  readonly code = NOT_A_MEMBER.error;
+  /** The refusal every ingress answers with. */
+  readonly body = NOT_A_MEMBER;
+
+  constructor() {
+    super(NOT_A_MEMBER.message);
+    this.name = "NotAMemberError";
+  }
+}
+
+/** Refuse new work for someone who is not in the organization. Work without a person has no membership to lose. */
+export async function assertOrgMember(orgId: string, userId: string | null, exec: Executor = db): Promise<void> {
+  if (userId !== null && !(await isOrgMember(orgId, userId, exec))) throw new NotAMemberError();
+}
+
 /** Whether the person is an owner or admin of the organization (exact roles). */
 export async function isOrgAdmin(orgId: string, userId: string, exec: Executor = db): Promise<boolean> {
   const [row] = await exec
