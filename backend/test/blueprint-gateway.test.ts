@@ -5,6 +5,7 @@ import { createGatewayApp } from "../src/gateway-app";
 import { mintToolToken } from "../src/knowledge/gateway/token";
 import { createSkillWithRevision } from "../src/skills/repo";
 import { uid } from "./helpers";
+import { ensureMember } from "./members";
 
 const MCP = "/api/mcp/knowledge";
 const gateway = createGatewayApp();
@@ -32,6 +33,7 @@ describe("blueprint gateway lifecycle", () => {
   let token = "";
 
   beforeAll(async () => {
+    await ensureMember(orgId, "blueprint-user");
     await db.insert(runs).values({
       id: runId,
       orgId,

@@ -8,6 +8,7 @@ import { resolveAuthorizedToolRun } from "../knowledge/gateway/run-authorization
 import { recordTurnTimeLimit } from "../runs/turn-liveness";
 import { createProviderGatewayRoutes, type ProviderRouteDeps } from "./routes";
 import { findActiveThreadGatewayRun, findRunningGatewayRun } from "./run-authorization";
+import { ensureMember } from "../../test/members";
 
 const ids: string[] = [];
 
@@ -25,6 +26,7 @@ describe("provider gateway run authorization", () => {
     const oldRunId = `run-${crypto.randomUUID()}`;
     const newRunId = `run-${crypto.randomUUID()}`;
     ids.push(oldRunId, newRunId);
+    await ensureMember(orgId, "user-a");
     await db.insert(runs).values([
       {
         id: oldRunId,
@@ -68,6 +70,7 @@ describe("provider gateway run authorization", () => {
     const first = `run-${crypto.randomUUID()}`;
     const second = `run-${crypto.randomUUID()}`;
     ids.push(first, second);
+    await ensureMember(orgId, "user-a");
     const row = (id: string, status: "running" | "queued") => ({
       id,
       orgId,
@@ -106,6 +109,7 @@ describe("a turn whose end is recorded is served nothing new, while its row stil
     const orgId = `org-${crypto.randomUUID()}`;
     const threadId = `thread-${crypto.randomUUID()}`;
     ids.push(id);
+    await ensureMember(orgId, "user-a");
     await db.insert(runs).values({ id, orgId, userId: "user-a", prompt: "p", model: "openai/gpt-5.6-luna", engine: "opencode", status: "running", threadId });
     const stop = () => acceptRunCancel({ orgId, actorId: "user-a", runId: id });
     /** One model call of the turn through the gateway's routes and the real run lookups. */

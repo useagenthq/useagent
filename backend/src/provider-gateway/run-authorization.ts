@@ -1,6 +1,7 @@
 import { and, eq, not } from "drizzle-orm";
 import { db } from "../db/client";
 import { runs, type EngineId } from "../db/schema";
+import { notInOrg } from "../provider-connections/repo";
 import { turnEndRecorded } from "../runs/turn-liveness";
 
 export interface GatewayRun {
@@ -13,8 +14,9 @@ export interface GatewayRun {
   readonly status: "running";
 }
 
-/** A turn is served until its end is recorded; its row reads running for a while after that. */
-const live = and(eq(runs.status, "running"), not(turnEndRecorded(runs.id)));
+/** A turn is served until its end is recorded (its row reads running for a while after that), and only while
+ *  the person it runs for is in the workspace. */
+const live = and(eq(runs.status, "running"), not(turnEndRecorded(runs.id)), not(notInOrg(runs.orgId, runs.userId)));
 
 /** Resolve THE currently-running turn of a thread for a thread-scoped capability
  *  (perf run-invariant-config slice). The durable command mailbox guarantees at

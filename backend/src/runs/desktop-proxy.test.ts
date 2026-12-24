@@ -16,6 +16,7 @@ import { requireBrowserWebSocketOrigin } from "../security/browser-websocket-ori
 import { browserExtensionFault, withFrameBridge, withoutClientControlBar, desktopClientQueryRedirect, desktopProxyRoutes } from "./desktop-proxy";
 import { terminalRoutes } from "./terminal";
 import { portProxyRoutes } from "./port-proxy";
+import { ensureMember } from "../../test/members";
 
 describe("browser WebSocket origin policy", () => {
   // The documented frontend command runs on :3400 without configuration.
@@ -78,6 +79,7 @@ describe("browser WebSocket origin policy", () => {
 
   test("the desktop socket upgrades only on a valid capability, never on the session", async () => {
     const { app, server, upgrades } = fixture();
+    await ensureMember("origin-test-org", "origin-test-user");
     const grant = { orgId: "origin-test-org", userId: "origin-test-user", threadId: "origin-test-thread", port: 6080 };
     const view = previewViewPrefix("/api/desktop-proxy", { ...grant, kind: "desktop" });
     const refused = [
@@ -185,6 +187,7 @@ describe("desktop proxy recovery", () => {
     const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: app.fetch, websocket });
     app.route("/api/port-proxy", portProxyRoutes);
     try {
+      await ensureMember(orgId, "fixture-user");
       const base = { orgId, threadId, prompt: "fixture", model: "mock", engine: "mock" as const,
         sandboxId: "expected", sandboxProvider: "cube" as const, sandboxCredential: "env" as const };
       await db.insert(runs).values({ ...base, id: threadId, status: "completed", createdAt: new Date(1) });
@@ -246,6 +249,7 @@ describe("desktop session entry", () => {
     app.use("*", async (c, next) => { if (!c.get("orgId")) { c.set("orgId", orgId); c.set("userId", "member"); } return next(); });
     app.route("/api/desktop-proxy", desktopProxyRoutes);
     try {
+      await ensureMember(orgId, "member");
       await db.insert(runs).values({ id: threadId, orgId, threadId, prompt: "fixture", model: "mock", engine: "mock", status: "completed" });
       rememberLiveThreadSandbox(threadId, sandbox);
       const entry = await app.request(`/api/desktop-proxy/${threadId}/vnc.html?autoconnect=true&path=stale`);

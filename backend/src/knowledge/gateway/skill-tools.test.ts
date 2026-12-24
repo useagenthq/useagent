@@ -9,6 +9,7 @@ import { createSkillWithRevision } from "../../skills/repo";
 import { executeSkillTool, SKILL_TOOLS } from "./skill-tools";
 import { resolveToolRunIdentity } from "./run-authorization";
 import type { ToolTokenClaims } from "./token";
+import { ensureMember } from "../../../test/members";
 
 const createdRuns = new Set<string>();
 const createdOrgs = new Set<string>();
@@ -34,6 +35,7 @@ async function fixture(): Promise<{
   createdOrgs.add(orgId);
   createdOrgs.add(otherOrgId);
   createdRuns.add(runId);
+  for (const person of ["user-1", "user-2"]) await ensureMember(orgId, person);
 
   const skill = await createSkillWithRevision({
     orgId,

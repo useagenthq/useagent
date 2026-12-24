@@ -12,6 +12,7 @@ import {
   executeChildSessionTool,
 } from "./child-session-tools";
 import { mintToolToken, type ToolTokenClaims } from "./token";
+import { ensureMember } from "../../../test/members";
 
 const touchedOrgs = new Set<string>();
 
@@ -73,6 +74,7 @@ async function fixture(
   const orgId = `org-child-session-${crypto.randomUUID()}`;
   const runId = crypto.randomUUID();
   touchedOrgs.add(orgId);
+  await ensureMember(orgId, "user-1");
   await createRun({
     id: runId,
     prompt: "coordinate child work",

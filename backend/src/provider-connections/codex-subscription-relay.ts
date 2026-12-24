@@ -10,7 +10,7 @@ import {
   getCodexSubscriptionRuntimeSelection,
   type CodexSubscriptionRuntimeSelection,
 } from "./service";
-import { bindProviderThread, findProviderThreadBinding } from "./repo";
+import { bindProviderThread, findProviderThreadBinding, isOrgMember } from "./repo";
 import { CodexSubscriptionProtocol, parseCodexSubscriptionFrame } from "./codex-subscription-protocol";
 import { createCodexRemoteEnvironmentBootstrap } from "./codex-remote-environment-bootstrap";
 import { createSerialTaskQueue } from "./serial-task-queue";
@@ -185,7 +185,8 @@ export function codexSubscriptionAppServerEnvironment(
 
 const defaultDependencies: RelayDependencies = {
   now: Date.now,
-  selectRuntime: getCodexSubscriptionRuntimeSelection,
+  // Read with every frame: the account serves its owner only while they are in the workspace.
+  selectRuntime: async (scope) => (await isOrgMember(scope.orgId, scope.userId)) ? getCodexSubscriptionRuntimeSelection(scope) : null,
   spawnAppServer: ({ codexHome, toolGateway, codeModeHostUrl }) =>
     spawn("codex", codexSubscriptionAppServerArgs(toolGateway, codeModeHostUrl), {
       env: codexSubscriptionAppServerEnvironment(codexHome, toolGateway),
