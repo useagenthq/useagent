@@ -28,6 +28,7 @@ import { relativeTime } from "@/utils/format";
 import {
   cadenceLabel,
   lastRunAt,
+  runsOnCadence,
   scheduleZone,
   type ScheduleRecord,
 } from "./schedules-data";
@@ -65,13 +66,15 @@ export function AutomationCard({
   const busy = running || mutating;
   const cadence = cadenceLabel(schedule.cron);
   const lastRun = lastRunAt(schedule);
+  const live = runsOnCadence(schedule);
+  const status = live ? "Active" : schedule.enabled ? "Not running" : "Paused";
 
   return (
     <article className="group/customize relative border-b border-border-button-default bg-background-primary-default transition-colors last:border-b-0 hover:bg-background-secondary-default/50">
       <div
         className={cx(
           "absolute inset-y-3 left-0 w-0.5 rounded-r-full",
-          schedule.enabled ? "bg-green-500" : "bg-transparent",
+          live ? "bg-green-500" : "bg-transparent",
         )}
         aria-hidden
       />
@@ -93,8 +96,8 @@ export function AutomationCard({
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
             <h2 className="truncate text-body-medium text-text-primary">{schedule.name}</h2>
-            <Chip variant="caption" color={schedule.enabled ? "lime" : "neutral"} className="shrink-0">
-              {schedule.enabled ? "Active" : "Paused"}
+            <Chip variant="caption" color={live ? "lime" : "neutral"} className="shrink-0">
+              {status}
             </Chip>
           </div>
           <p className="mt-0.5 line-clamp-1 text-caption-1-regular text-text-secondary">
@@ -145,7 +148,7 @@ export function AutomationCard({
             isSelected={schedule.enabled}
             isDisabled={mutating}
             onChange={(enabled) => onToggle(schedule.id, enabled)}
-            aria-label={`${schedule.name} ${schedule.enabled ? "active" : "paused"}`}
+            aria-label={`${schedule.name} ${status.toLowerCase()}`}
           />
           <Dropdown isOpen={menuOpen} onOpenChange={setMenuOpen}>
             <DropdownTrigger

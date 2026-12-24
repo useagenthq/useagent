@@ -28,6 +28,8 @@ interface StopInput {
   readonly runId: string;
   /** Cancel the run only while it is still queued (a Remove from the queue). */
   readonly onlyQueued?: boolean;
+  /** Stop this run and leave what it delegated at work. */
+  readonly alone?: boolean;
 }
 
 interface RunRow {
@@ -232,7 +234,7 @@ export async function stopRun(input: StopInput): Promise<StopOutcome> {
       console.warn(`[stop] ${input.runId}: delegation still changing after ${MAX_PASSES} passes; a later Stop picks up the rest`);
       break;
     }
-    const fresh = (await liveDelegatedRuns(input.orgId, root)).filter((run) => !handled.has(run.id));
+    const fresh = input.alone ? [] : (await liveDelegatedRuns(input.orgId, root)).filter((run) => !handled.has(run.id));
     if (fresh.length === 0 && owedSignals.size === 0) break;
     const blocked = new Set<string>();
     let progressed = false;

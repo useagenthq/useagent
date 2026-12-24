@@ -9,13 +9,15 @@ import { awaitWithSignal } from "../util/abortable-operation";
 export interface Membership { readonly orgId: string; readonly userId: string }
 
 const held = new Map<string, Set<() => void>>();
-const keyOf = (orgId: string, userId: string): string => JSON.stringify([orgId, userId]);
+
+/** One name for one person in one workspace. */
+export const membershipKey = ({ orgId, userId }: Membership): string => JSON.stringify([orgId, userId]);
 
 /** Hold a connection of a member's: `close` ends it when their membership does. The answer lets go of one that
  *  ended by itself, and is safe to call twice. A connection of nobody's has no membership to lose. */
 export function holdConnection(orgId: string, userId: string | null, close: () => void): () => void {
   if (!userId) return () => {};
-  const key = keyOf(orgId, userId);
+  const key = membershipKey({ orgId, userId });
   const set = held.get(key) ?? new Set();
   held.set(key, set.add(close));
   return () => {
@@ -33,8 +35,8 @@ export function connectedMemberships(): Membership[] {
 }
 
 /** Close everything the person holds open in this workspace; what they hold in another stays. */
-export function closeConnections({ orgId, userId }: Membership): void {
-  const key = keyOf(orgId, userId);
+export function closeConnections(membership: Membership): void {
+  const key = membershipKey(membership);
   const closing = held.get(key) ?? [];
   held.delete(key);
   for (const close of closing) {

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AutomationCard } from "./automation-card";
-import { lastRunAt, type ScheduleRecord } from "./schedules-data";
+import { lastRunAt, runsOnCadence, type ScheduleRecord } from "./schedules-data";
 
 function schedule(overrides: Partial<ScheduleRecord> = {}): ScheduleRecord {
   return {
@@ -51,11 +51,19 @@ const render = (record: ScheduleRecord) =>
     />,
   );
 
-test("one whose owner has left the workspace says why it does not run, and is not shown as paused", () => {
-  const reason = "Its owner is no longer a member of this workspace, so it does not run.";
-  expect(render(schedule({ last_result: reason }))).toContain(reason);
-  expect(render(schedule({ last_result: reason }))).toContain("Active");
-  expect(render(schedule({ last_result: null }))).not.toContain("no longer a member");
+test("one whose owner has left the workspace says why it does not run, is not running and counts with the paused ones", () => {
+  const blocked = schedule({ last_result: "Its owner is no longer a member of this workspace, so it does not run." });
+  const states = [schedule(), blocked, schedule({ enabled: false }), schedule({ last_result: null })];
+  expect(states.map(runsOnCadence)).toEqual([true, false, false, true]);
+  const page = render(blocked);
+  expect(page).toContain(blocked.last_result!);
+  expect(page).toContain(">Not running<");
+  expect(page).toContain('aria-label="Nightly digest not running"');
+  expect(page).not.toContain("bg-green-500");
+  expect(render(schedule())).toContain(">Active<");
+  expect(render(schedule())).toContain('aria-label="Nightly digest active"');
+  expect(render(schedule({ enabled: false }))).toContain(">Paused<");
+  expect(render(schedule())).not.toContain("no longer a member");
 });
 
 test("a manual Run now counts as the last run even when the cron guard was never stamped", () => {

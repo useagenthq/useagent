@@ -8,7 +8,7 @@ import { stopRun } from "../runs/stop";
 import { turnEndRecorded } from "../runs/turn-liveness";
 import { errorMessage } from "../util/error-message";
 import { liveActorRunIds } from "../worker";
-import { closeConnections, connectedMemberships, type Membership } from "./live-connections";
+import { closeConnections, connectedMemberships, membershipKey, type Membership } from "./live-connections";
 
 // What someone who left a workspace, or was removed from it, still has at work
 // there: open connections, their own computers, turns. That they are served
@@ -31,11 +31,12 @@ const formerMembersTurn = and(
 async function formerMembersConnected(): Promise<Membership[]> {
   const connected = connectedMemberships();
   if (connected.length === 0) return [];
-  const current = await db
+  const rows = await db
     .select({ orgId: member.organizationId, userId: member.userId })
     .from(member)
     .where(inArray(member.userId, connected.map(({ userId }) => userId)));
-  return connected.filter(({ orgId, userId }) => !current.some((row) => row.orgId === orgId && row.userId === userId));
+  const current = new Set(rows.map(membershipKey));
+  return connected.filter((membership) => !current.has(membershipKey(membership)));
 }
 
 async function closeFormerMembersConnections(orgId: string): Promise<void> {
@@ -46,7 +47,8 @@ async function revokeFormerMembersComputers(orgId: string): Promise<void> {
   for (const id of await revokeFormerMembersRunners(orgId)) runnerRegistry.forget(id);
 }
 
-/** Stops each turn as its member would have (runs/stop.ts): with what it delegated, keeping what it has written. */
+/** Stops each of their turns by itself, keeping what it has written. What their turns delegated runs as them and is
+ *  among these; a teammate's own reply in a delegated thread is not, and goes on. */
 async function stopFormerMembersTurns(orgId: string): Promise<void> {
   const turns = await db
     .select({ id: runs.id })
@@ -57,7 +59,7 @@ async function stopFormerMembersTurns(orgId: string): Promise<void> {
   const waiting = turns.values();
   await Promise.all(Array.from({ length: STOPS_AT_ONCE }, async () => {
     for (const { id } of waiting) {
-      await stopRun({ orgId, actorId: MEMBERSHIP_ENDED_ACTOR, runId: id }).catch((error: unknown) =>
+      await stopRun({ orgId, actorId: MEMBERSHIP_ENDED_ACTOR, runId: id, alone: true }).catch((error: unknown) =>
         console.error(`[membership] run ${id} of a former member was not stopped:`, errorMessage(error)));
     }
   }));
@@ -79,18 +81,19 @@ let sweeping = false;
 
 /** The same for a membership that ended without it: the process died in between, or the row was deleted by hand.
  *  Called from the fleet's loop, which does not wait for it. It asks the database nothing while nobody is connected
- *  and no turn is at work. */
-export async function sweepFormerMembers(): Promise<void> {
+ *  and no turn is at work, except once `atStart`: a turn that was queued when the process died is at work nowhere. */
+export async function sweepFormerMembers({ atStart = false } = {}): Promise<void> {
   if (sweeping) return;
   sweeping = true;
   try {
     const orgs = new Set((await formerMembersConnected()).map(({ orgId }) => orgId));
     const live = liveActorRunIds();
-    if (live.length > 0) {
-      const rows = await db.selectDistinct({ orgId: runs.orgId }).from(runs).where(and(inArray(runs.id, live), formerMembersTurn));
+    if (atStart || live.length > 0) {
+      const rows = await db.selectDistinct({ orgId: runs.orgId }).from(runs).where(and(atStart ? undefined : inArray(runs.id, live), formerMembersTurn));
       for (const { orgId } of rows) if (orgId) orgs.add(orgId);
     }
-    await Promise.all([...orgs].map(endFormerMembersWork));
+    // One after the other: each may hold as many database connections as it stops turns at once.
+    for (const orgId of orgs) await endFormerMembersWork(orgId);
   } catch (error) {
     console.error("[membership] looking for former members failed:", errorMessage(error));
   } finally {

@@ -6,10 +6,11 @@ import { runs, schedules } from "../src/db/schema";
 import { acceptFleetBatch } from "../src/fleet/batch-service";
 import { acceptProductChildBatch } from "../src/runs/child-thread-batch-service";
 import { defaultModelForEngine } from "../src/runs/model-policy";
-import type { ApiSchedule } from "../src/schedules/repo";
+import { executeAutomationToolLocal } from "../src/knowledge/gateway/automation-tools";
+import { listEnabledSchedules, type ApiSchedule } from "../src/schedules/repo";
 import { tick } from "../src/schedules/scheduler";
 import { ENDINGS, membershipGone, people, type Turn } from "./former-member";
-import { json, uid } from "./helpers";
+import { json, uid, userIdOf } from "./helpers";
 import { ensureMember } from "./members";
 
 // Nothing new starts for a person who is no longer in the workspace, whoever
@@ -88,21 +89,32 @@ describe("a person who is no longer in the workspace", () => {
       routines: (await json<{ routines: { enabled: boolean; nextDueAt: string | null; lastResult: string | null }[] }>(`/api/bots/${bot.body.bot.id}/routines`, { cookies: owner.cookies })).body.routines
         .map(({ enabled, nextDueAt, lastResult }) => ({ enabled, due: nextDueAt !== null, last_result: lastResult })),
     });
+    const due = async () => (await listEnabledSchedules()).filter(({ orgId }) => orgId === here.orgId).length;
+    /** What an agent of a teammate's reads. */
+    const claims = { orgId: here.orgId, userId: await userIdOf(owner), threadId: here.id, runId: here.id };
+    const read = async (tool: string, args = {}) => (await executeAutomationToolLocal(claims, tool, args)).content.map(({ text }) => text).join();
     const both = (state: { due: boolean; last_result: string | null }) => ({
       automations: [{ enabled: true, ...state }, { enabled: true, ...state }], routines: [{ enabled: true, ...state }],
     });
     await tick(new Date("2031-03-04T09:00:20Z"));
     expect(await fired()).toEqual([userId, userId]);
     const before = await seen();
+    expect(await due()).toBe(2);
 
     expect((await ENDINGS.removed(all)).status).toBe(200);
     await tick(new Date("2031-03-05T09:00:20Z"));
     expect(await fired()).toEqual([userId, userId]);
     expect(before).toEqual(both({ due: true, last_result: null }));
-    expect(await seen()).toEqual(both({ due: false, last_result: "Its owner is no longer a member of this workspace, so it does not run." }));
+    const why = "Its owner is no longer a member of this workspace, so it does not run.";
+    expect(await seen()).toEqual(both({ due: false, last_result: why }));
+    expect(await due()).toBe(0);
+    expect((await read("automation_list")).split("\n").map((line) => line.endsWith(` Digest. ${why}`))).toEqual([true, true]);
+    expect(await read("automation_get", { id: created.body.id })).toBe(`Automation Digest (${created.body.id}). ${why}`);
 
     await ensureMember(here.orgId, userId);
     expect(await seen()).toEqual(both({ due: true, last_result: null }));
+    expect(await due()).toBe(2);
+    expect(await read("automation_get", { id: created.body.id })).toBe(`Automation Digest (${created.body.id}).`);
     await tick(new Date("2031-03-06T09:00:20Z"));
     expect(await fired()).toEqual([userId, userId, userId, userId]);
     expect(await db.select({ id: schedules.id }).from(schedules).where(and(eq(schedules.orgId, here.orgId), eq(schedules.enabled, true)))).toHaveLength(2);

@@ -15,6 +15,7 @@ import {
 } from "./fleet/reconciler";
 import { pumpThread, signalCancel } from "./worker";
 import { runnerRegistry } from "./runners/registry";
+import { sweepFormerMembers } from "./security/membership-ended";
 import { startScheduler } from "./schedules/scheduler";
 import { startCaptureDelivery } from "./memory/capture-outbox";
 import { resetStuckLearning, startLearningOutbox } from "./learning/learning-outbox";
@@ -174,6 +175,10 @@ if (
       `${recovery.parked} parked for re-probe`,
   );
 }
+
+// Turns of people who left while no process was here: a queued one would hold its place in the queue until
+// its turn came. After the recovery above, which takes every dispatched turn for one of the last process's.
+void sweepFormerMembers({ atStart: true });
 
 // Canonicalization-outbox boot recovery: a crash mid-translate strands a
 // `translating` row. Reset it to `pending` so the worker retries — SAFE because

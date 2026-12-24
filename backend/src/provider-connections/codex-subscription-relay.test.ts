@@ -47,6 +47,7 @@ import {
   type CodexSubscriptionRelayBinding,
 } from "./codex-subscription-relay";
 import { DEV_ORG_ID } from "../dev-org";
+import { endFormerMembersWork } from "../security/membership-ended";
 import { SANDBOX_NAME_PREFIX } from "../sandboxes/sandbox-names";
 
 // The per-run app-server runs on the backend host: every default-on feature
@@ -347,6 +348,34 @@ describe("Codex subscription run relay", () => {
     socket.send(JSON.stringify({ id: 2, method: "config/mcpServer/reload" }));
     expect(await ended).toEqual({ code: 1008, reason: "relay frame rejected" });
     expect(child.received).toEqual([]);
+  });
+
+  test("a member's open connection ends with their membership, and its app-server with it", async () => {
+    const scope = { orgId: `org-${crypto.randomUUID()}`, userId: `user-${crypto.randomUUID()}` };
+    await ensureMember(scope.orgId, scope.userId);
+    const server = startRelayServer();
+    const child = fakeAppServer();
+    setCodexSubscriptionRelayDependenciesForTest({ selectRuntime: async () => runtime(), spawnAppServer: () => child.process });
+    const capability = issueCodexSubscriptionRelayCapability({
+      binding: { ...binding(), ...scope },
+      runtime: runtime(),
+      execServerUrl: "ws://127.0.0.1:43111/opaque-exec-grant",
+      codeModeHostUrl: "http://127.0.0.1:43112",
+      publicOrigin: `http://127.0.0.1:${server.port}`,
+    });
+    const socket = await opened(capability.url);
+    sockets.push(socket);
+    await initializeRelay(socket, child, 1);
+    const ended = socketClosed(socket);
+
+    await endFormerMembersWork(scope.orgId);
+    expect(child.wasKilled()).toBe(false);
+
+    // Nothing is said on it any more: no frame is there to be refused.
+    await db.delete(member).where(eq(member.organizationId, scope.orgId));
+    await endFormerMembersWork(scope.orgId);
+    expect(child.wasKilled()).toBe(true);
+    expect((await ended).reason).toBe("relay session closed");
   });
 
   test("a burst of app-server output while its frames wait is delivered whole, never ending the turn", async () => {

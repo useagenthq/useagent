@@ -230,7 +230,7 @@ async function getAutomation(
   if (!id) return errorResult("automation_get requires an automation id.");
   const schedule = await getScheduleForOrg(claims.orgId, id);
   if (!schedule) return automationNotFound();
-  return textResult(`Automation ${schedule.name} (${schedule.id}).`, {
+  return textResult(`Automation ${schedule.name} (${schedule.id}). ${lastResult(schedule) ?? ""}`.trimEnd(), {
     automation: automationSummary(schedule),
   });
 }
@@ -317,7 +317,7 @@ export async function executeAutomationToolLocal(
     return textResult(
       automations.length === 0
         ? "No scheduled automations exist in this organization."
-        : automations.map((item) => `${item.id} ${item.enabled ? "enabled" : "disabled"} ${item.cron} ${item.name}`).join("\n"),
+        : automations.map((item) => `${item.id} ${item.enabled ? "enabled" : "disabled"} ${item.cron} ${item.name}${item.last_result ? `. ${item.last_result}` : ""}`).join("\n"),
       { automations: automations.map(automationSummary) },
     );
   }

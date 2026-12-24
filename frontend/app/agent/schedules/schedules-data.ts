@@ -77,6 +77,11 @@ export interface ScheduleRecord {
   updated_at: string;
 }
 
+/** Switched on, with nothing in its way: only these run on their cadence. */
+export function runsOnCadence(schedule: Pick<ScheduleRecord, "enabled" | "last_result">): boolean {
+  return schedule.enabled && !schedule.last_result;
+}
+
 /** The moment an automation last ran, whichever trigger fired it. */
 export function lastRunAt(schedule: Pick<ScheduleRecord, "last_run_at" | "last_fired_at">): string | null {
   return schedule.last_run_at ?? schedule.last_fired_at;

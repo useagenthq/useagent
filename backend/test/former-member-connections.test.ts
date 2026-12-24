@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { and, eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { composeLocalSandboxId, Mux, PROTOCOL_VERSION } from "@useagent/runner-protocol";
@@ -16,7 +16,7 @@ import { createPortProxyRoutes, type PortProxyDeps } from "../src/runs/port-prox
 import { previewViewPrefix } from "../src/runs/preview-capability";
 import type { SandboxHandle } from "../src/sandboxes/provider";
 import * as connections from "../src/security/live-connections";
-import { sweepFormerMembers } from "../src/security/membership-ended";
+import * as ending from "../src/security/membership-ended";
 import * as worker from "../src/worker";
 import { afterStop, ENDINGS, membershipGone, people, runningTurn, statusesOf } from "./former-member";
 import { CookieJar, fetchApi, json, uid, userIdOf } from "./helpers";
@@ -32,11 +32,20 @@ const bytes = (text: string) => new TextEncoder().encode(text);
 
 /** The app on a real port, for the sockets. */
 const app = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: server.fetch, websocket: server.websocket });
+/** What the model's provider saw of the one request made to it. */
+let model: "not asked" | "asked" | "left" = "not asked";
+/** A model that says nothing but that it is still at work. */
+const quietModel = () => new Response(new ReadableStream<Uint8Array>({
+  start() { model = "asked"; },
+  async pull(controller) { await Bun.sleep(20); controller.enqueue(bytes(": still at work\n\n")); },
+  cancel() { model = "left"; },
+}), { headers: { "content-type": "text/event-stream" } });
 /** What the sandbox serves: a page that never finishes loading, and the desktop's socket. */
 const box = Bun.serve({
   hostname: "127.0.0.1", port: 0, idleTimeout: 0,
   fetch(request, listening) {
     if (listening.upgrade(request)) return undefined;
+    if (new URL(request.url).pathname === "/model/chat/completions") return quietModel();
     return new Response(new ReadableStream<Uint8Array>({ start: (controller) => controller.enqueue(bytes("first")) }));
   },
   websocket: { open: (socket) => void socket.send("first frame"), message() {} },
@@ -56,6 +65,9 @@ const readied = spyOn(desktop, "ensureSandboxDesktopView").mockResolvedValue({
   available: true, browserTools: false, home: "/home/box", workdir: "/home/box/work", browserExecutable: null,
 });
 const served: string[] = [];
+/** What a test has opened closes with it. */
+const opened: (() => void)[] = [];
+afterEach(() => { for (const close of opened.splice(0)) close(); });
 beforeAll(() => { Object.assign(process.env, IMAGE); });
 afterAll(() => {
   for (const name of Object.keys(IMAGE)) delete process.env[name];
@@ -74,13 +86,16 @@ async function reading(answer: Promise<Response>): Promise<Ended> {
   const response = await answer;
   expect(response.status).toBe(200);
   let ended = false;
-  void response.body!.pipeTo(new WritableStream()).catch(() => {}).finally(() => { ended = true; });
+  const leaving = new AbortController();
+  opened.push(() => leaving.abort());
+  void response.body!.pipeTo(new WritableStream(), { signal: leaving.signal }).catch(() => {}).finally(() => { ended = true; });
   return () => ended;
 }
 
 /** A socket that said `ready`. */
 async function socket(path: string, headers: Record<string, string>, ready: string): Promise<Ended> {
   const ws = new WebSocket(`${app.url.origin.replace("http", "ws")}${path}`, { headers });
+  opened.push(() => ws.close());
   let ended = false;
   const { promise, resolve, reject } = Promise.withResolvers<void>();
   ws.onmessage = ({ data }) => { if (String(data).includes(ready)) resolve(); };
@@ -96,6 +111,7 @@ async function computer(cookies: string) {
   });
   expect(status).toBe(201);
   const ws = new WebSocket(`${app.url.origin.replace("http", "ws")}/api/internal/runners/link`, { headers: { authorization: `Bearer ${body.token}` } });
+  opened.push(() => ws.close());
   ws.binaryType = "arraybuffer";
   let ended = false;
   const { promise, resolve, reject } = Promise.withResolvers<void>();
@@ -174,40 +190,49 @@ const machineStatus = async (id: string) => (await db.select({ status: runners.s
 
 describe("what a person holds in a workspace", () => {
   for (const [how, end] of Object.entries(ENDINGS)) {
-    test(`${how}: every connection closes, every turn stops and their computer no longer serves it; teammates and their other workspace notice nothing`, async () => {
+    test(`${how}: every connection closes, every turn of theirs stops and their computer no longer serves it; teammates and their other workspace notice nothing`, async () => {
       const all = await atWork(`former-open-${how}`);
       const { owner, here, elsewhere, userId, mates, onMates, machines, awayMachine, theirs, others, abroad } = all;
       const servers = await runningTurn(here.orgId, null);
       const queued = await runningTurn(here.orgId, userId, { status: "queued" });
-      // Their turn handed a part to a thread that runs as a teammate.
-      const delegated = await runningTurn(here.orgId, await userIdOf(owner));
+      // Their turn handed two parts to threads of their own, and a teammate has replied in both.
+      const part = await runningTurn(here.orgId, userId);
+      const donePart = await runningTurn(here.orgId, userId, { status: "completed" });
       const family = { orgId: here.orgId, familyThreadId: here.id, title: "A part", sourceRunId: here.id };
       await db.insert(threadRelationships).values([
         { ...family, threadId: here.id, kind: "root" },
-        { ...family, threadId: delegated, parentThreadId: here.id, kind: "delegated" },
+        { ...family, threadId: part, parentThreadId: here.id, kind: "delegated" },
+        { ...family, threadId: donePart, parentThreadId: here.id, kind: "delegated" },
       ]);
+      const ownerId = await userIdOf(owner);
+      const queuedReply = await runningTurn(here.orgId, ownerId, { threadId: part, parentRunId: part, status: "queued" });
+      const reply = await runningTurn(here.orgId, ownerId, { threadId: donePart, parentRunId: donePart });
 
       const shellsBefore = shellsEnded;
+      const cleanUp = spyOn(ending, "endFormerMembersWork");
       expect((await end(all)).status).toBe(200);
+      // The answer did not wait for it; what must go on is only proven once it is over.
+      await cleanUp.mock.results[0]!.value;
+      cleanUp.mockRestore();
       const open = await stillOpen(theirs, 8_000);
       expect(shellsEnded - shellsBefore).toBe(1);
-      const stopped = { turn: here.id, "turn on a teammate's computer": onMates, queued, delegated };
-      const untouched = { mates, servers, elsewhere: elsewhere.id };
+      const stopped = { turn: here.id, "turn on a teammate's computer": onMates, queued, part };
+      const untouched = { mates, servers, elsewhere: elsewhere.id, reply, queuedReply };
       expect({
         open,
-        stopped: await afterStop(stopped),
+        stopped: await statusesOf(stopped),
         computer: await machineStatus(machines.theirs.id),
         "computer's key": (await runnerForToken(machines.theirs.token)) !== null,
       }).toEqual({
         open: [],
-        stopped: { turn: "failed", "turn on a teammate's computer": "failed", queued: "failed", delegated: "failed" },
+        stopped: { turn: "failed", "turn on a teammate's computer": "failed", queued: "failed", part: "failed" },
         computer: "revoked",
         "computer's key": false,
       });
       const [cancel] = await db.select({ actorId: commands.actorId }).from(commands).where(and(eq(commands.runId, here.id), eq(commands.kind, "run.cancel")));
       expect(cancel?.actorId).toBe("system:membership-ended");
 
-      expect(await statusesOf(untouched)).toEqual({ mates: "running", servers: "running", elsewhere: "running" });
+      expect(await statusesOf(untouched)).toEqual({ mates: "running", servers: "running", elsewhere: "running", reply: "running", queuedReply: "queued" });
       expect(await stillOpen(others, 0)).toEqual(Object.keys(others));
       expect(await stillOpen(abroad, 0)).toEqual(Object.keys(abroad));
       expect(await machineStatus(awayMachine.id)).toBe("online");
@@ -268,6 +293,20 @@ describe("what a person holds in a workspace", () => {
     expect(sent).toEqual([]);
   });
 
+  test("an answer in the chat ends for the model too, though it has not said a word yet", async () => {
+    const all = await people("former-chat");
+    Object.assign(process.env, { OPENROUTER_API_KEY: "test-key", OPENROUTER_BASE_URL: `${box.url.origin}/model` });
+    try {
+      const stream = await reading(fetchApi("/api/chat", { method: "POST", cookies: all.person.cookies, body: { messages: [{ role: "user", content: "hello" }] } }));
+      while (model === "not asked") await Bun.sleep(5);
+      expect((await ENDINGS.removed(all)).status).toBe(200);
+      expect(await stillOpen({ stream, "request to the model": () => model === "left" }, 8_000)).toEqual([]);
+    } finally {
+      delete process.env.OPENROUTER_API_KEY;
+      delete process.env.OPENROUTER_BASE_URL;
+    }
+  }, 20_000);
+
   test("nobody waits for the clean-up: a turn whose stop is held up does not hold up the removal", async () => {
     const all = await people("former-slow");
     const held = Promise.withResolvers<void>();
@@ -302,11 +341,37 @@ describe("what a person holds in a workspace", () => {
     expect(await statusesOf({ mates, elsewhere: elsewhere.id })).toEqual({ mates: "running", elsewhere: "running" });
   }, 60_000);
 
+  test("a turn at work of somebody who has nothing open: the next pass stops it too", async () => {
+    const all = await people("former-unconnected");
+    const mates = await runningTurn(all.here.orgId, await userIdOf(all.owner));
+    await membershipGone(all);
+    const live = spyOn(worker, "liveActorRunIds").mockReturnValue([all.here.id, all.elsewhere.id, mates]);
+    try {
+      await ending.sweepFormerMembers();
+    } finally {
+      live.mockRestore();
+    }
+    expect(await statusesOf({ turn: all.here.id, mates, elsewhere: all.elsewhere.id })).toEqual({ turn: "failed", mates: "running", elsewhere: "running" });
+  });
+
+  test("a turn that was queued when the process died is at work nowhere: the look at start-up ends it", async () => {
+    const all = await people("former-start");
+    const { here, elsewhere, owner, userId } = all;
+    const queued = await runningTurn(here.orgId, userId, { status: "queued" });
+    const mates = await runningTurn(here.orgId, await userIdOf(owner), { status: "queued" });
+    await membershipGone(all);
+    await ending.sweepFormerMembers();
+    expect(await statusesOf({ queued })).toEqual({ queued: "queued" });
+    await ending.sweepFormerMembers({ atStart: true });
+    expect(await statusesOf({ turn: here.id, queued, mates, elsewhere: elsewhere.id }))
+      .toEqual({ turn: "failed", queued: "failed", mates: "queued", elsewhere: "running" });
+  }, 60_000);
+
   test("the pass asks the database nothing while nobody is connected and no turn is at work", async () => {
     const quiet = [spyOn(connections, "connectedMemberships").mockReturnValue([]), spyOn(worker, "liveActorRunIds").mockReturnValue([])];
     const asked = [spyOn(db, "select"), spyOn(db, "selectDistinct")];
     try {
-      await sweepFormerMembers();
+      await ending.sweepFormerMembers();
       expect(asked.map((spy) => spy.mock.calls.length)).toEqual([0, 0]);
     } finally {
       for (const spy of [...quiet, ...asked]) spy.mockRestore();
