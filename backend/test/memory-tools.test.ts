@@ -7,6 +7,7 @@ import { enqueueCapture } from "../src/memory/capture-outbox";
 import { parseEnvelope } from "../src/memory/explicit-memory";
 import type { ToolTokenClaims } from "../src/knowledge/gateway/token";
 import { uid } from "./helpers";
+import { ensureMember } from "./members";
 
 // Gateway MEMORY tools (new_mem_prompt.md 5-7): identity/scope resolved SERVER-side
 // from the run, synchronous Tencent L0 write returns a real receipt, recall reads
@@ -80,6 +81,7 @@ async function insertRun(input: {
   origin?: string | null;
 }): Promise<{ id: string; threadId: string }> {
   const id = uid("run");
+  if (input.orgId && input.userId) await ensureMember(input.orgId, input.userId);
   await db.insert(runs).values({
     id,
     prompt: "hi",

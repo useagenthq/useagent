@@ -79,7 +79,7 @@ function responseFor(replay: RunEventReplay): {
 } {
   const controller = new AbortController();
   const response = sseResponse(
-    { signal: controller.signal, heartbeatMs: 60_000 },
+    { signal: controller.signal, member: { orgId: "org-1", userId: null }, heartbeatMs: 60_000 },
     (stream) => startRunEventStream(stream, "run-1", -1, replay),
   );
   return { controller, response };

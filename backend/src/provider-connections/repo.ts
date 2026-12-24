@@ -1,4 +1,4 @@
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, sql, type SQL, type SQLWrapper } from "drizzle-orm";
 import { db, type Executor } from "../db/client";
 import { withOrgLock } from "../org-lock";
 import {
@@ -12,6 +12,45 @@ import {
 } from "../db/schema";
 
 export type ProviderConnectionRecord = typeof providerConnections.$inferSelect;
+
+/** What someone who is no longer in a workspace is told, wherever they still ask for something of it. */
+export const NOT_A_MEMBER = { error: "not_a_member", message: "You are no longer a member of this workspace." } as const;
+
+/** SQL: the person is in the organization now. Every membership rule outside a web request is this one. */
+export const orgMembership = (orgId: SQLWrapper, userId: SQLWrapper): SQL =>
+  sql`exists (select 1 from ${member} where ${member.organizationId} = ${orgId} and ${member.userId} = ${userId})`;
+
+/** SQL: there is a person, and they are not in the organization. Never true of work without a person,
+ *  which has no membership to lose. */
+export const notInOrg = (orgId: SQLWrapper, userId: SQLWrapper): SQL =>
+  sql`(${userId} is not null and not ${orgMembership(orgId, userId)})`;
+
+/** Whether the person is in the organization now. */
+export async function isOrgMember(orgId: string, userId: string, exec: Executor = db): Promise<boolean> {
+  const [row] = await exec
+    .select({ userId: member.userId })
+    .from(member)
+    .where(and(eq(member.organizationId, orgId), eq(member.userId, userId)))
+    .limit(1);
+  return row !== undefined;
+}
+
+/** New work refused: the person it would run for is not in the workspace. */
+export class NotAMemberError extends Error {
+  readonly code = NOT_A_MEMBER.error;
+  /** The refusal every ingress answers with. */
+  readonly body = NOT_A_MEMBER;
+
+  constructor() {
+    super(NOT_A_MEMBER.message);
+    this.name = "NotAMemberError";
+  }
+}
+
+/** Refuse new work for someone who is not in the organization. Work without a person has no membership to lose. */
+export async function assertOrgMember(orgId: string, userId: string | null, exec: Executor = db): Promise<void> {
+  if (userId !== null && !(await isOrgMember(orgId, userId, exec))) throw new NotAMemberError();
+}
 
 /** Whether the person is an owner or admin of the organization (exact roles). */
 export async function isOrgAdmin(orgId: string, userId: string, exec: Executor = db): Promise<boolean> {

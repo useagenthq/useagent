@@ -454,8 +454,9 @@ registerProviderSessionRoutes(runsRoutes);
 // a write fails. Speed comes from delta publishing + immediate enqueue.
 runsRoutes.get("/:id/events", async (c) => {
   const id = c.req.param("id");
+  const member = { orgId: c.get("orgId"), userId: c.get("userId") };
   // Authorize by org first — a cross-org (or missing) id is a 404, never a stream.
-  if (!(await getCustomerRunForOrg(c.get("orgId"), id))) {
+  if (!(await getCustomerRunForOrg(member.orgId, id))) {
     return c.json({ error: "run not found" }, 404);
   }
 
@@ -467,7 +468,7 @@ runsRoutes.get("/:id/events", async (c) => {
     ? Number(cursorRaw)
     : -1;
 
-  return sseResponse({ signal: c.req.raw.signal }, (stream) => startRunEventStream(stream, id, cursorSeq));
+  return sseResponse({ signal: c.req.raw.signal, member }, (stream) => startRunEventStream(stream, id, cursorSeq));
 });
 
 // ADDITIVE thread SSE stream (final_fix.md): ONE realtime subscription for a whole
@@ -510,7 +511,7 @@ runsRoutes.get("/:rootRunId/thread-events", async (c) => {
     | { type: "canonical"; event: DeliveredCanonicalEvent }
     | { type: "canonical-complete"; complete: CanonicalizationComplete };
 
-  return sseResponse({ signal: c.req.raw.signal }, (stream) => {
+  return sseResponse({ signal: c.req.raw.signal, member: { orgId, userId: c.get("userId") } }, (stream) => {
     const queue: ThreadOut[] = [];
     let wake: (() => void) | null = null;
     let overflowed = false;

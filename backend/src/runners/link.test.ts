@@ -5,9 +5,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { Hono } from "hono";
 import { websocket } from "hono/bun";
-import { type HelloFrame, Mux, type MuxHandlers, PROTOCOL_VERSION, readAllFromStream } from "@useagent/runner-protocol";
+import { CLOSE_NOT_CONFIGURED, type HelloFrame, Mux, type MuxHandlers, PROTOCOL_VERSION, readAllFromStream } from "@useagent/runner-protocol";
 import { localPlugin, localProviderConfig } from "@useagent/sandbox-local";
 import type { AppEnv } from "../http";
+import { closeConnections } from "../security/live-connections";
 import { CLOSE_RUNNER_TOO_OLD, CLOSE_TOKEN_REJECTED, createRunnerLinkRoutes, imageForRunner, welcomeFor } from "./link";
 import { OFFLINE_AFTER_MS, type RunnerPersistence, RunnerRegistry, CLOSE_LINK_DROPPED } from "./registry";
 import { type RunnerRow, hashRunnerToken } from "./store";
@@ -50,6 +51,7 @@ function plane(options: {
   /** What the store answers for hello and heartbeat: false means revoked. */
   alive?: () => boolean;
   runnerForToken?: (token: string) => Promise<RunnerRow | null>;
+  isOrgMember?: () => Promise<boolean>;
   helloTimeoutMs?: number;
 } = {}) {
   const persisted: string[] = [];
@@ -74,6 +76,7 @@ function plane(options: {
   const routes = createRunnerLinkRoutes({
     registry,
     runnerForToken: options.runnerForToken ?? (async (token) => (token === TOKEN ? row() : null)),
+    isOrgMember: options.isOrgMember ?? (async () => true),
     config: () => ({ enabled: options.enabled ?? true, minProtocol: options.minProtocol ?? 1, image: options.image === undefined ? IMAGE : options.image }),
     release: () => "run-events-v1:abc",
     helloTimeoutMs: options.helloTimeoutMs,
@@ -115,6 +118,14 @@ async function connect(url: string, token: string, handlers: MuxHandlers = {}) {
     void closed.then(() => resolve());
   });
   return { socket, mux, closed };
+}
+
+/** What a machine's hello is answered with: a welcome, or the close of its link. */
+async function helloTo(url: string) {
+  const { promise: welcomed, resolve } = Promise.withResolvers<"welcome">();
+  const { mux, closed } = await connect(url, TOKEN, { onWelcome: () => resolve("welcome") });
+  mux.send(hello());
+  return Promise.race([welcomed, closed]);
 }
 
 async function until(check: () => boolean, ms = 3000): Promise<void> {
@@ -252,6 +263,28 @@ describe("runner link", () => {
     b.mux.send({ t: "heartbeat", capacity: { cpu: 1, memoryMb: 1024, sandboxes: 0 }, logins: [], imageDigest: null });
     expect((await b.closed).code).toBe(CLOSE_TOKEN_REJECTED);
     expect(second.registry.runner("rn_a")).toBeNull();
+  });
+
+  test("a machine whose owner is not in the workspace now is asked to try again, and is let in once they are", async () => {
+    let inWorkspace = false;
+    const { registry, persisted, url } = plane({ isOrgMember: async () => inWorkspace });
+    expect(await helloTo(url)).toEqual({ code: CLOSE_NOT_CONFIGURED, reason: "the runner's owner is not in the workspace" });
+    expect([persisted, registry.directory.get("rn_a")?.online]).toEqual([[], false]);
+    inWorkspace = true;
+    expect(await helloTo(url)).toBe("welcome");
+  });
+
+  test("an owner who leaves while their membership is being asked for is not let in", async () => {
+    const asked = Promise.withResolvers<void>();
+    const answer = Promise.withResolvers<boolean>();
+    const { registry, persisted, url } = plane({ isOrgMember: () => { asked.resolve(); return answer.promise; } });
+    const answered = helloTo(url);
+    await asked.promise;
+    // They were a member when the database was asked, and everything they held was closed before it answered.
+    closeConnections({ orgId: "org-a", userId: "user-1" });
+    answer.resolve(true);
+    expect(await answered).toMatchObject({ code: CLOSE_NOT_CONFIGURED });
+    expect([persisted, registry.directory.get("rn_a")?.online]).toEqual([[], false]);
   });
 
   test("a silent link is dropped, and a failing token lookup rejects instead of crashing", async () => {

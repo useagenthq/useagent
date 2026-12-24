@@ -1,4 +1,4 @@
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, getTableColumns, not, sql } from "drizzle-orm";
 import { db, type Executor } from "../db/client";
 import { encodeListCursor, type ListCursor } from "../db/list-cursor";
 import {
@@ -9,6 +9,7 @@ import {
   type EngineId,
   type ScheduleTrigger,
 } from "../db/schema";
+import { notInOrg } from "../provider-connections/repo";
 import { nextOccurrence } from "./cron";
 
 // ---------------------------------------------------------------------------
@@ -16,6 +17,16 @@ import { nextOccurrence } from "./cron";
 // ---------------------------------------------------------------------------
 
 export type ScheduleRecord = typeof schedules.$inferSelect;
+
+const ownerGone = notInOrg(schedules.orgId, schedules.userId);
+/** A schedule as it stands: every firing runs as its owner, so once they have left the workspace
+ *  (`ownerGone`) it starts nothing, and stays as it is for the day they are invited again. */
+export const SCHEDULE_STATE = { ...getTableColumns(schedules), ownerGone: ownerGone.mapWith(Boolean) };
+export type ScheduleState = ScheduleRecord & { readonly ownerGone: boolean };
+
+/** Why such a schedule does not run, in the words its card shows. */
+const OWNER_GONE = "Its owner is no longer a member of this workspace, so it does not run.";
+export const lastResult = (s: Pick<ScheduleState, "ownerGone">): string | null => (s.ownerGone ? OWNER_GONE : null);
 
 export interface ApiSchedule {
   id: string;
@@ -47,11 +58,14 @@ export interface ApiSchedule {
   /** The cron loop's last tick for this schedule (its same-minute guard). */
   last_fired_at: string | null;
   /** The next run: the minute the scheduler fires it next (nextRunAt), in the
-   *  schedule's timezone. Null while disabled or when the cron names no date. */
+   *  schedule's timezone. Null while disabled, when the cron names no date, or
+   *  when its owner has left the workspace. */
   next_due_at: string | null;
   /** When it last actually ran, by any trigger (cron or Run now): the newest
    *  firing in the log, falling back to last_fired_at. What a card shows. */
   last_run_at: string | null;
+  /** Why it does not run although nobody paused it, in plain words; null while nothing is in its way. */
+  last_result: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -80,20 +94,21 @@ export function firedThisMinute(s: Pick<ScheduleRecord, "lastFiredAt">, now: Dat
 /**
  * When the scheduler fires `s` next: its first occurrence (cron.ts
  * nextOccurrence) from the start of the minute `now` falls in, or from the next
- * minute once the tick fired it in this one. Null while disabled. The tick fires
+ * minute once the tick fired it in this one. Null while disabled, and once its
+ * owner has left the workspace. The tick fires
  * a schedule in a minute that is an occurrence (cron.ts isOccurrence, the same
  * rule) unless it fired it there already, so the two cannot disagree.
  */
 export function nextRunAt(
-  s: Pick<ScheduleRecord, "cron" | "timezone" | "enabled" | "lastFiredAt">,
+  s: Pick<ScheduleRecord, "cron" | "timezone" | "enabled" | "lastFiredAt"> & Partial<Pick<ScheduleState, "ownerGone">>,
   now: Date,
 ): Date | null {
-  if (!s.enabled) return null;
+  if (!s.enabled || s.ownerGone) return null;
   const minute = Math.floor(now.getTime() / MINUTE_MS) * MINUTE_MS;
   return nextOccurrence(s.cron, s.timezone, new Date(firedThisMinute(s, now) ? minute + MINUTE_MS : minute));
 }
 
-function toSchedule(s: ScheduleRecord, lastRunAt: Date | null = s.lastFiredAt): ApiSchedule {
+function toSchedule(s: ScheduleState, lastRunAt: Date | null = s.lastFiredAt): ApiSchedule {
   return {
     id: s.id,
     org_id: s.orgId,
@@ -122,6 +137,7 @@ function toSchedule(s: ScheduleRecord, lastRunAt: Date | null = s.lastFiredAt): 
     last_fired_at: s.lastFiredAt ? s.lastFiredAt.toISOString() : null,
     next_due_at: nextRunAt(s, new Date())?.toISOString() ?? null,
     last_run_at: (lastRunAt ?? s.lastFiredAt)?.toISOString() ?? null,
+    last_result: lastResult(s),
     created_at: s.createdAt.toISOString(),
     updated_at: s.updatedAt.toISOString(),
   };
@@ -141,7 +157,7 @@ export async function listSchedules(orgId: string): Promise<ApiSchedule[]> {
     select max(f.fired_at) from schedule_firings f where f.schedule_id = schedules.id
   )`.mapWith(scheduleFirings.firedAt);
   const rows = await db
-    .select({ schedule: schedules, lastRunAt })
+    .select({ schedule: SCHEDULE_STATE, lastRunAt })
     .from(schedules)
     .where(eq(schedules.orgId, orgId))
     .orderBy(desc(schedules.createdAt), desc(schedules.id));
@@ -152,9 +168,9 @@ export async function listSchedules(orgId: string): Promise<ApiSchedule[]> {
 export async function getScheduleForOrg(
   orgId: string,
   id: string,
-): Promise<ScheduleRecord | null> {
+): Promise<ScheduleState | null> {
   const [row] = await db
-    .select()
+    .select(SCHEDULE_STATE)
     .from(schedules)
     .where(and(eq(schedules.id, id), eq(schedules.orgId, orgId)))
     .limit(1);
@@ -212,7 +228,7 @@ export async function createSchedule(input: {
       enablementPolicy: input.enablementPolicy,
       // enabled defaults FALSE at the column — never auto-fire on create.
     })
-    .returning();
+    .returning(SCHEDULE_STATE);
   return toSchedule(row!);
 }
 
@@ -250,7 +266,7 @@ export async function updateSchedule(
     .update(schedules)
     .set({ ...patch, updatedAt: new Date() })
     .where(and(eq(schedules.id, id), eq(schedules.orgId, orgId)))
-    .returning();
+    .returning(SCHEDULE_STATE);
   return row ? toSchedule(row) : null;
 }
 
@@ -271,9 +287,10 @@ export async function deleteSchedule(orgId: string, id: string): Promise<boolean
   });
 }
 
-/** Enabled schedules across ALL orgs — the scheduler loop's tick query. */
+/** Enabled schedules across ALL orgs — the scheduler loop's tick query. One whose
+ *  owner has left the workspace is never due: the command door would refuse it. */
 export async function listEnabledSchedules(): Promise<ScheduleRecord[]> {
-  return db.select().from(schedules).where(eq(schedules.enabled, true));
+  return db.select().from(schedules).where(and(eq(schedules.enabled, true), not(ownerGone)));
 }
 
 /** The schedule whose firing created `runId`, or null for a non-automation run.

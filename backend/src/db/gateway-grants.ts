@@ -38,6 +38,9 @@ export const GATEWAY_GRANTS: readonly string[] = [
   // (runs/turn-liveness.ts): the run lookups read whether an end is recorded,
   // never who asked for it or anything else a command holds.
   "GRANT SELECT (run_id, kind) ON commands TO useagent_gateway",
+  // The same lookups serve a turn only while its person is in the workspace
+  // (provider-connections/repo.ts): they read who is in which, never a role.
+  "GRANT SELECT (organization_id, user_id) ON member TO useagent_gateway",
   // A developer's machine as a sandbox: the gateway resolves a run's local sandbox to its
   // machine (id, owner, enrolment, the token hash behind the binding fingerprint) and the
   // organisation's local-execution policy; it never holds a link or a token.

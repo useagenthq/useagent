@@ -10,7 +10,7 @@ import { Hono } from "hono";
 import { websocket } from "hono/bun";
 import type { AppEnv } from "../http";
 import { db } from "../db/client";
-import { artifacts, providerEvents } from "../db/schema";
+import { artifacts, member, providerEvents } from "../db/schema";
 import {
   setTrustedArtifactEventRecorderForTest,
 } from "../artifacts/publish";
@@ -25,7 +25,12 @@ import { recordProviderEventIfAbsent } from "../runs/provider-events";
 import { createRun, getRun } from "../runs/repo";
 import { InMemoryArtifactStorage } from "../../test/in-memory-artifact-storage";
 import "../../test/helpers";
-import type { CodexSubscriptionRuntimeSelection } from "./service";
+import { ensureMember } from "../../test/members";
+import {
+  getCodexSubscriptionRuntimeSelection,
+  storeManagedCodexAppServerProviderConnection,
+  type CodexSubscriptionRuntimeSelection,
+} from "./service";
 import {
   importCodexNativeOutput,
   setCodexNativeOutputImportHookForTest,
@@ -42,6 +47,7 @@ import {
   type CodexSubscriptionRelayBinding,
 } from "./codex-subscription-relay";
 import { DEV_ORG_ID } from "../dev-org";
+import { endFormerMembersWork } from "../security/membership-ended";
 import { SANDBOX_NAME_PREFIX } from "../sandboxes/sandbox-names";
 
 // The per-run app-server runs on the backend host: every default-on feature
@@ -311,6 +317,65 @@ describe("Codex subscription run relay", () => {
       '{"method":"item/started","params":{"id":"one"}}',
       '{"method":"item/completed","params":{"id":"one"}}',
     ]);
+  });
+
+  test("a member's sign-in serves them only while they are in the workspace", async () => {
+    const scope = { orgId: `org-${crypto.randomUUID()}`, userId: `user-${crypto.randomUUID()}` };
+    const metadata = { email: "me@example.test", planType: "pro" };
+    await ensureMember(scope.orgId, scope.userId);
+    await storeManagedCodexAppServerProviderConnection({
+      ...scope, metadata,
+      session: { type: "managed_codex_app_server", codexHome: "/host/codex-home", ...metadata, connectedAt: "2026-08-16T00:00:00.000Z" },
+    });
+    const signIn = await getCodexSubscriptionRuntimeSelection(scope);
+    if (!signIn) throw new Error("the sign-in was not stored");
+    const server = startRelayServer();
+    const child = fakeAppServer();
+    setCodexSubscriptionRelayDependenciesForTest({ spawnAppServer: () => child.process });
+    const capability = issueCodexSubscriptionRelayCapability({
+      binding: { ...binding(), ...scope, connectionId: signIn.connectionId, authEpoch: signIn.authEpoch },
+      runtime: signIn,
+      execServerUrl: "ws://127.0.0.1:43111/opaque-exec-grant",
+      codeModeHostUrl: "http://127.0.0.1:43112",
+      publicOrigin: `http://127.0.0.1:${server.port}`,
+    });
+    const socket = await opened(capability.url);
+    sockets.push(socket);
+    await initializeRelay(socket, child, 1);
+
+    await db.delete(member).where(eq(member.organizationId, scope.orgId));
+    const ended = Promise.race([socketClosed(socket), Bun.sleep(2_000).then(() => "still open")]);
+    socket.send(JSON.stringify({ id: 2, method: "config/mcpServer/reload" }));
+    expect(await ended).toEqual({ code: 1008, reason: "relay frame rejected" });
+    expect(child.received).toEqual([]);
+  });
+
+  test("a member's open connection ends with their membership, and its app-server with it", async () => {
+    const scope = { orgId: `org-${crypto.randomUUID()}`, userId: `user-${crypto.randomUUID()}` };
+    await ensureMember(scope.orgId, scope.userId);
+    const server = startRelayServer();
+    const child = fakeAppServer();
+    setCodexSubscriptionRelayDependenciesForTest({ selectRuntime: async () => runtime(), spawnAppServer: () => child.process });
+    const capability = issueCodexSubscriptionRelayCapability({
+      binding: { ...binding(), ...scope },
+      runtime: runtime(),
+      execServerUrl: "ws://127.0.0.1:43111/opaque-exec-grant",
+      codeModeHostUrl: "http://127.0.0.1:43112",
+      publicOrigin: `http://127.0.0.1:${server.port}`,
+    });
+    const socket = await opened(capability.url);
+    sockets.push(socket);
+    await initializeRelay(socket, child, 1);
+    const ended = socketClosed(socket);
+
+    await endFormerMembersWork(scope.orgId);
+    expect(child.wasKilled()).toBe(false);
+
+    // Nothing is said on it any more: no frame is there to be refused.
+    await db.delete(member).where(eq(member.organizationId, scope.orgId));
+    await endFormerMembersWork(scope.orgId);
+    expect(child.wasKilled()).toBe(true);
+    expect((await ended).reason).toBe("relay session closed");
   });
 
   test("a burst of app-server output while its frames wait is delivered whole, never ending the turn", async () => {

@@ -23,7 +23,8 @@ behind `PROTOCOL_VERSION` (`src/version.ts`).
 
 The link close codes both sides agree on: `CLOSE_TOKEN_REJECTED` (4401) and
 `CLOSE_RUNNER_TOO_OLD` (4426) end the link for good, `CLOSE_NOT_CONFIGURED`
-(1013) means local runners are off or have no image, and the runner retries.
+(1013) means local runners are off or have no image, or the runner's owner is
+not in the workspace now, and the runner retries.
 `DEFAULT_COMMAND_SECONDS` (600) is the command time when the caller sets none.
 
 ## Mux (`src/mux.ts`)

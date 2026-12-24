@@ -12,6 +12,7 @@ import { ingestOne } from "../src/knowledge/ingest";
 import { subscribeOrg, type OrgChange } from "../src/runs/org-signals";
 import { createSkillWithRevision } from "../src/skills/repo";
 import { uid, waitFor } from "./helpers";
+import { ensureMember } from "./members";
 
 // ---------------------------------------------------------------------------
 // Slice A (mem_op.md 0.2) — the trusted agent-callable knowledge gateway. These
@@ -120,6 +121,8 @@ describe("knowledge MCP gateway", () => {
   let tokenB = "";
 
   beforeAll(async () => {
+    for (const person of ["user-A", "user-a", "user-old", "user-current"]) await ensureMember(orgA, person);
+    await ensureMember(orgB, "user-B");
     // Seed one distinct, unique fact into each org (keyless stub distillation).
     const a = await ingestOne({
       org_id: orgA,

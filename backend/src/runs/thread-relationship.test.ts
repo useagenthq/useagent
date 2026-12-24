@@ -15,6 +15,7 @@ import { claimNextRun } from "../commands/dispatch";
 import { acceptThreadFollowup } from "./thread-followups";
 import "../index";
 import { subscribeOrg } from "./org-signals";
+import { ensureMember } from "../../test/members";
 
 const savedRollout = {
   write: process.env.THREAD_RELATIONSHIPS_WRITE,
@@ -26,7 +27,15 @@ beforeAll(async () => {
   process.env.THREAD_RELATIONSHIPS_WRITE = "on";
   process.env.PRODUCT_CHILD_THREADS = "on";
   restorePump = configureProductChildPump(async () => null);
+  await ensureMember("org-a", "user-a");
 });
+
+/** A workspace of its own, with the person these turns are for in it. */
+async function newOrg(label: string): Promise<string> {
+  const orgId = `${label}-${crypto.randomUUID()}`;
+  await ensureMember(orgId, "user-a");
+  return orgId;
+}
 
 afterAll(() => {
   restorePump();
@@ -62,7 +71,7 @@ function input(orgId: string, id: string, key: string, title: string) {
 
 describe("thread relationship acceptance", () => {
   test("commits root run, relationship, command, and admission atomically and fingerprints title", async () => {
-    const orgId = `org-${crypto.randomUUID()}`;
+    const orgId = await newOrg("org");
     const parentId = crypto.randomUUID();
     const childId = crypto.randomUUID();
     await acceptRunCommand({
@@ -200,7 +209,7 @@ describe("thread relationship acceptance", () => {
   });
 
   test("lazily repairs an eligible public root accepted while relationship writes were off", async () => {
-    const orgId = `org-repair-${crypto.randomUUID()}`;
+    const orgId = await newOrg("org-repair");
     const parentId = crypto.randomUUID();
     process.env.THREAD_RELATIONSHIPS_WRITE = "off";
     try {
@@ -243,7 +252,7 @@ describe("thread relationship acceptance", () => {
   });
 
   test("merges legacy durable child history without making it product-messageable", async () => {
-    const orgId = `org-legacy-merge-${crypto.randomUUID()}`;
+    const orgId = await newOrg("org-legacy-merge");
     const parentId = crypto.randomUUID();
     await acceptRunCommand({
       ...input(orgId, parentId, `parent-${parentId}`, "Legacy merge parent"),
@@ -316,7 +325,7 @@ describe("thread relationship acceptance", () => {
   });
 
   test("singular pumps once on create, never on replay, and pump failure preserves durable acceptance", async () => {
-    const orgId = `org-pump-${crypto.randomUUID()}`;
+    const orgId = await newOrg("org-pump");
     const parentId = crypto.randomUUID();
     await acceptRunCommand({
       ...input(orgId, parentId, `parent-${parentId}`, "Pump parent"),
@@ -427,7 +436,7 @@ describe("thread relationship acceptance", () => {
   });
 
   test("sibling mailboxes claim concurrently while a second same-thread turn stays queued", async () => {
-    const orgId = `org-claim-${crypto.randomUUID()}`;
+    const orgId = await newOrg("org-claim");
     const parentId = crypto.randomUUID();
     await acceptRunCommand({
       ...input(orgId, parentId, `parent-${parentId}`, "Claim parent"),
@@ -460,7 +469,7 @@ describe("thread relationship acceptance", () => {
   });
 
   test("paginates organization relationships through a timestamp cursor with the thread-id tie-break", async () => {
-    const orgId = `org-relationship-page-${crypto.randomUUID()}`;
+    const orgId = await newOrg("org-relationship-page");
     const threadIds = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
     for (const threadId of threadIds) {
       const rootInput = input(orgId, threadId, `root-${threadId}`, `Root ${threadId}`);
@@ -492,7 +501,7 @@ describe("thread relationship acceptance", () => {
   });
 
   test("orders organization relationships by exact microseconds within one millisecond", async () => {
-    const orgId = `org-relationship-micros-${crypto.randomUUID()}`;
+    const orgId = await newOrg("org-relationship-micros");
     const threadIds = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
     for (const threadId of threadIds) {
       const rootInput = input(orgId, threadId, `root-${threadId}`, `Root ${threadId}`);
@@ -525,7 +534,7 @@ describe("thread relationship acceptance", () => {
   });
 
   test("paginates family children through a timestamp cursor with the thread-id tie-break", async () => {
-    const orgId = `org-family-page-${crypto.randomUUID()}`;
+    const orgId = await newOrg("org-family-page");
     const parentId = crypto.randomUUID();
     const rootInput = input(orgId, parentId, `root-${parentId}`, "Family root");
     await acceptRunCommand({

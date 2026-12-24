@@ -25,6 +25,11 @@ automation_creator_only`, whose `message` names the creator. The same rule holds
 for a bot's routines and for an agent's automation tools, where the agent acts
 as its run's owner.
 
+An automation whose creator is removed from the workspace, or leaves it, stays
+as it is and starts nothing: `enabled` keeps its value, `next_due_at` is `null`
+and `last_result` says why. Invited again, the creator's automations run from
+their next occurrence on. `last_result` is `null` otherwise.
+
 Every automation runs its `cron` in a named IANA `timezone`. A create that sends
 none runs in `UTC` (the web app sends the creator's browser zone); a `PATCH` may
 change the zone, and one that names none leaves it as it is. `next_due_at` is the minute the

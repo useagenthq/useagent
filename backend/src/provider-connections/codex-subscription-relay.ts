@@ -10,7 +10,7 @@ import {
   getCodexSubscriptionRuntimeSelection,
   type CodexSubscriptionRuntimeSelection,
 } from "./service";
-import { bindProviderThread, findProviderThreadBinding } from "./repo";
+import { bindProviderThread, findProviderThreadBinding, isOrgMember } from "./repo";
 import { CodexSubscriptionProtocol, parseCodexSubscriptionFrame } from "./codex-subscription-protocol";
 import { createCodexRemoteEnvironmentBootstrap } from "./codex-remote-environment-bootstrap";
 import { createSerialTaskQueue } from "./serial-task-queue";
@@ -22,6 +22,7 @@ import {
 import { errorMessage } from "../util/error-message";
 import { prepareCodexServerFrame } from "./codex-native-output";
 import { importCodexNativeOutput } from "./codex-native-output-import";
+import { holdConnection } from "../security/live-connections";
 
 const DEFAULT_CAPABILITY_TTL_MS = 2 * 60_000;
 // One run may start its turn and the plane's one continuation of it (a
@@ -185,7 +186,11 @@ export function codexSubscriptionAppServerEnvironment(
 
 const defaultDependencies: RelayDependencies = {
   now: Date.now,
-  selectRuntime: getCodexSubscriptionRuntimeSelection,
+  // Read with every frame: the account serves its owner only while they are in the workspace.
+  selectRuntime: async (scope) => {
+    const [selection, isMember] = await Promise.all([getCodexSubscriptionRuntimeSelection(scope), isOrgMember(scope.orgId, scope.userId)]);
+    return isMember ? selection : null;
+  },
   spawnAppServer: ({ codexHome, toolGateway, codeModeHostUrl }) =>
     spawn("codex", codexSubscriptionAppServerArgs(toolGateway, codeModeHostUrl), {
       env: codexSubscriptionAppServerEnvironment(codexHome, toolGateway),
@@ -324,6 +329,7 @@ codexSubscriptionRelayRoutes.get(
     }
     let child: ChildProcessWithoutNullStreams | null = null;
     let closed = false;
+    let release = () => {};
     const binding = (): CodexSubscriptionRelayBinding => {
       if (!session?.run) throw new Error("no run is active on this relay session");
       return { ...session.scope, runId: session.run.runId, model: session.run.model };
@@ -406,6 +412,7 @@ codexSubscriptionRelayRoutes.get(
           environmentBootstrap?.close();
           closeChild();
         };
+        release = holdConnection(session.scope.orgId, session.scope.userId, session.disconnect);
         void attachCodexSubscriptionAppServer({
           childReady,
           isClosed: () => closed,
@@ -476,6 +483,7 @@ codexSubscriptionRelayRoutes.get(
         });
       },
       onClose: () => {
+        release();
         if (accepted) console.log(`[codex-relay] connection closed run=${runLabel()}`);
         closed = true;
         relaySocket = null;

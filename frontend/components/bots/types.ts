@@ -53,8 +53,11 @@ export interface ApiRoutine {
   prompt: string;
   enabled: boolean;
   lastFiredAt: string | null;
-  /** When the scheduler fires it next, from the server; null while paused or when the cron names no date. */
+  /** When the scheduler fires it next, from the server; null while paused, when the cron names no date, or
+   *  when its owner has left the workspace. */
   nextDueAt: string | null;
+  /** Why it does not run although nobody paused it, in the server's words; absent from an older backend. */
+  lastResult?: string | null;
   createdAt: string;
 }
 

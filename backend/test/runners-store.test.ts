@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { db } from "../src/db/client";
-import { runners } from "../src/db/schema";
+import { member, runners } from "../src/db/schema";
 import { getRunnerPolicy, setRunnerPolicy } from "../src/runners/policy";
 import { RunnerRegistry } from "../src/runners/registry";
 import {
@@ -17,6 +17,7 @@ import {
   runnerForToken,
 } from "../src/runners/store";
 import "./helpers";
+import { ensureMember } from "./members";
 
 const ORG = `org-runners-${crypto.randomUUID().slice(0, 8)}`;
 
@@ -79,6 +80,16 @@ describe("runner store", () => {
     // A previous process left it online; loading without a live link marks it offline.
     expect((await getRunner(ORG, runner.id))?.status).toBe("offline");
     expect(registry.directory.get(runner.id)?.fingerprint).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  test("a machine stays enrolled while its owner is not in the workspace: its key still names it, and a new start still knows it", async () => {
+    const userId = `owner-${crypto.randomUUID()}`;
+    await ensureMember(ORG, userId);
+    const { runner, token } = await enrolRunner({ orgId: ORG, userId, name: "laptop", platform: "darwin-arm64" });
+    await db.delete(member).where(and(eq(member.organizationId, ORG), eq(member.userId, userId)));
+    const registry = new RunnerRegistry();
+    await registry.load();
+    expect([(await runnerForToken(token))?.id, registry.runner(runner.id)?.id]).toEqual([runner.id, runner.id]);
   });
 
   test("the org policy defaults to allow and persists a change", async () => {

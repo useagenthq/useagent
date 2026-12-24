@@ -130,7 +130,9 @@ chatRoutes.post("/", async (c) => {
 
   const signal = c.req.raw.signal;
 
-  return sseResponse({ signal }, (stream) => {
+  return sseResponse({ signal, member: { orgId, userId } }, (stream) => {
+    // The request to the model ends with the stream, whoever ended that: the client, or their leaving the workspace.
+    const ended = new AbortController();
     void (async () => {
       try {
         // Read-only retrieval first (best-effort, never throws) so the UI can
@@ -161,7 +163,7 @@ chatRoutes.post("/", async (c) => {
         ].filter(Boolean).join("\n\n");
         const llmMessages: ChatMessage[] = [{ role: "system", content: system }, ...messages];
         let answer = "";
-        for await (const delta of chatTurnStream({ model, orgId, userId }, llmMessages, resolved, signal)) {
+        for await (const delta of chatTurnStream({ model, orgId, userId }, llmMessages, resolved, ended.signal)) {
           if (stream.closed) return;
           answer += delta;
           stream.sendEvent("delta", { delta });
@@ -180,6 +182,7 @@ chatRoutes.post("/", async (c) => {
         stream.close();
       }
     })();
+    return () => ended.abort();
   });
 });
 

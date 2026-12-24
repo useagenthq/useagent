@@ -3,6 +3,7 @@ import { upgradeWebSocket } from "hono/bun";
 import type { AppEnv } from "../http";
 import { orgScope } from "../middleware/org";
 import { requireBrowserWebSocketOrigin } from "../security/browser-websocket-origin";
+import { holdConnection } from "../security/live-connections";
 import { getCustomerRunForOrg } from "./repo";
 import { resolvePreviewSandbox } from "./preview-proxy";
 import { errorMessage } from "../util/error-message";
@@ -55,12 +56,15 @@ terminalRoutes.get(
     // reliable across hono/bun versions.
     const runId = c.req.param("id") ?? "";
     const orgId = c.get("orgId");
+    const userId = c.get("userId");
     let pty: PtyLike | null = null;
     let closed = false;
     let unwatch = () => {};
+    let release = () => {};
 
     return {
       onOpen: (_evt, ws) => {
+        release = holdConnection(orgId, userId, () => ws.close());
         void (async () => {
           const send = (s: string) => {
             try {
@@ -155,6 +159,7 @@ terminalRoutes.get(
 
       onClose: () => {
         closed = true;
+        release();
         unwatch();
         const h = pty;
         pty = null;

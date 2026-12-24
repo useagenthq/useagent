@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { and, eq } from "drizzle-orm";
 import { uid } from "./helpers";
+import { ensureMember } from "./members";
 import { db } from "../src/db/client";
 import { providerEvents, runs } from "../src/db/schema";
 import { ingestOne } from "../src/knowledge/ingest";
@@ -62,6 +63,7 @@ describe("audit markers are durable before the run settles", () => {
 
     // A real running run so the ledger has an FK target and the active-run
     // resolver attributes the frame to it.
+    await ensureMember(org, "user-1");
     const runId = uid("run");
     const threadId = runId;
     await db.insert(runs).values({

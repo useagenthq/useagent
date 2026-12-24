@@ -1,5 +1,6 @@
-import { describe, expect, setSystemTime, test } from "bun:test";
+import { beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { Hono } from "hono";
+import "../index"; // run committed migrations before the memberships are read
 import type { AppEnv } from "../http";
 import {
   createPortProxyRoutes,
@@ -10,6 +11,12 @@ import {
 import { portProxyUrl } from "./port-proxy-url";
 import { PREVIEW_SANDBOX_POLICY, type PreviewEndpoint } from "./preview-proxy";
 import { previewViewPrefix } from "./preview-capability";
+import { ensureMember } from "../../test/members";
+
+beforeAll(async () => {
+  await ensureMember("org-a", "user-a");
+  await ensureMember("org-b", "user-b");
+});
 
 interface Upstream {
   readonly url: string;

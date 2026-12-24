@@ -8,6 +8,7 @@ import {
   resolveToolRunIdentity,
 } from "./run-authorization";
 import type { ToolTokenClaims } from "./token";
+import { ensureMember } from "../../../test/members";
 
 const createdRunIds = new Set<string>();
 
@@ -38,6 +39,7 @@ async function insertRun(input: {
   readonly origin?: string | null;
 }): Promise<void> {
   createdRunIds.add(input.id);
+  if (input.userId) await ensureMember(input.orgId, input.userId);
   await db.insert(runs).values({
     ...input,
     prompt: "gateway authorization test",

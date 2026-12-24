@@ -2,6 +2,8 @@ import { Hono } from "hono";
 import { upgradeWebSocket } from "hono/bun";
 import type { AppEnv } from "../http";
 import { orgScope } from "../middleware/org";
+import { NOT_A_MEMBER } from "../provider-connections/repo";
+import { holdConnection } from "../security/live-connections";
 import { getRunForOrg } from "./repo";
 import { previewCapabilityScope, previewViewPrefix } from "./preview-capability";
 import {
@@ -114,13 +116,16 @@ desktopProxyRoutes.get(
     // Capture params NOW — context reads inside async ws callbacks are unreliable.
     const threadId = c.req.param("threadId") ?? "";
     const orgId = c.get("orgId");
+    const userId = c.get("userId");
     const search = new URL(c.req.url).search;
     let upstream: WebSocket | null = null;
     let closed = false;
     let unwatch = () => {};
+    let release = () => {};
 
     return {
       onOpen: (_evt, ws) => {
+        release = holdConnection(orgId, userId, () => ws.close());
         void (async () => {
           try {
             // Org gate: threadId IS its root run's id.
@@ -130,6 +135,8 @@ desktopProxyRoutes.get(
 
             await ensureDesktopPreview(threadId, expectedSandbox);
             const ep = await resolvePreviewEndpoint(threadId, DESKTOP_PORT, false, expectedSandbox);
+            // The browser left, or its member did, while the desktop was made ready.
+            if (closed) return;
             const wsUrl = `${ep.baseUrl.replace(/^http/, "ws")}/websockify${search}`;
             // Bun's WebSocket client takes custom headers (browsers can't) — this
             // is how the Daytona preview token rides the upstream socket.
@@ -139,7 +146,7 @@ desktopProxyRoutes.get(
             });
             sock.binaryType = "arraybuffer";
             upstream = sock;
-            if (!closed) unwatch = watchThreadSandbox(threadId);
+            unwatch = watchThreadSandbox(threadId);
             sock.onmessage = (e) => {
               if (closed) return;
               try {
@@ -186,6 +193,7 @@ desktopProxyRoutes.get(
 
       onClose: () => {
         closed = true;
+        release();
         unwatch();
         const sock = upstream;
         upstream = null;
@@ -292,9 +300,10 @@ async function servedClientPage(upstream: Response): Promise<Response> {
 desktopProxyRoutes.all("/:threadId/view/:capability/*", async (c) => {
   const threadId = c.req.param("threadId") ?? "";
   const orgId = c.get("orgId");
+  const held = c.get("heldRequest");
 
   const run = await getRunForOrg(orgId, threadId);
-  if (!run) {
+  if (!run || !held) {
     return c.json({ error: "thread not found" }, 404);
   }
 
@@ -304,20 +313,22 @@ desktopProxyRoutes.all("/:threadId/view/:capability/*", async (c) => {
   const expectedSandbox = run.expectedSandbox ?? await getThreadExpectedSandbox(orgId, threadId);
 
   const method = c.req.method;
-  const body =
-    method === "GET" || method === "HEAD" ? undefined : await c.req.arrayBuffer();
-
-  const forward = async (ep: PreviewEndpoint): Promise<Response> =>
-    fetch(`${ep.baseUrl}${subpath}${url.search}`, {
-      method,
-      headers: buildForwardHeaders(c.req.raw.headers, ep.headers),
-      body,
-      redirect: "manual",
-      signal: c.req.raw.signal,
-    });
 
   try {
+    const body = await held.body();
+    const forward = async (ep: PreviewEndpoint): Promise<Response> => {
+      held.signal.throwIfAborted();
+      return fetch(`${ep.baseUrl}${subpath}${url.search}`, {
+        method,
+        headers: buildForwardHeaders(c.req.raw.headers, ep.headers),
+        body,
+        redirect: "manual",
+        signal: held.signal,
+      });
+    };
     let ep = await resolvePreviewEndpoint(threadId, DESKTOP_PORT, false, expectedSandbox);
+    // Asked before either redirect below: it hands the client the desktop's password.
+    held.signal.throwIfAborted();
     if (subpath === "/vnc.html") {
       const redirect = desktopClientQueryRedirect(url, ep.clientQuery);
       if (redirect) return c.redirect(redirect, 302);
@@ -325,7 +336,8 @@ desktopProxyRoutes.all("/:threadId/view/:capability/*", async (c) => {
     let upstream: Response;
     try {
       upstream = await forward(ep);
-    } catch {
+    } catch (error) {
+      if (held.membershipEnded()) throw error;
       upstream = new Response(null, { status: 502 });
     }
     // A stale preview link (sandbox stopped/rotated since we cached it) surfaces
@@ -336,14 +348,16 @@ desktopProxyRoutes.all("/:threadId/view/:capability/*", async (c) => {
       await ensureDesktopPreview(threadId, expectedSandbox);
       invalidatePreviewEndpoint(threadId, DESKTOP_PORT);
       ep = await resolvePreviewEndpoint(threadId, DESKTOP_PORT, true, expectedSandbox);
+      held.signal.throwIfAborted();
       if (subpath === "/vnc.html") {
         const redirect = desktopClientQueryRedirect(url, ep.clientQuery);
         if (redirect) return c.redirect(redirect, 302);
       }
       upstream = await forward(ep);
     }
-    return buildProxyResponse(subpath === "/vnc.html" ? await servedClientPage(upstream) : upstream);
+    return buildProxyResponse(held.answer(subpath === "/vnc.html" ? await servedClientPage(upstream) : upstream));
   } catch (err) {
+    if (held.membershipEnded()) return c.json(NOT_A_MEMBER, 403);
     invalidateDesktopPreview(threadId);
     invalidatePreviewEndpoint(threadId, DESKTOP_PORT);
     const msg = errorMessage(err);

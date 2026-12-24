@@ -24,6 +24,7 @@ import {
   setRunStatus,
 } from "./repo";
 import { releaseRunSandbox } from "./sandbox-release";
+import { ensureMember } from "../../test/members";
 
 const createdRuns = new Set<string>();
 
@@ -42,6 +43,7 @@ async function runFixture(status: "running" | "completed" = "completed"): Promis
   const runId = crypto.randomUUID();
   const sandboxId = `sandbox-${crypto.randomUUID()}`;
   createdRuns.add(runId);
+  await ensureMember(orgId, "user-1");
   await createRun({
     id: runId,
     prompt: "parity case",

@@ -34,7 +34,7 @@ import {
   updateSchedule,
   type CreateScheduleInput,
 } from "./schedules-api";
-import { lastRunAt, type ScheduleRecord } from "./schedules-data";
+import { lastRunAt, runsOnCadence, type ScheduleRecord } from "./schedules-data";
 import { useAutomationRecovery } from "./use-automation-recovery";
 
 type Filter = "all" | "active" | "paused";
@@ -85,8 +85,8 @@ export function AutomationsView() {
     return (automations ?? []).filter((automation) => {
       const matchesStatus =
         filter === "all" ||
-        (filter === "active" && automation.enabled) ||
-        (filter === "paused" && !automation.enabled);
+        (filter === "active" && runsOnCadence(automation)) ||
+        (filter === "paused" && !runsOnCadence(automation));
       const matchesQuery =
         !normalized ||
         automation.name.toLowerCase().includes(normalized) ||
@@ -96,7 +96,7 @@ export function AutomationsView() {
     });
   }, [automations, filter, query]);
 
-  const activeCount = automations?.filter((automation) => automation.enabled).length ?? 0;
+  const activeCount = automations?.filter(runsOnCadence).length ?? 0;
   const latestActivity = automations
     ?.map((automation) => lastRunAt(automation))
     .filter((value): value is string => value !== null)

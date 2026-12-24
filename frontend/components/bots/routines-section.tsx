@@ -86,6 +86,7 @@ function RoutineRow({
             {routine.lastFiredAt ? ` · last run ${relativeTime(routine.lastFiredAt, now) || "just now"}` : " · never run"}
             {nextRun ? ` · next run ${nextRun}` : ""}
           </p>
+          {routine.lastResult && <p className="text-caption-1-regular text-text-error-primary">{routine.lastResult}</p>}
         </div>
         <Switch
           size="sm"

@@ -71,8 +71,15 @@ export interface ScheduleRecord {
   last_fired_at: string | null;
   /** When it last ran by any trigger, cron or Run now (newest firing in the log). */
   last_run_at: string | null;
+  /** Why it does not run although nobody paused it, in the server's words; absent from an older backend. */
+  last_result?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+/** Switched on, with nothing in its way: only these run on their cadence. */
+export function runsOnCadence(schedule: Pick<ScheduleRecord, "enabled" | "last_result">): boolean {
+  return schedule.enabled && !schedule.last_result;
 }
 
 /** The moment an automation last ran, whichever trigger fired it. */

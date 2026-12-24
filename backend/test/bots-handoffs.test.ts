@@ -16,7 +16,7 @@ import { getRunForOrg } from "../src/runs/repo";
 import { db } from "../src/db/client";
 import { botHandoffs, bots, commands, providerEvents, runs, threadRelationships } from "../src/db/schema";
 import { AUTOMATION_RUN_ORIGIN, BOT_HANDOFF_RUN_ORIGIN } from "../src/runs/origin";
-import { createOrgSession, fetchApi, json, waitFor } from "./helpers";
+import { createOrgSession, fetchApi, json, userIdOf, waitFor } from "./helpers";
 import { CHILD_PROMPT_MAX_CHARS } from "../src/runs/child-session-policy";
 
 const previousFlag = process.env.BOTS;
@@ -440,7 +440,9 @@ describe("bot handoffs (@mentions)", () => {
   });
 
   test("the bot-global unattended cap is atomic across parent threads and ignores creator user ids", async () => {
-    const { cookies, orgId, userId } = await createOrgSession("bot-handoffs-global-cap");
+    const session = await createOrgSession("bot-handoffs-global-cap");
+    const { cookies, orgId } = session;
+    const userId = await userIdOf(session);
     const createdBot = await createBot(cookies, "Throttle", "mock");
     const [bot] = await db.select().from(bots).where(eq(bots.id, createdBot.id)).limit(1);
     if (!bot) throw new Error("no bot");
@@ -519,7 +521,9 @@ describe("bot handoffs (@mentions)", () => {
   });
 
   test("one run can attempt only five distinct bots even when all delegated threads already exist", async () => {
-    const { cookies, orgId, userId } = await createOrgSession("bot-handoff-reused-turn-cap");
+    const session = await createOrgSession("bot-handoff-reused-turn-cap");
+    const { cookies, orgId } = session;
+    const userId = await userIdOf(session);
     const createdBots = await Promise.all(Array.from({ length: 6 }, (_, index) => createBot(cookies, `Reuse${index}`, "mock")));
     const botRows = await db.select().from(bots).where(inArray(bots.id, createdBots.map((bot) => bot.id)));
     const byId = new Map(botRows.map((bot) => [bot.id, bot]));

@@ -9,9 +9,8 @@ import { and, count, desc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import { RUN_CANCEL } from "../commands/repo";
 import { db } from "../db/client";
 import { botHandoffs, bots, commands, gatewayApprovalRequests, providerEvents, runs, schedules, type BotRow } from "../db/schema";
-
-type ScheduleRecord = typeof schedules.$inferSelect;
 import { isMemoryScope, type MemoryScope } from "../memory/scope";
+import { SCHEDULE_STATE, type ScheduleState } from "../schedules/repo";
 import { memberDisplayNames } from "../team/member-names";
 import { botEditableBy } from "./owner";
 
@@ -606,9 +605,9 @@ export async function botFiringTarget(orgId: string, botId: string): Promise<Bot
   return { bot, head };
 }
 
-export async function listBotRoutines(orgId: string, botId: string): Promise<ScheduleRecord[]> {
+export async function listBotRoutines(orgId: string, botId: string): Promise<ScheduleState[]> {
   return db
-    .select()
+    .select(SCHEDULE_STATE)
     .from(schedules)
     .where(and(eq(schedules.orgId, orgId), eq(schedules.botId, botId)))
     .orderBy(desc(schedules.createdAt), desc(schedules.id));
@@ -623,9 +622,9 @@ export async function attachRoutine(orgId: string, scheduleId: string, botId: st
   return rows.length > 0;
 }
 
-export async function getBotRoutine(orgId: string, botId: string, scheduleId: string): Promise<ScheduleRecord | null> {
+export async function getBotRoutine(orgId: string, botId: string, scheduleId: string): Promise<ScheduleState | null> {
   const [row] = await db
-    .select()
+    .select(SCHEDULE_STATE)
     .from(schedules)
     .where(and(eq(schedules.orgId, orgId), eq(schedules.botId, botId), eq(schedules.id, scheduleId)))
     .limit(1);

@@ -10,6 +10,7 @@ import {
 import { defaultModelForEngine } from "../src/runs/model-policy";
 import { createSchedule } from "../src/schedules/repo";
 import "./helpers"; // boots src/index -> migrate
+import { ensureMember } from "./members";
 
 // An agent running an approved automation_run_now for a capped owner gets the
 // structured allowance refusal (status 402, the figures), not a generic failure.
@@ -30,6 +31,7 @@ class MemoryApprovalStore implements ApprovalCapabilityStore {
 test("automation_run_now for a capped owner returns the allowance refusal as a structured result", async () => {
   const orgId = `org-spend-${crypto.randomUUID()}`;
   const userId = `user-spend-${crypto.randomUUID()}`;
+  await ensureMember(orgId, userId);
   const schedule = await createSchedule({
     orgId, userId, name: "nightly digest", cron: "0 0 * * *", timezone: "UTC", prompt: "summarise the day",
     engine: "mock", model: defaultModelForEngine("mock"), skillId: null, skillVersion: null,

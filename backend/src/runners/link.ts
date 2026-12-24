@@ -17,7 +17,9 @@ import {
   type WelcomeFrame,
 } from "@useagent/runner-protocol";
 import type { AppEnv } from "../http";
+import { isOrgMember } from "../provider-connections/repo";
 import { currentReleaseFingerprint } from "../release";
+import { holdConnection } from "../security/live-connections";
 import { runnerConfigBlock } from "./policy";
 import { env } from "../env";
 import { createRegistryProxyRoutes } from "./registry-proxy";
@@ -35,6 +37,7 @@ export const HELLO_TIMEOUT_MS = 15_000;
 export interface RunnerLinkDeps {
   readonly registry: RunnerRegistry;
   readonly runnerForToken: (token: string) => Promise<RunnerRow | null>;
+  readonly isOrgMember: (orgId: string, userId: string) => Promise<boolean>;
   readonly config: () => ReturnType<typeof runnerConfigBlock>;
   readonly release: () => string;
   /** Whether the plane can fetch the image from its registry (it holds a credential). */
@@ -95,6 +98,7 @@ export function createRunnerLinkRoutes(deps: RunnerLinkDeps): Hono<AppEnv> {
       let attached = false;
       let finished = false;
       let helloTimer: ReturnType<typeof setTimeout> | null = null;
+      let release = () => {};
       const finish = (code: number, reason: string) => {
         if (finished) return;
         finished = true;
@@ -158,6 +162,12 @@ export function createRunnerLinkRoutes(deps: RunnerLinkDeps): Hono<AppEnv> {
           finish(CLOSE_NOT_CONFIGURED, config.enabled ? "no native image is configured for local sandboxes" : "local runners are switched off");
           return;
         }
+        // Not in the workspace now is not revoked: the runner keeps its token, retries, and is back once its owner is.
+        const left = () => finish(CLOSE_NOT_CONFIGURED, "the runner's owner is not in the workspace");
+        release();
+        // Held before it asks, so an owner who leaves in between is not missed.
+        release = holdConnection(row.orgId, row.userId, left);
+        if (!(await deps.isOrgMember(row.orgId, row.userId)) || finished) return left();
         const live = await deps.registry.attach(row, mux, hello, { close: (code, reason) => finish(code, reason) });
         if (!live || finished) {
           if (!finished) finish(CLOSE_TOKEN_REJECTED, "runner revoked");
@@ -197,11 +207,13 @@ export function createRunnerLinkRoutes(deps: RunnerLinkDeps): Hono<AppEnv> {
         },
         onClose: (event) => {
           finished = true;
+          release();
           if (helloTimer) clearTimeout(helloTimer);
           detach(`link closed (${event.code})`);
         },
         onError: () => {
           finished = true;
+          release();
           if (helloTimer) clearTimeout(helloTimer);
           detach("link errored");
         },
@@ -216,6 +228,7 @@ const pullCredentials = createPullCredentialSource(process.env);
 export const runnerLinkRoutes = createRunnerLinkRoutes({
   registry: runnerRegistry,
   runnerForToken,
+  isOrgMember,
   config: () => runnerConfigBlock(),
   release: () => currentReleaseFingerprint().fingerprint,
   pullCredential: (ref) => pullCredentials.for(ref),
@@ -223,7 +236,11 @@ export const runnerLinkRoutes = createRunnerLinkRoutes({
 });
 
 export const runnerRegistryProxyRoutes = createRegistryProxyRoutes({
-  runnerForToken,
+  // The image is served only while the runner's owner is in the workspace.
+  runnerForToken: async (token) => {
+    const runner = await runnerForToken(token);
+    return runner && (await isOrgMember(runner.orgId, runner.userId)) ? runner : null;
+  },
   image: () => runnerConfigBlock().image,
   credentials: pullCredentials,
   publicOrigin: () => env.BETTER_AUTH_URL,

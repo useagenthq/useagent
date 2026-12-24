@@ -10,7 +10,7 @@ import { readFileAtCommit } from "../../wiki-gen/clone";
 import { resolveGithubRepositoryAccess } from "../../github/auth";
 import { formatSkillMarkdown } from "../../skills/format";
 import { resolveSkillSelection } from "../../skills/repo";
-import { getScheduleForOrg } from "../../schedules/repo";
+import { getScheduleForOrg, lastResult } from "../../schedules/repo";
 import { embeddingsEnabled, embedOne } from "../embed";
 import { getRecord } from "../store";
 import type { ToolCallResult } from "./descriptor";
@@ -254,7 +254,7 @@ async function readAutomation(claims: ToolTokenClaims, id: string): Promise<Tool
     content: [
       {
         type: "text",
-        text: `# ${schedule.name}\n\ncron: ${schedule.cron}\nenabled: ${schedule.enabled}\n\n${body}`,
+        text: `# ${schedule.name}\n\ncron: ${schedule.cron}\nenabled: ${schedule.enabled}${schedule.ownerGone ? `\n${lastResult(schedule)}` : ""}\n\n${body}`,
       },
     ],
     structuredContent: {
