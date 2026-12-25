@@ -9,6 +9,7 @@ import { toCliError } from "./errors";
 import {
   USAGE,
   isHelpRequest,
+  parseAcpArgs,
   parseFanArgs,
   parseMcpArgs,
   parseRunArgs,
@@ -20,6 +21,7 @@ import { fanCommand, runCommand, statusCommand, type CommandIO } from "./command
 import { runMcpServer } from "./mcp";
 import { createHerdrRunStatusSink, createRunStatusIntegration } from "./herdr";
 import { createRexRunStatusSink } from "./rex";
+import { acpAgentFromEnv, runAcpServer } from "./acp";
 
 function printHelp(command: Parameters<typeof usageFor>[0], io: CommandIO): number {
   io.out(usageFor(command));
@@ -68,6 +70,12 @@ async function main(argv: readonly string[]): Promise<number> {
       // The stdio transport owns the process lifetime; never resolve so we do not exit
       // out from under the connected client (the process ends when stdin closes).
       return new Promise<number>(() => {});
+    }
+    case "acp": {
+      const args = parseAcpArgs(rest);
+      if (isHelpRequest(args)) return printHelp(command, io);
+      await runAcpServer(acpAgentFromEnv(process.env));
+      return 0;
     }
     case "help":
     case "--help":

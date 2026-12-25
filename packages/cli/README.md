@@ -108,6 +108,59 @@ claude mcp add useagent-fleet -- bunx @useagent/cli mcp
 
 (Set `USEAGENT_API_KEY` in the environment Claude Code launches the server with.)
 
+### Use UseAgent from Zed (ACP)
+
+`useagent acp` starts an Agent Client Protocol v1 agent over stdio. It creates
+normal cloud runs, streams assistant text into the editor, and sends later
+prompts as replies in the same UseAgent thread.
+
+Add a custom agent server to Zed's `settings.json`:
+
+```json
+{
+  "agent_servers": {
+    "UseAgent": {
+      "type": "custom",
+      "command": "useagent",
+      "args": ["acp"],
+      "env": {
+        "USEAGENT_API_KEY": "uak_replace_me"
+      }
+    }
+  }
+}
+```
+
+Set `USEAGENT_BASE_URL` in `env` too when the server is not the default hosted
+origin. Keep the key in local editor settings, not a repository.
+
+### Resume after a restart
+
+ACP requires `session/new` to return before the first prompt exists, so a new
+session initially has a process-local ID. The first prompt creates a root run
+and stores a durable alias from that ACP session ID to the UseAgent thread ID.
+After restarting the ACP process, the editor can call `session/resume` with the
+original ID it received from `session/new`; the next prompt replies to the
+latest run in that thread. A known UseAgent thread ID also works directly.
+
+Each alias is stored as an independent record in
+`$XDG_STATE_HOME/useagent/acp-sessions/`, or in
+`~/.local/state/useagent/acp-sessions/` when `XDG_STATE_HOME` is unset. Set
+`USEAGENT_ACP_STATE_DIR` to use another directory, for example when isolating an
+editor or test environment; the records then go to `useagent/acp-sessions/`
+inside it. That folder retains the 500 most recently saved session aliases and
+each record contains a schema version, the ACP session ID, and the thread ID.
+
+This first ACP slice does not send tool-call rows, accept approvals in the
+editor, or stop the cloud run on `session/cancel`. An approval produces one
+message with the web session link. Cancel stops following and resolves the ACP
+turn as cancelled, while the cloud run continues until it finishes or is
+stopped in the web app. If cancellation happens while dispatch is still
+pending, the turn resolves immediately, but the session stays busy until the
+dispatch outcome is known so another prompt cannot fork the thread. Image,
+audio, embedded-resource, and client MCP-server
+prompt input are not supported. Registry listing is also not included yet.
+
 ## Latency
 
 Claiming a warm-pool sandbox is typically seconds; a cold start can be tens of seconds.

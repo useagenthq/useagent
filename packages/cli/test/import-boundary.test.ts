@@ -1,6 +1,6 @@
 // Dependency law: packages never import apps, and this CLI depends on exactly ONE
 // workspace package - @useagent/agent-client. Its src/** may import only relative
-// modules, the agent-client (+ subpaths), the sanctioned MCP SDK, and node builtins.
+// modules, the agent-client (+ subpaths), the sanctioned protocol SDKs, and node builtins.
 // Any backend/frontend/@ path, or a second @useagent/* package, is a boundary break.
 
 import { describe, expect, test } from "bun:test";
@@ -30,6 +30,7 @@ function isAllowed(spec: string): boolean {
   if (spec.startsWith(".")) return true;
   if (spec === "@useagent/agent-client" || spec.startsWith("@useagent/agent-client/")) return true;
   if (spec === "@modelcontextprotocol/sdk" || spec.startsWith("@modelcontextprotocol/sdk/")) return true;
+  if (spec === "@agentclientprotocol/sdk" || spec.startsWith("@agentclientprotocol/sdk/")) return true;
   if (spec.startsWith("node:")) return true;
   return false;
 }
@@ -41,7 +42,7 @@ describe("cli import boundary", () => {
     expect(files.length).toBeGreaterThan(0);
   });
 
-  test("src imports only agent-client, the MCP SDK, node builtins, or relative modules", () => {
+  test("src imports only agent-client, protocol SDKs, node builtins, or relative modules", () => {
     const violations: { file: string; specifier: string }[] = [];
     for (const file of files) {
       for (const spec of specifiersOf(readFileSync(file, "utf8"))) {
