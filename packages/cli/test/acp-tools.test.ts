@@ -157,6 +157,10 @@ describe("ACP tool mapping", () => {
     expect(command("cd /root/work/app && FOO=1 bun test")?.title).toBe("bash: bun");
     expect(command(`/bin/bash -lc 'cd /root/work/app\ncd packages && npm ci'`)?.title).toBe("bash: npm");
     expect(command("cd /root/work/app")?.title).toBe("bash: cd");
+    // The server cuts a command at 4,000 characters, and its closing quote with it.
+    const cut = (line: string) => command(`${line}\n${"print(1)\n".repeat(500)}`.slice(0, 4_000))?.title;
+    expect(cut(`/bin/bash -lc 'python3 - <<'"'"'PY'"'"'`)).toBe("bash: python3");
+    expect(cut(`/bin/bash -lc "cd /root/work/app && python3 - <<'PY'`)).toBe("bash: python3");
 
     const edited = (...paths: string[]) => hosted("completed", {
       title: null, status: "completed", itemType: "file_change", data: { files: paths.map((path) => ({ path, kind: "update" })) },

@@ -65,7 +65,8 @@ function safePattern(value: unknown): string | null {
 
 /** Codex hands every command to a shell, and many step into a folder first: the program is what comes after. */
 function ownCommand(command: string): string {
-  const inShell = /^\S*sh\s+-l?c\s+(["']?)(.*)\1$/su.exec(command.trim())?.[2] ?? command;
+  // The server cuts a long command, and the closing quote with it.
+  const inShell = /^\S*sh\s+-l?c\s+(["']?)(.*?)\1?$/su.exec(command.trim())?.[2] ?? command;
   return inShell.replace(/^(?:\s*cd\s+[^\s;&|][^\n;&|]*(?:&&|[;\n]))+/u, "");
 }
 
