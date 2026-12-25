@@ -5,6 +5,7 @@ import {
   methods,
   ndJsonStream,
 } from "@agentclientprotocol/sdk";
+import { AgentClientError } from "@useagent/agent-client/api";
 import {
   createUseAgentAcpAgent,
   runAcpServer,
@@ -101,7 +102,7 @@ describe("UseAgent ACP agent", () => {
           { type: "resource_link", name: "issue", uri: "https://example.test/issue" },
         ],
       });
-      expect(dispatched).toEqual([{ prompt: "Inspect this\nhttps://example.test/issue" }]);
+      expect(dispatched).toEqual([{ prompt: "Inspect this\nhttps://example.test/issue", idempotencyKey: expect.any(String) }]);
       expect(textUpdates(updates)).toEqual(["Hello ", "world"]);
       expect(result).toEqual({ stopReason: "end_turn" });
     });
@@ -256,8 +257,8 @@ describe("UseAgent ACP agent", () => {
       await agent.request(methods.agent.session.prompt, { sessionId: id, prompt: [{ type: "text", text: "first" }] });
       await agent.request(methods.agent.session.prompt, { sessionId: id, prompt: [{ type: "text", text: "second" }] });
       expect(calls).toEqual([
-        ["create", { prompt: "first" }],
-        ["reply", "thread-1", { prompt: "second" }],
+        ["create", { prompt: "first", idempotencyKey: expect.any(String) }],
+        ["reply", "thread-1", { prompt: "second", idempotencyKey: expect.any(String) }],
       ]);
     });
   });
@@ -356,6 +357,35 @@ describe("UseAgent ACP agent", () => {
     });
   });
 
+  test("a prompt whose response was lost is sent again under its key, so it starts one run", async () => {
+    const sent: { prompt: string; idempotencyKey: string }[] = [];
+    const lost = new AgentClientError("network_error", "The connection was closed");
+    const refused = new AgentClientError("http_error", "POST /api/runs -> HTTP 402", 402);
+    const answers = [lost, null, lost, null, refused];
+    const send = async (input: { prompt: string; idempotencyKey: string }) => {
+      sent.push(input);
+      const failure = answers.shift();
+      if (failure) throw failure;
+      return { runId: `run-${sent.length}`, status: "running" };
+    };
+    const client = fakeClient({ createRun: send, reply: (_parentRunId, input) => send(input) });
+    await withAgent({ baseUrl: BASE, client, readEvents: completed }, async (agent) => {
+      await initialize(agent);
+      const sessionId = await newSession(agent);
+      const ask = () => agent.request(methods.agent.session.prompt, {
+        sessionId, prompt: [{ type: "text", text: "rename the files" }],
+      });
+      expect(await ask()).toEqual({ stopReason: "end_turn" });
+      expect(await ask()).toEqual({ stopReason: "end_turn" });
+      // The same words sent again by the person are another prompt.
+      expect(sent.map(({ idempotencyKey }) => sent.findIndex((first) => first.idempotencyKey === idempotencyKey))).toEqual([0, 0, 2, 2]);
+      // What the server refused is not asked twice.
+      const error = await ask().then(() => null, (value) => value as RequestError);
+      expect(error?.message).toContain("HTTP 402");
+      expect(sent).toHaveLength(5);
+    });
+  });
+
   test("literal session/resume continues from the latest run in a thread", async () => {
     const calls: unknown[] = [];
     const client = fakeClient({
@@ -368,7 +398,7 @@ describe("UseAgent ACP agent", () => {
         sessionId: "thread-9", cwd: "/tmp", mcpServers: [],
       })).toEqual({});
       await agent.request(methods.agent.session.prompt, { sessionId: "thread-9", prompt: [{ type: "text", text: "continue" }] });
-      expect(calls).toEqual([["run-3", { prompt: "continue" }]]);
+      expect(calls).toEqual([["run-3", { prompt: "continue", idempotencyKey: expect.any(String) }]]);
     });
   });
 
@@ -751,6 +781,32 @@ describe("UseAgent ACP agent", () => {
         sessionId: id, prompt: [{ type: "text", text: "already done" }],
       })).toEqual({ stopReason: "end_turn" });
     });
+  });
+
+  test("a run that streamed no text ends with its saved answer, any other run with its text alone", async () => {
+    const saved = (id: string) => ({ id, status: "completed", summary: "The 3 files are renamed." });
+    const ends = {
+      run: (id: string) => ({ run: saved(id) }),
+      snapshot: (id: string) => ({ runs: [saved(id)] }),
+    };
+    for (const [event, payload] of Object.entries(ends)) {
+      for (const streamed of [[], ["All done."]]) {
+        const readEvents: ThreadEventReader = async ({ runId, onFrame }) => {
+          onFrame("native", native(runId, "step", "part.step.started", {}, { messageId: "answer" }));
+          for (const text of streamed) onFrame("native", native(runId, "text", "part.text", { text }, { messageId: "answer" }));
+          onFrame(event, payload(runId));
+          onFrame("canonical-complete", { complete: { runId } });
+        };
+        await withAgent({ baseUrl: BASE, client: fakeClient(), readEvents }, async (agent, updates) => {
+          await initialize(agent);
+          const sessionId = await newSession(agent);
+          expect(await agent.request(methods.agent.session.prompt, {
+            sessionId, prompt: [{ type: "text", text: "rename the files" }],
+          })).toEqual({ stopReason: "end_turn" });
+          expect(textUpdates(updates)).toEqual(streamed.length > 0 ? streamed : ["The 3 files are renamed."]);
+        });
+      }
+    }
   });
 
   test("done keeps late native revisions until canonical completion", async () => {

@@ -8,7 +8,7 @@ import {
   type ContentBlock,
   type Stream,
 } from "@agentclientprotocol/sdk";
-import { createAgentClient } from "@useagent/agent-client/api";
+import { AgentClientError, createAgentClient } from "@useagent/agent-client/api";
 import { fleetRunUrl } from "@useagent/agent-client/fleet";
 import { parseNativeFrame } from "@useagent/agent-client/wire";
 import { Readable, Writable } from "node:stream";
@@ -19,9 +19,11 @@ import { runProgressIdentity, waitForReconnect } from "./acp-stream";
 import { resolveBaseUrl } from "./config";
 export type { RunLifecycleReader, ThreadEventReader } from "./acp-http";
 
+type PromptInput = { readonly prompt: string; readonly idempotencyKey: string };
+
 export interface AcpRunsClient {
-  createRun(input: { prompt: string }): Promise<{ runId: string; status: string }>;
-  reply(parentRunId: string, input: { prompt: string }): Promise<{ runId: string; status: string }>;
+  createRun(input: PromptInput): Promise<{ runId: string; status: string }>;
+  reply(parentRunId: string, input: PromptInput): Promise<{ runId: string; status: string }>;
   getThread(rootRunId: string): Promise<{ runs: readonly { id: string }[] }>;
 }
 
@@ -49,7 +51,8 @@ type Session = {
 
 type TerminalStatus = "completed" | "failed";
 const TERMINAL_STATUSES = new Set<TerminalStatus>(["completed", "failed"]);
-const DEFAULT_RECONNECT_DELAYS_MS = [500, 1_000, 2_000, 4_000] as const;
+/** Two minutes in all: long enough for the server to restart while a cloud run goes on. */
+const DEFAULT_RECONNECT_DELAYS_MS = [500, 1_000, 2_000, 4_000, 8_000, 15_000, 30_000, 30_000, 30_000] as const;
 const DEFAULT_LIFECYCLE_READ_TIMEOUT_MS = 5_000;
 function record(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
@@ -255,9 +258,14 @@ export function createUseAgentAcpAgent(deps: AcpAgentDeps): AgentApp {
       },
     };
     session.active = active;
-    const dispatch = session.latestRunId
-      ? runs.reply(session.latestRunId, { prompt: text })
-      : runs.createRun({ prompt: text });
+    const input: PromptInput = { prompt: text, idempotencyKey: crypto.randomUUID() };
+    const send = () => session.latestRunId ? runs.reply(session.latestRunId, input) : runs.createRun(input);
+    const dispatch = send().catch((error: unknown) => {
+      // Without a status the response was lost, maybe after the run was made: the same key finds that run.
+      const lost = error instanceof AgentClientError && error.status === undefined;
+      if (lost && !active.cancelled) return send();
+      throw error;
+    });
     let outcome:
       | { readonly type: "dispatched"; readonly handle: { runId: string; status: string } }
       | { readonly type: "cancelled" };
@@ -322,6 +330,11 @@ export function createUseAgentAcpAgent(deps: AcpAgentDeps): AgentApp {
       t3Anchors: new Map(),
     };
     const seenNotices = new Set<string>();
+    let streamedText = false;
+    let savedAnswer = "";
+    const keepAnswer = (run: Record<string, unknown> | null | undefined) => {
+      if (typeof run?.summary === "string") savedAnswer = run.summary;
+    };
     let notifications = Promise.resolve();
     let projectedTerminal: TerminalStatus | null = null;
     let snapshotTimer: ReturnType<typeof setTimeout> | null = null;
@@ -362,6 +375,8 @@ export function createUseAgentAcpAgent(deps: AcpAgentDeps): AgentApp {
       clearTimers();
       controller.abort();
       if (status === "completed") {
+        // Not every engine streams its text; a turn never ends as done with nothing to read.
+        if (!streamedText && savedAnswer) emit(savedAnswer);
         phase = "settled";
         void notifications.then(() => result.resolve({ stopReason: "end_turn" }));
         return;
@@ -390,7 +405,10 @@ export function createUseAgentAcpAgent(deps: AcpAgentDeps): AgentApp {
       if (phase !== "streaming") return;
       if (event === "native") {
         const chunk = nativeText(payload, handle.runId, textState);
-        if (chunk) emit(chunk);
+        if (chunk) {
+          streamedText = true;
+          emit(chunk);
+        }
         const frame = payload.runId === handle.runId ? parseNativeFrame(payload.frame) : null;
         if (frame && !seenNotices.has(frame.eventId)) {
           const approval =
@@ -407,12 +425,16 @@ export function createUseAgentAcpAgent(deps: AcpAgentDeps): AgentApp {
       } else if (event === "snapshot" && Array.isArray(payload.runs)) {
         const row = payload.runs.map(record).find((candidate) => candidate?.id === handle.runId);
         const status = row?.status;
+        keepAnswer(row);
         if (TERMINAL_STATUSES.has(status as TerminalStatus)) {
           projectTerminal(status as TerminalStatus);
         }
       } else if (event === "run") {
         const status = terminalRunStatus(payload, handle.runId);
-        if (status) projectTerminal(status);
+        if (status) {
+          keepAnswer(record(payload.run));
+          projectTerminal(status);
+        }
       } else if (event === "canonical-complete") {
         const complete = record(payload.complete);
         if (complete?.runId === handle.runId && projectedTerminal) finish(projectedTerminal);

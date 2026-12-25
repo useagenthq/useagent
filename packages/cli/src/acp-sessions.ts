@@ -26,10 +26,12 @@ function validStoredSession(value: unknown, sessionId: string): value is StoredS
 }
 
 export function acpSessionStateDir(env: Record<string, string | undefined>): string {
-  const override = env.USEAGENT_ACP_STATE_DIR?.trim();
-  if (override) return override;
-  const stateHome = env.XDG_STATE_HOME?.trim();
-  return join(stateHome || join(env.HOME?.trim() || homedir(), ".local", "state"), "useagent", "acp-sessions");
+  const stateHome =
+    env.USEAGENT_ACP_STATE_DIR?.trim() ||
+    env.XDG_STATE_HOME?.trim() ||
+    join(env.HOME?.trim() || homedir(), ".local", "state");
+  // Always a directory of our own: AcpSessionMap makes it private and deletes its oldest records.
+  return join(stateHome, "useagent", "acp-sessions");
 }
 
 export class AcpSessionMap {

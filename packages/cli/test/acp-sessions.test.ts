@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AcpSessionMap, acpSessionStateDir } from "../src/acp-sessions";
@@ -10,7 +10,7 @@ describe("ACP session state map", () => {
       USEAGENT_ACP_STATE_DIR: "/custom/state",
       XDG_STATE_HOME: "/ignored",
       HOME: "/also-ignored",
-    })).toBe("/custom/state");
+    })).toBe("/custom/state/useagent/acp-sessions");
     expect(acpSessionStateDir({ XDG_STATE_HOME: "/xdg", HOME: "/home/test" }))
       .toBe("/xdg/useagent/acp-sessions");
     expect(acpSessionStateDir({ HOME: "/home/test" }))
@@ -93,6 +93,23 @@ describe("ACP session state map", () => {
       expect(stored).not.toContain("session-1.json");
       expect(await sessions.get("session-2")).toBe("thread-2");
       expect(await sessions.get("newest")).toBe("newest-thread");
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  test("a directory the user names keeps its rights and every file of its own", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "useagent-acp-shared-"));
+    try {
+      await chmod(directory, 0o755);
+      const own = Array.from({ length: 501 }, (_, index) => `settings-${index}.json`);
+      await Promise.all(own.map((name) => writeFile(join(directory, name), "{}")));
+      const sessions = new AcpSessionMap(acpSessionStateDir({ USEAGENT_ACP_STATE_DIR: directory }));
+      await sessions.remember("editor-id", "thread-id");
+      expect(await sessions.get("editor-id")).toBe("thread-id");
+      expect((await stat(directory)).mode & 0o777).toBe(0o755);
+      const left = new Set(await readdir(directory));
+      expect(own.filter((name) => !left.has(name))).toEqual([]);
     } finally {
       await rm(directory, { recursive: true, force: true });
     }

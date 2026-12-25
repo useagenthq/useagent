@@ -147,9 +147,9 @@ Each alias is stored as an independent record in
 `$XDG_STATE_HOME/useagent/acp-sessions/`, or in
 `~/.local/state/useagent/acp-sessions/` when `XDG_STATE_HOME` is unset. Set
 `USEAGENT_ACP_STATE_DIR` to use another directory, for example when isolating an
-editor or test environment. The directory retains the 500 most recently saved
-session aliases and each record contains a schema version, the ACP session ID,
-and the thread ID.
+editor or test environment; the records then go to `useagent/acp-sessions/`
+inside it. That folder retains the 500 most recently saved session aliases and
+each record contains a schema version, the ACP session ID, and the thread ID.
 
 This first ACP slice does not send tool-call rows, accept approvals in the
 editor, or stop the cloud run on `session/cancel`. An approval produces one
