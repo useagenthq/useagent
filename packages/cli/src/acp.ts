@@ -51,9 +51,11 @@ type Session = {
 
 type TerminalStatus = "completed" | "failed";
 const TERMINAL_STATUSES = new Set<TerminalStatus>(["completed", "failed"]);
-/** Two minutes in all: long enough for the server to restart while a cloud run goes on. */
+/** Two minutes of waiting while nothing new arrives: the server can restart while a cloud run goes on. */
 const DEFAULT_RECONNECT_DELAYS_MS = [500, 1_000, 2_000, 4_000, 8_000, 15_000, 30_000, 30_000, 30_000] as const;
 const DEFAULT_LIFECYCLE_READ_TIMEOUT_MS = 5_000;
+/** A revoked key or a deleted thread: asking again changes nothing. */
+const REFUSED_STATUSES: ReadonlySet<number | undefined> = new Set([401, 403, 404]);
 function record(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -375,7 +377,7 @@ export function createUseAgentAcpAgent(deps: AcpAgentDeps): AgentApp {
       clearTimers();
       controller.abort();
       if (status === "completed") {
-        // Not every engine streams its text; a turn never ends as done with nothing to read.
+        // Not every engine streams its text: then the saved answer is shown.
         if (!streamedText && savedAnswer) emit(savedAnswer);
         phase = "settled";
         void notifications.then(() => result.resolve({ stopReason: "end_turn" }));
@@ -469,8 +471,14 @@ export function createUseAgentAcpAgent(deps: AcpAgentDeps): AgentApp {
               onFrame(event, payload);
             },
           });
-        } catch {
+        } catch (error) {
           // A dropped SSE and a clean early EOF use the same bounded reconnect path.
+          if (error instanceof AgentClientError && REFUSED_STATUSES.has(error.status)) break;
+        }
+        if (phase === "streaming") {
+          // The next connection says again whether the run ended, and replays a text cut off here.
+          clearTimers();
+          projectedTerminal = null;
         }
         attempt = deliveredNewProgress ? 1 : attempt + 1;
       }

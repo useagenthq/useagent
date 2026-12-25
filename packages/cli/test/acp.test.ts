@@ -630,6 +630,34 @@ describe("UseAgent ACP agent", () => {
     });
   });
 
+  test("a stream dropped after the run ended is read again, so no answer ends half way", async () => {
+    let connections = 0;
+    const readEvents: ThreadEventReader = async ({ runId, onFrame }) => {
+      connections++;
+      if (connections === 2) {
+        onFrame("snapshot", { runs: [{ id: runId, status: "completed", summary: "The total is 42." }] });
+        return;
+      }
+      onFrame("native", native(runId, "step", "part.step.started", {}, { messageId: "answer" }));
+      const text = connections === 1 ? "The total is " : "The total is 42.";
+      onFrame("native", native(runId, "text", "part.text", { text }, { messageId: "answer", seq: connections }));
+      if (connections === 1) return;
+      onFrame("done", { runId, status: "completed" });
+      onFrame("canonical-complete", { complete: { runId } });
+    };
+    await withAgent({
+      // The third connection comes long after the wait for late text is over.
+      baseUrl: BASE, client: fakeClient(), readEvents, snapshotSettleMs: 1, reconnectDelaysMs: [0, 40],
+    }, async (agent, updates) => {
+      await initialize(agent);
+      const id = await newSession(agent);
+      expect(await agent.request(methods.agent.session.prompt, {
+        sessionId: id, prompt: [{ type: "text", text: "add it up" }],
+      })).toEqual({ stopReason: "end_turn" });
+      expect(textUpdates(updates)).toEqual(["The total is ", "42."]);
+    });
+  });
+
   test("resume and snapshot frames do not reset the reconnect budget", async () => {
     let connections = 0;
     const readEvents: ThreadEventReader = async ({ runId, onFrame }) => {
@@ -731,6 +759,29 @@ describe("UseAgent ACP agent", () => {
       });
     } finally {
       fetchSpy.mockRestore();
+    }
+  });
+
+  test("a refused stream is not asked for again", async () => {
+    for (const status of [401, 403, 404]) {
+      const fetchSpy = spyOn(globalThis, "fetch").mockImplementation((async () =>
+        new Response("no", { status })) as unknown as typeof fetch);
+      try {
+        await withAgent({
+          baseUrl: BASE, apiKey: "uak_test_only", client: fakeClient(), reconnectDelaysMs: [0, 0, 0, 0],
+        }, async (agent) => {
+          await initialize(agent);
+          const id = await newSession(agent);
+          const error = await agent.request("session/prompt", {
+            sessionId: id,
+            prompt: [{ type: "text", text: "revoked" }],
+          }).then(() => null, (value) => value as RequestError);
+          expect({ status, calls: fetchSpy.mock.calls.length }).toEqual({ status, calls: 1 });
+          expect(error?.message).toContain("cloud run may still be going");
+        });
+      } finally {
+        fetchSpy.mockRestore();
+      }
     }
   });
 

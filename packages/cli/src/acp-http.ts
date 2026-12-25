@@ -1,3 +1,4 @@
+import { AgentClientError } from "@useagent/agent-client/api";
 import { decodeApiRunLifecycle, type ApiRunLifecycle } from "@useagent/agent-client/wire";
 import { readEventStream } from "./herdr";
 
@@ -41,7 +42,7 @@ export const readThreadEvents: ThreadEventReader = async (request) => {
     signal: request.signal,
   });
   if (!response.ok || !response.body) {
-    throw new Error(`GET thread-events returned HTTP ${response.status}`);
+    throw new AgentClientError("http_error", `GET thread-events returned HTTP ${response.status}`, response.status);
   }
   await readEventStream(response.body, (event, data) => {
     try {
