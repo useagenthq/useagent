@@ -111,8 +111,10 @@ claude mcp add useagent-fleet -- bunx @useagent/cli mcp
 ### Use UseAgent from Zed (ACP)
 
 `useagent acp` starts an Agent Client Protocol v1 agent over stdio. It creates
-normal cloud runs, streams assistant text into the editor, and sends later
-prompts as replies in the same UseAgent thread.
+normal cloud runs, streams assistant text and top-level tool-call rows into the
+editor, and sends later prompts as replies in the same UseAgent thread. Tool
+rows show the tool name and a short target such as the program, file path, or
+host, plus live status.
 
 Add a custom agent server to Zed's `settings.json`:
 
@@ -151,7 +153,7 @@ editor or test environment; the records then go to `useagent/acp-sessions/`
 inside it. That folder retains the 500 most recently saved session aliases and
 each record contains a schema version, the ACP session ID, and the thread ID.
 
-This first ACP slice does not send tool-call rows, accept approvals in the
+This first ACP slice sends tool-call rows, but does not accept approvals in the
 editor, or stop the cloud run on `session/cancel`. An approval produces one
 message with the web session link. Cancel stops following and resolves the ACP
 turn as cancelled, while the cloud run continues until it finishes or is

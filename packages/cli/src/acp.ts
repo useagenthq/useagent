@@ -6,6 +6,7 @@ import {
   ndJsonStream,
   type AgentApp,
   type ContentBlock,
+  type SessionUpdate,
   type Stream,
 } from "@agentclientprotocol/sdk";
 import { AgentClientError, createAgentClient } from "@useagent/agent-client/api";
@@ -16,6 +17,7 @@ import packageJson from "../package.json";
 import { readRunLifecycle, readThreadEvents, type RunLifecycleReader, type ThreadEventReader } from "./acp-http";
 import { AcpSessionMap, acpSessionStateDir } from "./acp-sessions";
 import { runProgressIdentity, waitForReconnect } from "./acp-stream";
+import { AcpToolState } from "./acp-tools";
 import { resolveBaseUrl } from "./config";
 export type { RunLifecycleReader, ThreadEventReader } from "./acp-http";
 
@@ -331,6 +333,7 @@ export function createUseAgentAcpAgent(deps: AcpAgentDeps): AgentApp {
       stepMessages: new Set(),
       t3Anchors: new Map(),
     };
+    const toolState = new AcpToolState();
     const seenNotices = new Set<string>();
     let streamedText = false;
     let savedAnswer = "";
@@ -348,15 +351,22 @@ export function createUseAgentAcpAgent(deps: AcpAgentDeps): AgentApp {
       if (lifecycleTimer) clearTimeout(lifecycleTimer);
       snapshotTimer = lifecycleTimer = null;
     };
-    const emit = (value: string) => {
+    const emitUpdate = (update: SessionUpdate) => {
       if (phase === "settled") return;
       notifications = notifications.then(() => peer.notify(methods.client.session.update, {
         sessionId: session.id,
-        update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: value } },
+        update,
       })).catch(() => {});
+    };
+    const emit = (value: string) => emitUpdate({
+      sessionUpdate: "agent_message_chunk", content: { type: "text", text: value },
+    });
+    const closeTools = (status: "completed" | "failed") => {
+      for (const update of toolState.closingUpdates(status)) emitUpdate(update);
     };
     const settleCancelled = () => {
       if (phase === "settled") return;
+      closeTools("failed");
       phase = "settled";
       controller.abort();
       (lifecycleController as AbortController | null)?.abort();
@@ -365,6 +375,7 @@ export function createUseAgentAcpAgent(deps: AcpAgentDeps): AgentApp {
     };
     const settleFailed = () => {
       if (phase !== "finalizing") return;
+      closeTools("failed");
       phase = "settled";
       lifecycleController?.abort();
       clearTimers();
@@ -379,6 +390,7 @@ export function createUseAgentAcpAgent(deps: AcpAgentDeps): AgentApp {
       if (status === "completed") {
         // Not every engine streams its text: then the saved answer is shown.
         if (!streamedText && savedAnswer) emit(savedAnswer);
+        closeTools("completed");
         phase = "settled";
         void notifications.then(() => result.resolve({ stopReason: "end_turn" }));
         return;
@@ -412,6 +424,10 @@ export function createUseAgentAcpAgent(deps: AcpAgentDeps): AgentApp {
           emit(chunk);
         }
         const frame = payload.runId === handle.runId ? parseNativeFrame(payload.frame) : null;
+        if (frame) {
+          const toolUpdate = toolState.project(frame);
+          if (toolUpdate) emitUpdate(toolUpdate);
+        }
         if (frame && !seenNotices.has(frame.eventId)) {
           const approval =
             (frame.provider === "t3" && frame.eventType === "approval.requested") ||
@@ -483,11 +499,12 @@ export function createUseAgentAcpAgent(deps: AcpAgentDeps): AgentApp {
         attempt = deliveredNewProgress ? 1 : attempt + 1;
       }
       if (phase === "streaming" && !controller.signal.aborted) {
+        closeTools("failed");
         phase = "settled";
-        result.reject(RequestError.internalError(
+        void notifications.then(() => result.reject(RequestError.internalError(
           { runId: handle.runId },
           `Lost the event stream. The cloud run may still be going in the UseAgent web app: ${webUrl}`,
-        ));
+        )));
       }
     })();
 
