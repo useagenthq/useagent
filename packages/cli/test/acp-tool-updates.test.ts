@@ -211,7 +211,7 @@ describe("UseAgent ACP tool updates", () => {
     });
   });
 
-  test("fails an open tool before session cancel settles", async () => {
+  test("leaves an open tool to the editor, which marks it itself, when the editor stops following", async () => {
     const started = Promise.withResolvers<void>();
     const readEvents: ThreadEventReader = ({ runId, onFrame, signal }) => new Promise((resolve) => {
       onFrame("native", toolNative(runId, "part.tool.running", { tool: "bash", state: { status: "running" } }));
@@ -227,6 +227,31 @@ describe("UseAgent ACP tool updates", () => {
       await started.promise;
       await agent.notify(methods.agent.session.cancel, { sessionId: id });
       expect(await prompt).toEqual({ stopReason: "cancelled" });
+      expect(toolUpdates(updates)).toEqual([
+        { sessionUpdate: "tool_call", toolCallId: "part-tool-1", title: "bash", kind: "execute", status: "in_progress" },
+      ]);
+    });
+  });
+
+  test("fails an open tool of a run that was stopped in the web app", async () => {
+    const readEvents: ThreadEventReader = async ({ runId, onFrame }) => {
+      onFrame("native", toolNative(runId, "part.tool.running", { tool: "bash", state: { status: "running" } }));
+      onFrame("done", { runId, status: "failed" });
+      onFrame("canonical-complete", { complete: { runId } });
+    };
+    await withAgent({
+      baseUrl: BASE,
+      client: fakeClient(),
+      readEvents,
+      readLifecycle: async ({ runId }) => ({
+        id: runId, thread_id: "run-1", status: "failed", cancelled: true,
+      }),
+    }, async (agent, updates) => {
+      await initialize(agent);
+      const id = await newSession(agent);
+      expect(await agent.request(methods.agent.session.prompt, {
+        sessionId: id, prompt: [{ type: "text", text: "run" }],
+      })).toEqual({ stopReason: "cancelled" });
       expect(toolUpdates(updates)).toEqual([
         { sessionUpdate: "tool_call", toolCallId: "part-tool-1", title: "bash", kind: "execute", status: "in_progress" },
         { sessionUpdate: "tool_call_update", toolCallId: "part-tool-1", status: "failed" },

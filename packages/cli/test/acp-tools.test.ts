@@ -142,6 +142,44 @@ describe("ACP tool mapping", () => {
     }, { provider: "t3", callId: "tool-4" }))?.status).toBe("failed");
     expect(acpToolSnapshot(frame("t3.activity.tool.started", {}, { provider: "t3", callId: null }))).toBeNull();
   });
+
+  /** A row of the hosted runtime, as `backend/src/engines/runtime-v2-view.ts` builds it. */
+  const hosted = (phase: "updated" | "completed", payload: Record<string, unknown>, tone = "tool") =>
+    acpToolSnapshot(frame(`t3.activity.tool.${phase}`, { kind: `tool.${phase}`, tone, payload }, { provider: "t3", partId: "activity-1", callId: "tool-1" }));
+
+  test("names a hosted command by its program and an edit by its file, which carry no tool name", () => {
+    const command = (line: string) => hosted("updated", {
+      title: null, status: "running", itemType: "command_execution", data: { input: { command: line }, item: { id: "tool-1", command: line } },
+    });
+    expect(command("sed -i 's/red/green/' index.html")).toMatchObject({ name: "bash", title: "bash: sed", kind: "execute", status: "in_progress" });
+    // Codex hands every command to a shell, and many step into a folder first.
+    expect(command(`/bin/bash -lc "python3 - <<'PY'\nprint(1)\nPY"`)?.title).toBe("bash: python3");
+    expect(command("cd /root/work/app && FOO=1 bun test")?.title).toBe("bash: bun");
+    expect(command(`/bin/bash -lc 'cd /root/work/app\ncd packages && npm ci'`)?.title).toBe("bash: npm");
+    expect(command("cd /root/work/app")?.title).toBe("bash: cd");
+
+    const edited = (...paths: string[]) => hosted("completed", {
+      title: null, status: "completed", itemType: "file_change", data: { files: paths.map((path) => ({ path, kind: "update" })) },
+    });
+    expect(edited("/root/work/useagenthq/demo-useagent/README.md"))
+      .toMatchObject({ name: "edit", title: "edit: /root/work/useagenthq/demo-useagent/README.md", kind: "edit", status: "completed" });
+    expect(edited("/root/work/a.ts", "/root/work/b.ts", "/root/work/c.ts")?.title).toBe("edit: /root/work/a.ts and 2 more");
+    expect(edited()?.title).toBe("edit");
+    expect(hosted("updated", { status: "running", itemType: "dynamic_tool_call", toolName: "file_search", data: { arguments: { pattern: "**/*.ts" } } }))
+      .toMatchObject({ title: "file_search: **/*.ts", kind: "search" });
+  });
+
+  test("does not call a stopped or refused call completed", () => {
+    const ended = (status: string) => hosted("completed", { status, itemType: "command_execution", data: { input: { command: "bun test" } } })?.status;
+    expect(ended("completed")).toBe("completed");
+    for (const status of ["failed", "interrupted", "cancelled", "declined", "denied", "rejected"]) expect([status, ended(status)]).toEqual([status, "failed"]);
+  });
+
+  test("cuts a long title between characters", () => {
+    const title = acpToolSnapshot(frame("part.tool", { tool: "read", state: { input: { path: `${"a.".repeat(55)}😀.txt` } } }))?.title;
+    expect(title).toEndWith("a.😀...");
+    expect(title?.isWellFormed()).toBe(true);
+  });
 });
 
 describe("ACP tool state", () => {

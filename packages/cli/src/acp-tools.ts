@@ -11,6 +11,15 @@ export interface AcpToolSnapshot {
   readonly status: ToolCallStatus;
 }
 
+/** One frame about one call, as far as the frame tells it. */
+interface ToolRow {
+  readonly toolCallId: string;
+  /** null when the frame leaves it out, as a later one of the same call may. */
+  readonly name: string | null;
+  readonly input: Record<string, unknown> | null;
+  readonly status: ToolCallStatus;
+}
+
 const record = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === "object" && !Array.isArray(value)
     ? value as Record<string, unknown>
@@ -26,7 +35,8 @@ const firstString = (...values: unknown[]): string | null => {
 function bounded(value: string): string {
   const compact = value.replace(/\s+/g, " ").trim();
   if (compact.length <= ACP_TOOL_TITLE_LIMIT) return compact;
-  return `${compact.slice(0, ACP_TOOL_TITLE_LIMIT - 3).trimEnd()}...`;
+  // By characters: half of an emoji is not valid text, and a strict client refuses the whole message.
+  return `${[...compact].slice(0, ACP_TOOL_TITLE_LIMIT - 3).join("").trimEnd()}...`;
 }
 
 const SECRET_LIKE =
@@ -43,7 +53,8 @@ function compactValue(value: unknown): string | null {
 function safePath(value: unknown): string | null {
   const compact = compactValue(value);
   if (!compact || compact.includes("@") || /^[a-z][a-z\d+.-]*:/i.test(compact)) return null;
-  return SECRET_LIKE.test(compact) || TOKEN_LIKE.test(compact) ? null : compact;
+  // Folder by folder: with its slashes, nearly every path in a cloud computer looks like one long token.
+  return SECRET_LIKE.test(compact) || compact.split("/").some((part) => TOKEN_LIKE.test(part)) ? null : compact;
 }
 
 function safePattern(value: unknown): string | null {
@@ -52,8 +63,14 @@ function safePattern(value: unknown): string | null {
   return compact;
 }
 
+/** Codex hands every command to a shell, and many step into a folder first: the program is what comes after. */
+function ownCommand(command: string): string {
+  const inShell = /^\S*sh\s+-l?c\s+(["']?)(.*)\1$/su.exec(command.trim())?.[2] ?? command;
+  return inShell.replace(/^(?:\s*cd\s+[^\s;&|][^\n;&|]*(?:&&|[;\n]))+/u, "");
+}
+
 function safeProgram(value: unknown): string | null {
-  const command = compactValue(value);
+  const command = typeof value === "string" ? compactValue(ownCommand(value)) : null;
   if (!command) return null;
   const tokens = command.match(/(?:[^\s"'\\]+|"(?:\\.|[^"])*"|'[^']*')+/g) ?? [];
   const first = tokens.find((token) => !/^[A-Za-z_][A-Za-z\d_]*=/.test(token));
@@ -84,7 +101,7 @@ function toolKind(name: string): ToolKind {
   if (/^(bash|shell|exec|execute|exec_command|command|terminal|run_command|write_stdin)$/.test(value)) {
     return "execute";
   }
-  if (/^(search|grep|rg|find|glob|list_files|web_search|websearch)$/.test(value)) return "search";
+  if (/^(search|grep|rg|find|glob|list_files|file_search|web_search|websearch)$/.test(value)) return "search";
   if (/^(fetch|webfetch|web_fetch|http_get|download)$/.test(value)) return "fetch";
   if (/^(think|reason|reasoning|todowrite|update_plan)$/.test(value)) return "think";
   return "other";
@@ -118,52 +135,75 @@ function partStatus(eventType: string, state: Record<string, unknown> | null): T
   return "in_progress";
 }
 
-function toolPart(frame: NativeFrame): AcpToolSnapshot | null {
+function toolPart(frame: NativeFrame): ToolRow | null {
   const toolCallId = frame.native.partId ?? frame.native.callId;
   if (!frame.eventType.startsWith("part.tool") || !toolCallId) return null;
   const payload = record(frame.payload);
   const state = record(payload?.state);
-  const name = firstString(payload?.tool, payload?.name) ?? "tool";
-  const input = record(state?.input) ?? record(payload?.input);
   return {
     toolCallId,
-    name,
-    title: title(name, input),
-    kind: toolKind(name),
+    name: firstString(payload?.tool, payload?.name),
+    input: record(state?.input) ?? record(payload?.input),
     status: partStatus(frame.eventType, state),
   };
 }
 
-function t3Tool(frame: NativeFrame): AcpToolSnapshot | null {
+/** The hosted runtime's rows that carry no tool name, called as the web app calls them. */
+const UNNAMED_TOOLS: Readonly<Record<string, string>> = {
+  command_execution: "bash",
+  file_change: "edit",
+  collab_agent_tool_call: "subagent",
+};
+
+/** How the runtime ends a call that did not do its work. ACP has one word for all of them. */
+const FAILED_STATUSES: ReadonlySet<string> = new Set([
+  "cancelled", "declined", "denied", "error", "failed", "interrupted", "rejected",
+]);
+
+/** The files of an edit as one target: the first, and how many more. */
+function editedFiles(files: unknown): Record<string, unknown> | null {
+  if (!Array.isArray(files)) return null;
+  const first = firstString(record(files[0])?.path);
+  return first ? { path: files.length > 1 ? `${first} and ${files.length - 1} more` : first } : null;
+}
+
+function t3Tool(frame: NativeFrame): ToolRow | null {
   if (!frame.eventType.startsWith("t3.activity.tool.") || !frame.native.callId) return null;
   const activity = record(frame.payload);
   const payload = record(activity?.payload);
   if (frame.eventType === "t3.activity.tool.progress" && payload?.taskId) return null;
   const data = record(payload?.data);
   const item = record(data?.item) ?? data;
-  const name = firstString(payload?.toolName, item?.toolName, payload?.name, item?.name) ?? "tool";
-  const input = record(item?.arguments) ?? record(payload?.arguments) ?? record(payload?.input);
   const nestedStatus = firstString(item?.status, payload?.status)?.toLowerCase();
   const failed = /\.(?:error|failed|denied)$/.test(frame.eventType) ||
-    nestedStatus === "error" || nestedStatus === "failed" ||
+    FAILED_STATUSES.has(nestedStatus ?? "") ||
     activity?.tone === "error";
   const completed = frame.eventType.endsWith(".completed");
   return {
     toolCallId: frame.native.callId,
-    name,
-    title: title(name, input),
-    kind: toolKind(name),
+    name: firstString(
+      payload?.toolName, item?.toolName, payload?.name, item?.name, UNNAMED_TOOLS[firstString(payload?.itemType) ?? ""],
+    ),
+    input: editedFiles(data?.files) ?? record(data?.input) ?? record(item?.arguments) ??
+      record(payload?.arguments) ?? record(payload?.input),
     status: failed ? "failed" : completed ? "completed" : "in_progress",
   };
 }
 
+/** Child-session rows stay in their own pane. */
+function toolRow(frame: NativeFrame): ToolRow | null {
+  return frame.native.parentSessionId === null ? toolPart(frame) ?? t3Tool(frame) : null;
+}
+
 /**
  * Project the native tool rows recognized by frontend/components/chat/timeline.ts
- * without importing frontend code. Child-session rows stay in their own pane.
+ * without importing frontend code.
  */
 export function acpToolSnapshot(frame: NativeFrame): AcpToolSnapshot | null {
-  if (frame.native.parentSessionId !== null) return null;
-  return toolPart(frame) ?? t3Tool(frame);
+  const row = toolRow(frame);
+  if (!row) return null;
+  const name = row.name ?? "tool";
+  return { toolCallId: row.toolCallId, name, title: title(name, row.input), kind: toolKind(name), status: row.status };
 }
 
 export class AcpToolState {
@@ -180,26 +220,14 @@ export class AcpToolState {
     const parentId = frame.native.parentSessionId;
     if (parentId && sessionId && parentId !== sessionId) this.#childSessions.add(sessionId);
     if (sessionId && this.#childSessions.has(sessionId)) return null;
-    const next = acpToolSnapshot(frame);
+    const next = toolRow(frame);
     if (!next) return null;
     const prior = this.#seen.get(next.toolCallId);
     if (prior && frame.seq <= prior.seq) return null;
-    const name = prior && next.name === "tool" ? prior.name : next.name;
-    let nextTitle = next.title;
-    if (prior && next.name === "tool") {
-      const payload = record(frame.payload);
-      const nested = record(payload?.payload);
-      const data = record(nested?.data);
-      const item = record(data?.item) ?? data;
-      const state = record(payload?.state);
-      const input = frame.eventType.startsWith("part.tool")
-        ? record(state?.input) ?? record(payload?.input)
-        : record(item?.arguments) ?? record(nested?.arguments) ?? record(nested?.input);
-      nextTitle = mainArgument(name, input) ? title(name, input) : prior.title;
-    }
-    const titleValue = prior && name === prior.name && nextTitle === bounded(name) && prior.title !== bounded(name)
-      ? prior.title
-      : nextTitle;
+    const name = next.name ?? prior?.name ?? "tool";
+    const nextTitle = title(name, next.input);
+    // A frame without a target takes none away.
+    const titleValue = prior && name === prior.name && nextTitle === bounded(name) ? prior.title : nextTitle;
     const ranks: Record<string, number> = { pending: 0, in_progress: 1, completed: 2, failed: 2 };
     const status = prior && (ranks[next.status] ?? 0) < (ranks[prior.status] ?? 0)
       ? prior.status
@@ -210,7 +238,7 @@ export class AcpToolState {
         sessionUpdate: "tool_call",
         toolCallId: next.toolCallId,
         title: titleValue,
-        kind: next.kind,
+        kind: toolKind(name),
         status,
       };
     }

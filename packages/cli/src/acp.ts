@@ -366,7 +366,6 @@ export function createUseAgentAcpAgent(deps: AcpAgentDeps): AgentApp {
     };
     const settleCancelled = () => {
       if (phase === "settled") return;
-      closeTools("failed");
       phase = "settled";
       controller.abort();
       (lifecycleController as AbortController | null)?.abort();
@@ -403,8 +402,9 @@ export function createUseAgentAcpAgent(deps: AcpAgentDeps): AgentApp {
         baseUrl: deps.baseUrl, apiKey, runId: handle.runId, signal: lifecycleController.signal,
       }).then((state) => {
         if (phase !== "finalizing") return;
-        if (state.cancelled) settleCancelled();
-        else settleFailed();
+        if (!state.cancelled) return settleFailed();
+        closeTools("failed");
+        settleCancelled();
       }, settleFailed);
     };
     const projectTerminal = (status: TerminalStatus) => {
@@ -413,6 +413,7 @@ export function createUseAgentAcpAgent(deps: AcpAgentDeps): AgentApp {
       snapshotTimer = setTimeout(() => projectedTerminal && finish(projectedTerminal), deps.snapshotSettleMs ?? 5_000);
       snapshotTimer.unref?.();
     };
+    // The run goes on, and so do its open tools. The editor marks their rows itself (ACP, "Cancellation").
     cancelAfterDispatch = () => { emit(cancelNotice); settleCancelled(); };
 
     const onFrame = (event: string, payload: Record<string, unknown>) => {
