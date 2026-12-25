@@ -7,6 +7,7 @@ import { CliError } from "../src/errors";
 import {
   type HelpRequest,
   isHelpRequest,
+  parseAcpArgs,
   parseFanArgs,
   parseMcpArgs,
   parseRunArgs,
@@ -159,6 +160,14 @@ describe("parseMcpArgs", () => {
   });
 });
 
+describe("parseAcpArgs", () => {
+  test("returns help before -- and otherwise ignores args", () => {
+    expect(parseAcpArgs([])).toEqual({});
+    expect(parseAcpArgs(["--help"])).toEqual({ help: true });
+    expect(parseAcpArgs(["--", "--help"])).toEqual({});
+  });
+});
+
 describe("CLI help", () => {
   const repoRoot = join(import.meta.dir, "..", "..", "..");
   const binPath = join(repoRoot, "packages", "cli", "src", "bin.ts");
@@ -191,6 +200,7 @@ describe("CLI help", () => {
     ["fan", "-h"],
     ["status", "-h"],
     ["mcp", "-h"],
+    ["acp", "-h"],
   ] as const) {
     test(`${command} ${flag} succeeds without an API key`, async () => {
       const result = await spawnCli([command, flag]);

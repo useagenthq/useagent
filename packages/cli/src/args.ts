@@ -10,6 +10,7 @@ export const USAGE_LINES = {
   fan: 'useagent fan <tasks.jsonl> [--parallel <n>] [--qc "<verifier prompt>"] [--out <results.jsonl>]',
   status: "useagent status <runId>",
   mcp: "useagent mcp",
+  acp: "useagent acp",
 } as const;
 
 export type CommandName = keyof typeof USAGE_LINES;
@@ -29,6 +30,7 @@ Usage:
   ${USAGE_LINES.fan}
   ${USAGE_LINES.status}
   ${USAGE_LINES.mcp}
+  ${USAGE_LINES.acp}
 
 ${ENVIRONMENT}`;
 
@@ -52,6 +54,7 @@ export interface StatusArgs {
 }
 
 export interface McpArgs {}
+export interface AcpArgs {}
 
 export interface HelpRequest {
   readonly help: true;
@@ -202,5 +205,9 @@ export function parseStatusArgs(argv: readonly string[]): StatusArgs | HelpReque
 }
 
 export function parseMcpArgs(argv: readonly string[]): McpArgs | HelpRequest {
+  return requestsHelp(argv, new Set()) ? HELP_REQUEST : {};
+}
+
+export function parseAcpArgs(argv: readonly string[]): AcpArgs | HelpRequest {
   return requestsHelp(argv, new Set()) ? HELP_REQUEST : {};
 }
