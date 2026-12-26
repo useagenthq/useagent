@@ -214,6 +214,8 @@ export class AcpToolState {
   >();
   readonly #childSessions = new Set<string>();
 
+  constructor(private readonly runId: string) {}
+
   project(frame: NativeFrame): SessionUpdate | null {
     const sessionId = frame.native.sessionId;
     // Pi stamps its own session as the parent on child lifecycle rows, so only a
@@ -223,7 +225,8 @@ export class AcpToolState {
     if (sessionId && this.#childSessions.has(sessionId)) return null;
     const next = toolRow(frame);
     if (!next) return null;
-    const prior = this.#seen.get(next.toolCallId);
+    const toolCallId = `${this.runId}:${next.toolCallId}`;
+    const prior = this.#seen.get(toolCallId);
     if (prior && frame.seq <= prior.seq) return null;
     const name = next.name ?? prior?.name ?? "tool";
     const nextTitle = title(name, next.input);
@@ -233,11 +236,11 @@ export class AcpToolState {
     const status = prior && (ranks[next.status] ?? 0) < (ranks[prior.status] ?? 0)
       ? prior.status
       : next.status;
-    this.#seen.set(next.toolCallId, { name, title: titleValue, status, seq: frame.seq });
+    this.#seen.set(toolCallId, { name, title: titleValue, status, seq: frame.seq });
     if (!prior) {
       return {
         sessionUpdate: "tool_call",
-        toolCallId: next.toolCallId,
+        toolCallId,
         title: titleValue,
         kind: toolKind(name),
         status,
@@ -248,7 +251,7 @@ export class AcpToolState {
     if (!titleChanged && !statusChanged) return null;
     return {
       sessionUpdate: "tool_call_update",
-      toolCallId: next.toolCallId,
+      toolCallId,
       ...(titleChanged ? { title: titleValue } : {}),
       ...(statusChanged ? { status } : {}),
     };

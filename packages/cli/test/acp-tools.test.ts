@@ -105,12 +105,12 @@ describe("ACP tool mapping", () => {
     const completed = frame("part.tool.completed", {
       tool: "bash", input: { command: "/usr/bin/bun test" }, state: { status: "completed" },
     }, { provider: "pi", partId: null, callId: "pi-call", seq: 2 });
-    const state = new AcpToolState();
+    const state = new AcpToolState("run-1");
     expect(state.project(started)).toEqual({
-      sessionUpdate: "tool_call", toolCallId: "pi-call", title: "bash: bun", kind: "execute", status: "in_progress",
+      sessionUpdate: "tool_call", toolCallId: "run-1:pi-call", title: "bash: bun", kind: "execute", status: "in_progress",
     });
     expect(state.project(completed)).toEqual({
-      sessionUpdate: "tool_call_update", toolCallId: "pi-call", status: "completed",
+      sessionUpdate: "tool_call_update", toolCallId: "run-1:pi-call", status: "completed",
     });
   });
 
@@ -188,21 +188,21 @@ describe("ACP tool mapping", () => {
 
 describe("ACP tool state", () => {
   test("emits one creation and patches only changed title or status", () => {
-    const state = new AcpToolState();
+    const state = new AcpToolState("run-1");
     const pending = frame("part.tool", { tool: "bash", state: { status: "pending" } });
     expect(state.project(pending)).toEqual({
-      sessionUpdate: "tool_call", toolCallId: "part-1", title: "bash", kind: "execute", status: "pending",
+      sessionUpdate: "tool_call", toolCallId: "run-1:part-1", title: "bash", kind: "execute", status: "pending",
     });
     expect(state.project(pending)).toBeNull();
     expect(state.project(frame("part.tool.running", {
       tool: "bash", state: { status: "running", input: { command: "bun test" } },
     }, { seq: 2 }))).toEqual({
-      sessionUpdate: "tool_call_update", toolCallId: "part-1", title: "bash: bun", status: "in_progress",
+      sessionUpdate: "tool_call_update", toolCallId: "run-1:part-1", title: "bash: bun", status: "in_progress",
     });
     expect(state.project(frame("part.tool.completed", {
       tool: "bash", state: { status: "completed", input: { command: "bun test" } },
     }, { seq: 3 }))).toEqual({
-      sessionUpdate: "tool_call_update", toolCallId: "part-1", status: "completed",
+      sessionUpdate: "tool_call_update", toolCallId: "run-1:part-1", status: "completed",
     });
     expect(state.project(frame("part.tool.completed", {
       tool: "bash", state: { status: "completed", input: { command: "bun test" } },
@@ -210,17 +210,17 @@ describe("ACP tool state", () => {
   });
 
   test("emits a title-only patch when later input adds a safe target", () => {
-    const state = new AcpToolState();
+    const state = new AcpToolState("run-1");
     state.project(frame("part.tool.running", { tool: "read", state: { status: "running" } }));
     expect(state.project(frame("part.tool.running", {
       tool: "read", state: { status: "running", input: { path: "src/later.ts" } },
     }, { seq: 2 }))).toEqual({
-      sessionUpdate: "tool_call_update", toolCallId: "part-1", title: "read: src/later.ts",
+      sessionUpdate: "tool_call_update", toolCallId: "run-1:part-1", title: "read: src/later.ts",
     });
   });
 
   test("does not regress status or discard a richer title", () => {
-    const state = new AcpToolState();
+    const state = new AcpToolState("run-1");
     state.project(frame("part.tool.running", {
       tool: "read", state: { status: "running", input: { path: "src/kept.ts" } },
     }));
@@ -230,34 +230,34 @@ describe("ACP tool state", () => {
     expect(state.project(frame("part.tool.completed", {
       state: { status: "completed" },
     }, { seq: 3 }))).toEqual({
-      sessionUpdate: "tool_call_update", toolCallId: "part-1", status: "completed",
+      sessionUpdate: "tool_call_update", toolCallId: "run-1:part-1", status: "completed",
     });
   });
 
   test("keeps the prior tool name when a terminal frame omits it", () => {
-    const state = new AcpToolState();
+    const state = new AcpToolState("run-1");
     state.project(frame("part.tool.running", {
       tool: "bash", state: { status: "running", input: { command: "bun test" } },
     }));
     expect(state.project(frame("part.tool.completed", {
       state: { status: "completed" },
     }, { seq: 2 }))).toEqual({
-      sessionUpdate: "tool_call_update", toolCallId: "part-1", status: "completed",
+      sessionUpdate: "tool_call_update", toolCallId: "run-1:part-1", status: "completed",
     });
   });
 
   test("uses the prior tool name with a newly available safe target", () => {
-    const state = new AcpToolState();
+    const state = new AcpToolState("run-1");
     state.project(frame("part.tool.running", { tool: "bash", state: { status: "running" } }));
     expect(state.project(frame("part.tool.running", {
       state: { status: "running", input: { command: "bun test" } },
     }, { seq: 2 }))).toEqual({
-      sessionUpdate: "tool_call_update", toolCallId: "part-1", title: "bash: bun",
+      sessionUpdate: "tool_call_update", toolCallId: "run-1:part-1", title: "bash: bun",
     });
   });
 
   test("learns child session ids and ignores T3 child task progress", () => {
-    const state = new AcpToolState();
+    const state = new AcpToolState("run-1");
     expect(state.project(frame("session.started", {}, {
       partId: null, callId: null, parentSessionId: "root", sessionId: "child",
     }))).toBeNull();
@@ -274,7 +274,7 @@ describe("ACP tool state", () => {
   });
 
   test("keeps root tools after a Pi child row stamped with its own session as parent", () => {
-    const state = new AcpToolState();
+    const state = new AcpToolState("run-1");
     expect(state.project(frame("part.subtask", { childSessionId: "child-1" }, {
       provider: "pi", sessionId: "root", parentSessionId: "root", partId: null, callId: "child-1", seq: 1,
     }))).toBeNull();
@@ -282,7 +282,7 @@ describe("ACP tool state", () => {
       provider: "pi", sessionId: "root", partId: null, callId: "pi-call-1", seq: 2,
     }))).toEqual({
       sessionUpdate: "tool_call",
-      toolCallId: "pi-call-1",
+      toolCallId: "run-1:pi-call-1",
       title: "read: src/app.ts",
       kind: "read",
       status: "pending",
@@ -290,10 +290,10 @@ describe("ACP tool state", () => {
   });
 
   test("closes every open tool exactly once", () => {
-    const state = new AcpToolState();
+    const state = new AcpToolState("run-1");
     state.project(frame("part.tool.running", { tool: "read", state: { status: "running" } }));
     expect(state.closingUpdates("failed")).toEqual([
-      { sessionUpdate: "tool_call_update", toolCallId: "part-1", status: "failed" },
+      { sessionUpdate: "tool_call_update", toolCallId: "run-1:part-1", status: "failed" },
     ]);
     expect(state.closingUpdates("failed")).toEqual([]);
   });

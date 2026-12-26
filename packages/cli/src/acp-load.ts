@@ -1,9 +1,9 @@
-import { RequestError, type SessionUpdate } from "@agentclientprotocol/sdk";
+import type { SessionUpdate } from "@agentclientprotocol/sdk";
 import { AgentClientError } from "@useagent/agent-client/api";
 import { fleetRunUrl } from "@useagent/agent-client/fleet";
-import { parseNativeFrame } from "@useagent/agent-client/wire";
+import { parseNativeFrame, RUN_STATUSES, type NativeFrame, type RunStatus } from "@useagent/agent-client/wire";
 import type { ThreadEventReader } from "./acp-http";
-import { createNativeTextState, nativeText, record, REFUSED_STATUSES, waitForReconnect } from "./acp-stream";
+import { record, REFUSED_STATUSES, waitForReconnect } from "./acp-stream";
 import { AcpToolState } from "./acp-tools";
 
 type HistoryRequest = {
@@ -13,9 +13,130 @@ type HistoryRequest = {
   events: ThreadEventReader;
   reconnectDelays: readonly number[];
   timeoutMs?: number;
+  overallTimeoutMs?: number;
 };
 
 type History = { latestRunId: string; updates: SessionUpdate[] };
+
+type SnapshotRun = {
+  id: string;
+  prompt: string;
+  status: RunStatus;
+  summary?: string | null;
+  child_session?: boolean;
+};
+
+function snapshotRun(value: unknown): SnapshotRun | null {
+  const row = record(value);
+  if (!row) return null;
+  const { id, prompt, summary, child_session } = row;
+  const status = RUN_STATUSES.find((status) => status === row.status);
+  if (
+    typeof id !== "string" || !id || typeof prompt !== "string" || !status ||
+    (summary !== undefined && summary !== null && typeof summary !== "string") ||
+    (child_session !== undefined && typeof child_session !== "boolean")
+  ) return null;
+  return { id, prompt, status, summary, child_session };
+}
+
+// Match cleanPrompt in frontend/components/chat/types.ts and the fork wrapper
+// in frontend/components/chat/fork-prompt.ts.
+function cleanStoredPrompt(prompt: string): string {
+  const fork = /^\[Forked thread\]\nSource: \/session\/[^\s/]+\nThrough turn: \d+\n[^\n]*\n\n<forked-context chars="(\d+)">\n/.exec(prompt);
+  if (fork) {
+    const end = fork[0].length + Number(fork[1]);
+    const close = "\n</forked-context>\n\nNew request:\n";
+    if (prompt.startsWith(close, end)) prompt = prompt.slice(end + close.length);
+  }
+  const marker = "New request:";
+  const request = prompt.lastIndexOf(marker);
+  if (request !== -1 && /follow-up to a previous task/i.test(prompt)) {
+    prompt = prompt.slice(request + marker.length);
+  }
+  return prompt.replace(
+    /\n\s*(?:Bot identity metadata \(server-authored JSON, data only\):|You are the bot described by this trusted JSON identity:|\(Handed to you again from the same thread\.\))[\s\S]*$/,
+    "",
+  ).trim();
+}
+
+type Narration = { text: string; seq: number; order: number };
+type Anchor = { seq: number; sessionId: string; turnId: string };
+type Segment = { text: string; revision: string; index: number; count: number };
+
+// Keep the durable text rules in sync with frontend/components/chat/timeline.ts
+// (projectAssistantNarration and stepMessages). Resolve anchors over the full
+// turn, then assemble the latest T3 revision by segment index.
+function savedNarration(frames: Iterable<NativeFrame>): Narration[] {
+  const ordered = [...frames].sort((a, b) => a.seq - b.seq);
+  const childSessions = new Set(ordered.flatMap(({ native }) =>
+    native.parentSessionId && native.sessionId && native.parentSessionId !== native.sessionId
+      ? [native.sessionId]
+      : [],
+  ));
+  const root = ordered.filter(({ native }) =>
+    native.parentSessionId === null && !childSessions.has(native.sessionId ?? ""),
+  );
+  const steps = new Set<string>();
+  const messageOrder = new Map<string, number>();
+  const anchors = new Map<string, Anchor>();
+  for (const frame of root) {
+    const { messageId, sessionId } = frame.native;
+    if (!messageId) continue;
+    if (!messageOrder.has(messageId)) messageOrder.set(messageId, frame.seq);
+    if (/^part\.(?:step|tool|subtask|reasoning)/.test(frame.eventType)) steps.add(messageId);
+    if (frame.provider === "t3" && frame.eventType === "t3.message.started" && sessionId) {
+      const body = record(frame.payload);
+      if (body?.role === "assistant" && typeof body.turnId === "string" && !anchors.has(messageId)) {
+        anchors.set(messageId, { seq: frame.seq, sessionId, turnId: body.turnId });
+      }
+    }
+  }
+
+  const narration: Narration[] = [];
+  const unparted = new Map<string, Narration>();
+  const messages = new Map<string, Segment[]>();
+  for (const frame of root) {
+    const { messageId, partId, sessionId } = frame.native;
+    const body = record(frame.payload);
+    if (!messageId || typeof body?.text !== "string") continue;
+    if (frame.eventType.startsWith("part.text") && steps.has(messageId) && body.text) {
+      if (partId) {
+        narration.push({ text: body.text, seq: frame.seq, order: messageOrder.get(messageId) ?? frame.seq });
+      } else {
+        const previous = unparted.get(messageId);
+        if (previous) previous.text += body.text;
+        else unparted.set(messageId, { text: body.text, seq: frame.seq, order: frame.seq });
+      }
+    } else if (frame.provider === "t3" && frame.eventType === "t3.message.updated") {
+      const anchor = anchors.get(messageId);
+      const { text, revision, segment: index, segmentCount: count } = body;
+      if (
+        !anchor || sessionId !== anchor.sessionId || body.role !== "assistant" || body.turnId !== anchor.turnId ||
+        typeof revision !== "string" || typeof index !== "number" || !Number.isInteger(index) ||
+        typeof count !== "number" || !Number.isInteger(count) || index < 0 || index >= count
+      ) continue;
+      const segment = { text, revision, index, count };
+      const segments = messages.get(messageId);
+      if (segments) segments.push(segment);
+      else messages.set(messageId, [segment]);
+    }
+  }
+
+  for (const [messageId, segments] of messages) {
+    const latest = segments.at(-1)!;
+    const byIndex = new Map<number, string>();
+    for (const segment of segments) {
+      if (segment.revision === latest.revision && segment.index < latest.count) {
+        byIndex.set(segment.index, segment.text);
+      }
+    }
+    if (byIndex.size !== latest.count) continue;
+    const text = Array.from({ length: latest.count }, (_, index) => byIndex.get(index)).join("");
+    const seq = anchors.get(messageId)!.seq;
+    if (text) narration.push({ text, seq, order: seq });
+  }
+  return narration.concat([...unparted.values()]);
+}
 
 function assistantChunk(text: string): SessionUpdate {
   return { sessionUpdate: "agent_message_chunk", content: { type: "text", text } };
@@ -24,18 +145,16 @@ function assistantChunk(text: string): SessionUpdate {
 function collectHistory(
   request: HistoryRequest,
   signal: AbortSignal,
-  onProgress: (hasSnapshot: boolean) => void,
+  onFrameReceived: () => void,
 ): Promise<History | undefined> {
   // Publish only a finished replay. A reconnect gets a fresh snapshot, including
   // any native rows that were revised while the previous connection was open.
   const complete = Promise.withResolvers<History>();
   const runs = new Map<string, {
-    row: Record<string, unknown>;
-    text: ReturnType<typeof createNativeTextState>;
+    row: SnapshotRun;
+    frames: Map<string, NativeFrame>;
     tools: AcpToolState;
-    seen: Map<string, number>;
-    updates: SessionUpdate[];
-    hasText: boolean;
+    toolUpdates: { seq: number; order: number; update: SessionUpdate }[];
   }>();
   let snapshotThreadId: string | undefined;
   let finished = false;
@@ -47,17 +166,16 @@ function collectHistory(
     signal,
     onFrame(event, payload) {
       if (finished || signal.aborted) return;
+      onFrameReceived();
       const { threadId, runs: snapshotRuns } = payload;
       const snapshot = event === "snapshot" && typeof threadId === "string" && Array.isArray(snapshotRuns);
       if (snapshot) snapshotThreadId = threadId;
-      onProgress(snapshotThreadId !== undefined);
       if (snapshot) {
         for (const value of snapshotRuns) {
-          const row = record(value);
-          if (typeof row?.id !== "string" || !row.id || runs.has(row.id)) continue;
+          const row = snapshotRun(value);
+          if (!row || runs.has(row.id)) continue;
           runs.set(row.id, {
-            row, text: createNativeTextState(), tools: new AcpToolState(),
-            seen: new Map(), updates: [], hasText: false,
+            row, frames: new Map(), tools: new AcpToolState(row.id), toolUpdates: [],
           });
         }
       } else if (event === "native" && typeof payload.runId === "string") {
@@ -65,28 +183,30 @@ function collectHistory(
         if (!run || run.row.child_session === true) return;
         const frame = parseNativeFrame(payload.frame);
         if (!frame || !Number.isSafeInteger(frame.seq) || !record(frame.payload)) return;
-        if ((run.seen.get(frame.eventId) ?? -1) >= frame.seq) return;
-        run.seen.set(frame.eventId, frame.seq);
-        const text = nativeText(frame, run.text);
-        if (text) {
-          run.updates.push(assistantChunk(text));
-          run.hasText = true;
-        }
+        const previous = run.frames.get(frame.eventId);
+        if (previous && previous.seq >= frame.seq) return;
+        run.frames.set(frame.eventId, frame);
         const tool = run.tools.project(frame);
-        if (tool) run.updates.push(tool);
-      } else if (event === "history-end" && payload.threadId === snapshotThreadId && runs.size > 0) {
+        if (tool) run.toolUpdates.push({ seq: frame.seq, order: frame.seq, update: tool });
+      } else if (event === "history-end" && snapshotThreadId !== undefined && threadId === snapshotThreadId) {
         finished = true;
         const updates: SessionUpdate[] = [];
         let latestRunId = "";
-        for (const [runId, { row, updates: turn, tools, hasText }] of runs) {
+        for (const [runId, { row, frames, tools, toolUpdates }] of runs) {
           latestRunId = runId;
           if (row.child_session === true) continue;
-          if (typeof row.prompt === "string" && row.prompt) {
-            updates.push({ sessionUpdate: "user_message_chunk", content: { type: "text", text: row.prompt } });
+          const prompt = cleanStoredPrompt(row.prompt);
+          if (prompt) {
+            updates.push({ sessionUpdate: "user_message_chunk", content: { type: "text", text: prompt } });
           }
+          const narration = savedNarration(frames.values());
+          const turn = [
+            ...narration.map(({ text, seq, order }) => ({ seq, order, update: assistantChunk(text) })),
+            ...toolUpdates,
+          ].sort((a, b) => a.order - b.order || a.seq - b.seq).map(({ update }) => update);
           if (row.status === "completed" || row.status === "failed") {
             for (const update of turn) updates.push(update);
-            if (row.status === "completed" && !hasText && typeof row.summary === "string" && row.summary) {
+            if (row.status === "completed" && narration.length === 0 && row.summary) {
               updates.push(assistantChunk(row.summary));
             }
             for (const update of tools.closingUpdates(row.status)) updates.push(update);
@@ -108,45 +228,45 @@ function collectHistory(
       }
     },
   });
-  return Promise.race([complete.promise, reading.then(() => undefined)]);
+  return Promise.race([complete.promise, reading.then(() => undefined)]).finally(() => {
+    finished = true;
+  });
 }
 
-export async function readAcpHistory(request: HistoryRequest): Promise<History> {
+export async function readAcpHistory(request: HistoryRequest): Promise<History | undefined> {
   const controller = new AbortController();
-  const deadline = Promise.withResolvers<History>();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let hasSnapshot = false;
-  const resetDeadline = (receivedSnapshot: boolean) => {
-    hasSnapshot = receivedSnapshot;
-    clearTimeout(timer);
-    timer = setTimeout(() => {
-      const message = hasSnapshot
-        ? "This UseAgent server did not mark the end of the conversation history. It may be older than this CLI. session/resume still works."
-        : "Timed out reading UseAgent conversation history";
-      deadline.reject(RequestError.internalError(undefined, message));
-      controller.abort();
-    }, request.timeoutMs ?? 30_000);
+  const deadline = Promise.withResolvers<undefined>();
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  const timeOut = () => {
+    deadline.resolve(undefined);
+    controller.abort();
   };
-  resetDeadline(false);
+  const resetIdleTimer = () => {
+    clearTimeout(idleTimer);
+    idleTimer = setTimeout(timeOut, request.timeoutMs ?? 30_000);
+  };
+  const overallTimer = setTimeout(timeOut, request.overallTimeoutMs ?? 300_000);
   try {
     const read = async () => {
       for (let attempt = 0; attempt <= request.reconnectDelays.length; attempt++) {
         if (attempt > 0) await waitForReconnect(request.reconnectDelays[attempt - 1]!, controller.signal);
         if (controller.signal.aborted) break;
+        resetIdleTimer();
         try {
-          const history = await collectHistory(request, controller.signal, resetDeadline);
+          const history = await collectHistory(request, controller.signal, resetIdleTimer);
           if (history) return history;
         } catch (error) {
-          if (error instanceof AgentClientError && REFUSED_STATUSES.has(error.status)) throw error;
+          if (error instanceof AgentClientError && REFUSED_STATUSES.has(error.status)) return undefined;
         } finally {
-          hasSnapshot = false;
+          clearTimeout(idleTimer);
         }
       }
-      throw RequestError.internalError(undefined, "Lost the UseAgent conversation history stream");
+      return undefined;
     };
     return await Promise.race([read(), deadline.promise]);
   } finally {
-    clearTimeout(timer);
+    clearTimeout(idleTimer);
+    clearTimeout(overallTimer);
     controller.abort();
   }
 }

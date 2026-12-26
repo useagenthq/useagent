@@ -145,7 +145,9 @@ describe("applyDecodedFrame maps decoded frames onto the product store", () => {
     const s = createThreadStore();
     seedRun(s);
     const before = s.getSnapshot();
-    apply(s, "history-end", { threadId: "t1" });
+    const frame = decodeFrame("history-end", '{"threadId":"t1"}');
+    expect(frame).toEqual({ kind: "raw", type: "history-end", payload: { threadId: "t1" } });
+    applyDecodedFrame(s, frame);
     expect(s.getSnapshot()).toBe(before);
   });
 

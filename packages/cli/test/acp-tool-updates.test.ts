@@ -87,9 +87,9 @@ describe("UseAgent ACP tool updates", () => {
         sessionId: id, prompt: [{ type: "text", text: "inspect" }],
       })).toEqual({ stopReason: "end_turn" });
       expect(toolUpdates(updates)).toEqual([
-        { sessionUpdate: "tool_call", toolCallId: "part-tool-1", title: "read: src/app.ts", kind: "read", status: "pending" },
-        { sessionUpdate: "tool_call_update", toolCallId: "part-tool-1", status: "in_progress" },
-        { sessionUpdate: "tool_call_update", toolCallId: "part-tool-1", status: "completed" },
+        { sessionUpdate: "tool_call", toolCallId: "run-1:part-tool-1", title: "read: src/app.ts", kind: "read", status: "pending" },
+        { sessionUpdate: "tool_call_update", toolCallId: "run-1:part-tool-1", status: "in_progress" },
+        { sessionUpdate: "tool_call_update", toolCallId: "run-1:part-tool-1", status: "completed" },
       ]);
       expect(textUpdates(updates)).toEqual(["Checking ", "done"]);
       expect(connections).toBe(2);
@@ -108,8 +108,8 @@ describe("UseAgent ACP tool updates", () => {
       const id = await newSession(agent);
       await agent.request(methods.agent.session.prompt, { sessionId: id, prompt: [{ type: "text", text: "run" }] });
       expect(toolUpdates(updates)).toEqual([
-        { sessionUpdate: "tool_call", toolCallId: "part-tool-1", title: "bash", kind: "execute", status: "in_progress" },
-        { sessionUpdate: "tool_call_update", toolCallId: "part-tool-1", status: "failed" },
+        { sessionUpdate: "tool_call", toolCallId: "run-1:part-tool-1", title: "bash", kind: "execute", status: "in_progress" },
+        { sessionUpdate: "tool_call_update", toolCallId: "run-1:part-tool-1", status: "failed" },
       ]);
     });
   });
@@ -134,10 +134,10 @@ describe("UseAgent ACP tool updates", () => {
       const id = await newSession(agent);
       await agent.request(methods.agent.session.prompt, { sessionId: id, prompt: [{ type: "text", text: "inspect" }] });
       expect(toolUpdates(updates)).toEqual([
-        { sessionUpdate: "tool_call", toolCallId: "unknown-part", title: "mystery", kind: "other", status: "pending" },
-        { sessionUpdate: "tool_call", toolCallId: "long-part", title: "bash: bun", kind: "execute", status: "pending" },
-        { sessionUpdate: "tool_call_update", toolCallId: "unknown-part", status: "completed" },
-        { sessionUpdate: "tool_call_update", toolCallId: "long-part", status: "completed" },
+        { sessionUpdate: "tool_call", toolCallId: "run-1:unknown-part", title: "mystery", kind: "other", status: "pending" },
+        { sessionUpdate: "tool_call", toolCallId: "run-1:long-part", title: "bash: bun", kind: "execute", status: "pending" },
+        { sessionUpdate: "tool_call_update", toolCallId: "run-1:unknown-part", status: "completed" },
+        { sessionUpdate: "tool_call_update", toolCallId: "run-1:long-part", status: "completed" },
       ]);
     });
   });
@@ -155,8 +155,8 @@ describe("UseAgent ACP tool updates", () => {
         sessionId: id, prompt: [{ type: "text", text: "inspect" }],
       })).toEqual({ stopReason: "end_turn" });
       expect(toolUpdates(updates)).toEqual([
-        { sessionUpdate: "tool_call", toolCallId: "part-tool-1", title: "read", kind: "read", status: "in_progress" },
-        { sessionUpdate: "tool_call_update", toolCallId: "part-tool-1", status: "completed" },
+        { sessionUpdate: "tool_call", toolCallId: "run-1:part-tool-1", title: "read", kind: "read", status: "in_progress" },
+        { sessionUpdate: "tool_call_update", toolCallId: "run-1:part-tool-1", status: "completed" },
       ]);
     });
   });
@@ -182,8 +182,8 @@ describe("UseAgent ACP tool updates", () => {
       }).then(() => null, (value) => value as Error);
       expect(error?.message).toContain("UseAgent run failed");
       expect(toolUpdates(updates)).toEqual([
-        { sessionUpdate: "tool_call", toolCallId: "part-tool-1", title: "read", kind: "read", status: "in_progress" },
-        { sessionUpdate: "tool_call_update", toolCallId: "part-tool-1", status: "failed" },
+        { sessionUpdate: "tool_call", toolCallId: "run-1:part-tool-1", title: "read", kind: "read", status: "in_progress" },
+        { sessionUpdate: "tool_call_update", toolCallId: "run-1:part-tool-1", status: "failed" },
       ]);
     });
   });
@@ -205,8 +205,8 @@ describe("UseAgent ACP tool updates", () => {
       expect(error?.message).toContain("Lost the event stream");
       expect(connections).toBe(2);
       expect(toolUpdates(updates)).toEqual([
-        { sessionUpdate: "tool_call", toolCallId: "part-tool-1", title: "read", kind: "read", status: "in_progress" },
-        { sessionUpdate: "tool_call_update", toolCallId: "part-tool-1", status: "failed" },
+        { sessionUpdate: "tool_call", toolCallId: "run-1:part-tool-1", title: "read", kind: "read", status: "in_progress" },
+        { sessionUpdate: "tool_call_update", toolCallId: "run-1:part-tool-1", status: "failed" },
       ]);
     });
   });
@@ -228,7 +228,7 @@ describe("UseAgent ACP tool updates", () => {
       await agent.notify(methods.agent.session.cancel, { sessionId: id });
       expect(await prompt).toEqual({ stopReason: "cancelled" });
       expect(toolUpdates(updates)).toEqual([
-        { sessionUpdate: "tool_call", toolCallId: "part-tool-1", title: "bash", kind: "execute", status: "in_progress" },
+        { sessionUpdate: "tool_call", toolCallId: "run-1:part-tool-1", title: "bash", kind: "execute", status: "in_progress" },
       ]);
     });
   });
@@ -253,8 +253,8 @@ describe("UseAgent ACP tool updates", () => {
         sessionId: id, prompt: [{ type: "text", text: "run" }],
       })).toEqual({ stopReason: "cancelled" });
       expect(toolUpdates(updates)).toEqual([
-        { sessionUpdate: "tool_call", toolCallId: "part-tool-1", title: "bash", kind: "execute", status: "in_progress" },
-        { sessionUpdate: "tool_call_update", toolCallId: "part-tool-1", status: "failed" },
+        { sessionUpdate: "tool_call", toolCallId: "run-1:part-tool-1", title: "bash", kind: "execute", status: "in_progress" },
+        { sessionUpdate: "tool_call_update", toolCallId: "run-1:part-tool-1", status: "failed" },
       ]);
     });
   });

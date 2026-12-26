@@ -146,8 +146,9 @@ After restarting the ACP process, the editor can use the original ID from
 prompts, assistant text, and tool calls. Use `session/resume` to continue
 without replay. The next prompt continues the same thread. If a cloud run is
 still active, loading shows its saved text and finished tool calls, then links
-to the web app to follow the run. Older servers may lack the `history-end`
-marker required by `session/load`. You can still use `session/resume`.
+to the web app to follow the run. If history cannot finish, including when an older
+server omits the `history-end` marker, `session/load` shows a notice and
+continues the same thread without replaying the saved conversation.
 
 Each alias is stored as an independent record in
 `$XDG_STATE_HOME/useagent/acp-sessions/`, or in

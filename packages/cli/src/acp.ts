@@ -43,6 +43,7 @@ export interface AcpAgentDeps {
   readonly snapshotSettleMs?: number;
   readonly lifecycleReadTimeoutMs?: number;
   readonly historyReadTimeoutMs?: number;
+  readonly historyOverallTimeoutMs?: number;
 }
 
 type ActivePrompt = { cancelled: boolean; cancel(): void };
@@ -59,6 +60,14 @@ const TERMINAL_STATUSES = new Set<TerminalStatus>(["completed", "failed"]);
 /** Two minutes of waiting while nothing new arrives: the server can restart while a cloud run goes on. */
 const DEFAULT_RECONNECT_DELAYS_MS = [500, 1_000, 2_000, 4_000, 8_000, 15_000, 30_000, 30_000, 30_000] as const;
 const DEFAULT_LIFECYCLE_READ_TIMEOUT_MS = 5_000;
+const HISTORY_UNAVAILABLE: SessionUpdate = {
+  sessionUpdate: "agent_message_chunk",
+  content: {
+    type: "text",
+    text: "This UseAgent server did not send the saved conversation, so it is not shown here. New prompts continue the same thread.",
+  },
+};
+
 function promptText(blocks: readonly ContentBlock[]): string {
   const parts = blocks.map((block) => {
     if (block.type === "text") return block.text;
@@ -145,7 +154,7 @@ export function createUseAgentAcpAgent(deps: AcpAgentDeps): AgentApp {
 
   const restoreSession = async (
     params: Pick<ResumeSessionRequest, "sessionId" | "mcpServers">,
-    load?: (threadId: string) => Promise<string>,
+    replay?: (updates: SessionUpdate[]) => Promise<void>,
   ) => {
     rejectMcpServers(params.mcpServers);
     const existing = sessions.get(params.sessionId);
@@ -158,10 +167,13 @@ export function createUseAgentAcpAgent(deps: AcpAgentDeps): AgentApp {
     sessions.set(params.sessionId, session);
     try {
       const threadId = session.threadId ?? await sessionMap.get(params.sessionId) ?? params.sessionId;
-      const latestRunId = load
-        ? await load(threadId)
-        : (await runs.getThread(encodeURIComponent(threadId))).runs.at(-1)?.id;
+      const history = replay ? await readAcpHistory({
+        baseUrl: deps.baseUrl, apiKey, threadId, events, reconnectDelays,
+        timeoutMs: deps.historyReadTimeoutMs, overallTimeoutMs: deps.historyOverallTimeoutMs,
+      }) : undefined;
+      const latestRunId = history?.latestRunId || (await runs.getThread(encodeURIComponent(threadId))).runs.at(-1)?.id;
       if (!latestRunId) throw RequestError.sessionNotFound(params.sessionId);
+      if (replay) await replay(history?.latestRunId ? history.updates : [HISTORY_UNAVAILABLE]);
       session.threadId = threadId;
       session.latestRunId = latestRunId;
       return {};
@@ -177,15 +189,10 @@ export function createUseAgentAcpAgent(deps: AcpAgentDeps): AgentApp {
   };
   app.onRequest(methods.agent.session.resume, ({ params }) => restoreSession(params));
   app.onRequest(methods.agent.session.load, ({ params, client: peer }) =>
-    restoreSession(params, async (threadId) => {
-      const history = await readAcpHistory({
-        baseUrl: deps.baseUrl, apiKey, threadId, events, reconnectDelays,
-        timeoutMs: deps.historyReadTimeoutMs,
-      });
-      for (const update of history.updates) {
+    restoreSession(params, async (updates) => {
+      for (const update of updates) {
         await peer.notify(methods.client.session.update, { sessionId: params.sessionId, update });
       }
-      return history.latestRunId;
     })
   );
   app.onRequest(methods.agent.session.prompt, async ({ params, client: peer }) => {
@@ -274,7 +281,7 @@ export function createUseAgentAcpAgent(deps: AcpAgentDeps): AgentApp {
     const controller = new AbortController();
     const result = Promise.withResolvers<{ stopReason: "end_turn" | "cancelled" }>();
     const textState = createNativeTextState();
-    const toolState = new AcpToolState();
+    const toolState = new AcpToolState(handle.runId);
     const seenNotices = new Set<string>();
     let streamedText = false;
     let savedAnswer = "";
