@@ -633,6 +633,95 @@ describe("knowledge MCP gateway", () => {
     }
   });
 
+  test("hybrid tools/list exposes daily core tools plus meta discovery over live MCP", async () => {
+    const previous = process.env.GATEWAY_COMPACT_TOOLS;
+    process.env.GATEWAY_COMPACT_TOOLS = "hybrid";
+    try {
+      const listed = await rpc(tokenA, { jsonrpc: "2.0", id: 74, method: "tools/list" });
+      expect(listed.status).toBe(200);
+      const names = (listed.body.result.tools as { name: string }[]).map((tool) => tool.name);
+      expect(names).toContain("context_search");
+      expect(names).toContain("knowledge_search");
+      expect(names).toContain("artifact_publish");
+      expect(names).toContain("gateway_tools_search");
+      expect(names).toContain("gateway_tool_describe");
+      expect(names).toContain("gateway_tool_call");
+      expect(names).not.toContain("workpiece_create");
+      expect(names).not.toContain("automation_create");
+
+      const invoked = await rpc(
+        tokenA,
+        call(75, "gateway_tool_call", { name: "automation_schema" }),
+      );
+      expect(invoked.status).toBe(200);
+      expect(invoked.body.result.structuredContent.schema).toMatchObject({
+        identity: expect.stringContaining("signed gateway capability"),
+      });
+    } finally {
+      if (previous === undefined) {
+        delete process.env.GATEWAY_COMPACT_TOOLS;
+      } else {
+        process.env.GATEWAY_COMPACT_TOOLS = previous;
+      }
+    }
+  });
+
+  test("capability filtering omits unavailable families for a live run and advertises bound capabilities", async () => {
+    const previousFilter = process.env.GATEWAY_FILTER_UNAVAILABLE_TOOLS;
+    const previousMemory = process.env.MEMORY_API_URL;
+    process.env.GATEWAY_FILTER_UNAVAILABLE_TOOLS = "1";
+    delete process.env.MEMORY_API_URL;
+    try {
+      const bare = await rpc(tokenA, { jsonrpc: "2.0", id: 76, method: "tools/list" });
+      expect(bare.status).toBe(200);
+      const bareNames = new Set((bare.body.result.tools as { name: string }[]).map((t) => t.name));
+      expect(bareNames.has("memory_search")).toBe(false);
+      expect(bareNames.has("gcs_list_buckets")).toBe(false);
+      expect(bareNames.has("github_list_prs")).toBe(false);
+      expect(bareNames.has("computer_screenshot")).toBe(false);
+      expect(bareNames.has("desktop_recording_start")).toBe(false);
+      expect(bareNames.has("knowledge_search")).toBe(true);
+      expect(bareNames.has("resource_catalog_search")).toBe(true);
+
+      const boundRunId = uid("run");
+      await db.insert(runs).values({
+        id: boundRunId,
+        orgId: orgA,
+        userId: "user-A",
+        prompt: "bound run",
+        model: "claude-haiku-4-5",
+        engine: "opencode",
+        status: "running",
+        threadId: boundRunId,
+        sandboxId: "sbx-bound-1",
+        repos: ["acme/app"],
+      });
+      const boundToken = mintToolToken(
+        { orgId: orgA, userId: "user-A", threadId: boundRunId, runId: boundRunId },
+        60_000,
+      );
+      const bound = await rpc(boundToken, { jsonrpc: "2.0", id: 77, method: "tools/list" });
+      expect(bound.status).toBe(200);
+      const boundNames = new Set((bound.body.result.tools as { name: string }[]).map((t) => t.name));
+      expect(boundNames.has("github_list_prs")).toBe(true);
+      expect(boundNames.has("computer_screenshot")).toBe(true);
+      expect(boundNames.has("desktop_recording_start")).toBe(true);
+      expect(boundNames.has("memory_search")).toBe(false);
+      expect(boundNames.has("gcs_list_buckets")).toBe(false);
+    } finally {
+      if (previousFilter === undefined) {
+        delete process.env.GATEWAY_FILTER_UNAVAILABLE_TOOLS;
+      } else {
+        process.env.GATEWAY_FILTER_UNAVAILABLE_TOOLS = previousFilter;
+      }
+      if (previousMemory === undefined) {
+        delete process.env.MEMORY_API_URL;
+      } else {
+        process.env.MEMORY_API_URL = previousMemory;
+      }
+    }
+  });
+
   test("knowledge management drafts are token-scoped, draft-first, bounded, confirmed before publish, and archived", async () => {
     const draftCanary = `draft${uid().replace(/-/g, "")}`;
     const updatedCanary = `updated${uid().replace(/-/g, "")}`;

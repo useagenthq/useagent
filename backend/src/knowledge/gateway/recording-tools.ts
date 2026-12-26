@@ -171,16 +171,11 @@ export const RECORDING_TOOLS = [
   {
     name: "desktop_recording_start",
     aliases: ["record_start"],
-    description:
-      "Start recording the canonical sandbox desktop with its preinstalled FFmpeg/X11 recorder. Use it before computer actions " +
-      "when the user asks for a video.",
+    description: "Start recording the sandbox desktop before computer actions when the user asks for a video.",
     inputSchema: {
       type: "object",
       properties: {
-        name: {
-          type: "string",
-          description: "Optional safe recording basename without .mp4.",
-        },
+        name: { type: "string", description: "Optional basename without .mp4." },
       },
       additionalProperties: false,
     },
@@ -188,9 +183,7 @@ export const RECORDING_TOOLS = [
   {
     name: "desktop_recording_stop",
     aliases: ["record_stop"],
-    description:
-      "Stop the active canonical desktop recording, validate the MP4, and publish it as " +
-      "a durable authenticated UseAgent artifact. Returns working preview and download URLs.",
+    description: "Stop the active desktop recording, validate the MP4, and publish it as a durable artifact with preview and download URLs.",
     inputSchema: {
       type: "object",
       properties: {},

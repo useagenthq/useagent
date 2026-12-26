@@ -72,29 +72,18 @@ export const RESOURCE_TOOLS = [
   {
     name: "resource_catalog_search",
     description:
-      "List repositories this organization can access through its connected GitHub integration. " +
-      "This is the authoritative answer to connected GitHub repository inventory; the sandbox filesystem is not, and an empty sandbox does not mean no access. " +
-      "Catalog results are discoverable inventory only: they are not attached to this run and are not present in the sandbox unless separately selected and bound.",
+      "List repos accessible via the org's connected GitHub integration; this is the authoritative answer to connected GitHub repository inventory (the sandbox filesystem is not). Inventory only; not automatically bound or cloned.",
     inputSchema: {
       type: "object",
       properties: {
-        provider: {
-          type: "string",
-          description: "Connected integration provider id, for example github.",
-        },
-        query: {
-          type: "string",
-          description: "Optional provider resource name filter. Omit to list the first page.",
-        },
-        cursor: {
-          type: "string",
-          description: "Optional opaque cursor returned by the previous page.",
-        },
+        provider: { type: "string", description: "Provider id (e.g. github)." },
+        query: { type: "string", description: "Optional resource name filter." },
+        cursor: { type: "string", description: "Pagination cursor." },
         limit: {
           type: "integer",
           minimum: 1,
           maximum: MAX_LIMIT,
-          description: `Maximum results (default ${DEFAULT_LIMIT}, max ${MAX_LIMIT}).`,
+          description: `Max results (default ${DEFAULT_LIMIT}, max ${MAX_LIMIT}).`,
         },
       },
       required: ["provider"],
@@ -104,8 +93,7 @@ export const RESOURCE_TOOLS = [
   {
     name: "run_resource_bindings",
     description:
-      "List the durable resources and capabilities explicitly authorized for this run. " +
-      "Bindings are authorization, not connected-account inventory and not proof that a repository is already cloned in the sandbox.",
+      "List resources and capabilities explicitly authorized for this run (authorization only, not org inventory or clone state).",
     inputSchema: {
       type: "object",
       properties: {},

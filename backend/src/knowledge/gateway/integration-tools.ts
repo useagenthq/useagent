@@ -44,19 +44,12 @@ export const INTEGRATION_TOOLS = [
   {
     name: "integration_actions_search",
     description:
-      "Search actions available through the current user's connected workspace integrations. " +
-      "Results come from UseAgent's local, policy-pinned catalog; connector credentials and runtime details are never returned.",
+      "Search actions from the user's connected workspace integrations (returns local catalog metadata, never credentials).",
     inputSchema: {
       type: "object",
       properties: {
-        query: {
-          type: "string",
-          description: "Words describing the operation, such as `linear update issue` or `gmail send`.",
-        },
-        provider: {
-          type: "string",
-          description: "Optional provider id to narrow results, for example `linear` or `gmail`.",
-        },
+        query: { type: "string", description: "Operation words (e.g. linear update issue, gmail send)." },
+        provider: { type: "string", description: "Optional provider filter (e.g. linear, gmail)." },
       },
       required: ["query"],
       additionalProperties: false,
@@ -65,22 +58,18 @@ export const INTEGRATION_TOOLS = [
   {
     name: "integration_action_execute",
     description:
-      "Execute one exact action returned by integration_actions_search against its connected account. " +
-      "This operation always requires a server-minted one-shot approval capability bound to the connection, action, and input.",
+      "Execute one action from integration_actions_search against its connected account.",
     inputSchema: {
       type: "object",
       properties: {
-        connectionId: { type: "string", description: "Connection id returned by integration_actions_search." },
-        actionId: { type: "string", description: "Exact action id returned by integration_actions_search." },
+        connectionId: { type: "string", description: "Connection id from search." },
+        actionId: { type: "string", description: "Action id from search." },
         input: {
           type: "object",
-          description: "Action arguments matching the inputSchema returned by integration_actions_search.",
+          description: "Arguments matching the action's inputSchema.",
           additionalProperties: true,
         },
-        idempotencyKey: {
-          type: "string",
-          description: "Optional stable key for an idempotent action retry. Reuse only for the same exact input.",
-        },
+        idempotencyKey: { type: "string", description: "Optional retry key (same exact input only)." },
       },
       required: ["connectionId", "actionId", "input"],
       additionalProperties: false,

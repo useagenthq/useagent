@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import { isArtifactWorkpieceState, PRESENTATION_SCHEMA_VERSION } from "@useagent/artifact-workspace";
+import {
+  DOCUMENT_SCHEMA_VERSION,
+  isArtifactWorkpieceState,
+  PRESENTATION_SCHEMA_VERSION,
+} from "@useagent/artifact-workspace";
 import type { ArtifactDescriptor } from "../../artifacts/repo";
 import { env } from "../../env";
 import {
@@ -8,6 +12,7 @@ import {
   setSandboxArtifactPublisherForTest,
 } from "./artifact-tools";
 import { SANDBOX_STATE_DIR } from "../../sandboxes/sandbox-names";
+import { WORKPIECE_STATE_INPUT_SCHEMA } from "./workpiece-state-schema";
 
 type JsonSchemaLike = {
   readonly anyOf?: readonly JsonSchemaLike[];
@@ -381,5 +386,67 @@ describe("artifact gateway contract", () => {
       preview_url_absolute: `${env.FRONTEND_ORIGIN}/api/artifacts/artifact-1/content`,
       download_url_absolute: `${env.FRONTEND_ORIGIN}/api/artifacts/artifact-1/content?download=1`,
     });
+  });
+
+  test("advertised hex color pattern matches runtime validation across lengths and characters", () => {
+    const create = ARTIFACT_TOOLS.find((tool) => tool.name === "workpiece_create");
+    const createState = create?.inputSchema.properties.state as JsonSchemaLike;
+    const stateBranches = createState.anyOf ?? [];
+    const presentationState = stateBranches.find((branch) => hasSchemaProperty(branch, "deck"));
+    const theme = presentationState!.properties!.deck!.properties!.theme!;
+    const pattern = theme.properties!.heading!.pattern;
+    expect(typeof pattern).toBe("string");
+
+    const advertised = new RegExp(pattern!);
+    const baseDeck = {
+      schemaVersion: PRESENTATION_SCHEMA_VERSION,
+      theme: { background: "#101828", heading: "#ffffff", body: "#d0d5dd", accent: "#ffcc66" },
+      slides: [{ id: "slide-1", blocks: [] }],
+    };
+    const accepts = (color: string) =>
+      isArtifactWorkpieceState("presentation", {
+        deck: { ...baseDeck, theme: { ...baseDeck.theme, heading: color } },
+      });
+    const acceptsDocument = (color: string) =>
+      isArtifactWorkpieceState("document", {
+        document: {
+          schemaVersion: DOCUMENT_SCHEMA_VERSION,
+          theme: { ...baseDeck.theme, heading: color },
+          html: "<p>body</p>",
+        },
+      });
+
+    const candidates = [
+      "", "#", "1", "23", "abc", "#1", "#12", "#123", "#1234", "#12345",
+      "#123456", "#1234567", "#12345678", "#123456789", "#ffff", "#FFFFFF",
+      "#fFfFfFfF", "#abcg", "#GGG", "123456", "#1234567z", "#1234 ", " #1234",
+      "#123\n", "#1234567890",
+    ];
+    for (const candidate of candidates) {
+      expect(accepts(candidate)).toBe(advertised.test(candidate));
+      expect(acceptsDocument(candidate)).toBe(advertised.test(candidate));
+    }
+    for (let length = 1; length <= 9; length += 1) {
+      const value = `#${"a".repeat(length)}`;
+      expect(accepts(value)).toBe(advertised.test(value));
+      expect(acceptsDocument(value)).toBe(advertised.test(value));
+      const invalid = length >= 2 ? `#${"a".repeat(length - 1)}g` : "#g";
+      expect(accepts(invalid)).toBe(advertised.test(invalid));
+      expect(acceptsDocument(invalid)).toBe(advertised.test(invalid));
+    }
+  });
+
+  test("keeps workpiece state schema and tool definitions within the compact size ceiling", () => {
+    // Current reviewed sizes; lower these ceilings whenever the schema shrinks.
+    expect(JSON.stringify(WORKPIECE_STATE_INPUT_SCHEMA).length).toBeLessThanOrEqual(8452);
+    for (const [name, ceiling] of [
+      ["workpiece_create", 9708],
+      ["workpiece_propose_edit", 9552],
+      ["workpiece_update", 9389],
+    ] as const) {
+      const tool = ARTIFACT_TOOLS.find((candidate) => candidate.name === name);
+      expect(tool).toBeDefined();
+      expect(JSON.stringify(tool).length).toBeLessThanOrEqual(ceiling);
+    }
   });
 });

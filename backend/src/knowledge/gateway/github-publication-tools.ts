@@ -55,16 +55,16 @@ export const GITHUB_PUBLICATION_TOOLS: readonly GatewayToolDescriptor[] = [
   {
     name: "github_changeset_prepare",
     description:
-      "Freeze a bounded, immutable GitHub change set on the trusted backend. The repository must be bound to the live run. The backend resolves and pins the target branch SHA; credentials never enter the sandbox.",
+      "Freeze an immutable GitHub change set for a bound repo, pinning the target branch SHA server-side.",
     inputSchema: {
       type: "object",
       properties: {
-        repository: { type: "string", description: "Bound owner/name repository." },
+        repository: { type: "string", description: "Bound owner/name repo." },
         targetBranch: { type: "string", description: "Base branch to pin." },
         bundlePath: {
           type: "string",
           description:
-            "Canonical absolute path beneath the current sandbox workspace to a JSON bundle shaped as {version:1,changes:[{path,action,contentBase64?,mode?,previousPath?}]}. The trusted backend streams and bounds this file directly; large file bytes never cross the public MCP request body.",
+            "Absolute workspace path to JSON bundle {version:1,changes:[{path,action,contentBase64?,mode?,previousPath?}]}.",
         },
         title: { type: "string" },
         summary: { type: "string" },
@@ -76,7 +76,7 @@ export const GITHUB_PUBLICATION_TOOLS: readonly GatewayToolDescriptor[] = [
   {
     name: "github_pull_request_publish",
     description:
-      "Publish one frozen change set as a new branch and pull request. Requires a one-shot human approval bound to every exact argument and an idempotency key. Ambiguous GitHub outcomes are reconciled instead of blindly retried.",
+      "Publish a frozen change set as a new branch and PR (idempotent; ambiguous outcomes reconcile).",
     inputSchema: {
       type: "object",
       properties: {
@@ -102,8 +102,7 @@ export const GITHUB_PUBLICATION_TOOLS: readonly GatewayToolDescriptor[] = [
   },
   {
     name: "github_publication_status",
-    description:
-      "Read durable state and pull-request metadata for a GitHub change set owned by this run.",
+    description: "Read state and PR metadata for a GitHub change set owned by this run.",
     inputSchema: {
       type: "object",
       properties: { changeSetId: { type: "string" } },

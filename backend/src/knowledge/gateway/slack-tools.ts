@@ -42,31 +42,19 @@ export const SLACK_TOOLS = [
   {
     name: "slack_upload",
     description:
-      "Deliver a file you produced (screenshot, video, PDF, report - any artifact) " +
-      "back to the Slack thread this task came from. Pass its canonical absolute path beneath the current sandbox workspace. " +
-      "Prefer this over only describing or linking a file: when the " +
-      "request came from Slack, uploading the real file is what the user wants. " +
-      "For private desktop screenshots explicitly requested as proof, first call artifact_publish " +
-      "with purpose=user_requested_proof, then pass its artifactId here. " +
-      "Available only for tasks that originated from Slack.",
+      "Upload a produced file to the originating Slack thread (prefer over only linking/describing). Pass artifactId (preferred) or canonical absolute workspace path. For requested desktop screenshot proof, call artifact_publish with purpose=user_requested_proof first, then pass its artifactId.",
     inputSchema: {
       type: "object",
       properties: {
         path: {
           type: "string",
-          description:
-            "Canonical absolute path beneath the workspace reported by the current sandbox runtime. " +
-            "Do not copy files to another home directory. Used only when artifactId is absent.",
+          description: "Canonical absolute workspace path (used only when artifactId is absent).",
         },
         artifactId: {
           type: "string",
-          description:
-            "Preferred durable artifact id returned by artifact_publish; avoids a second sandbox pull.",
+          description: "Preferred durable artifact id from artifact_publish.",
         },
-        title: {
-          type: "string",
-          description: "Optional title shown above the file in Slack.",
-        },
+        title: { type: "string", description: "Optional title shown in Slack." },
       },
       anyOf: [{ required: ["artifactId"] }, { required: ["path"] }],
       additionalProperties: false,

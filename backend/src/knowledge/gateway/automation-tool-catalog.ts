@@ -1,8 +1,7 @@
 export const AUTOMATION_TOOLS = [
   {
     name: "automation_schema",
-    description:
-      "Describe the provider-neutral UseAgent automation contract and safety gates. Use this before creating or editing an automation when field support is unclear.",
+    description: "Describe the UseAgent automation contract and safety gates.",
     inputSchema: {
       type: "object",
       properties: {},
@@ -11,8 +10,7 @@ export const AUTOMATION_TOOLS = [
   },
   {
     name: "automation_list",
-    description:
-      "List this organization's UseAgent scheduled automations. Use this for user requests about existing automations or recurring tasks. Identity is taken only from the gateway token.",
+    description: "List this organization's scheduled automations.",
     inputSchema: {
       type: "object",
       properties: {},
@@ -21,12 +19,11 @@ export const AUTOMATION_TOOLS = [
   },
   {
     name: "automation_get",
-    description:
-      "Get one UseAgent scheduled automation summary by id. Identity is taken only from the gateway token; full prompt bodies are not returned to the model.",
+    description: "Get one scheduled automation summary by id (omits full prompt body).",
     inputSchema: {
       type: "object",
       properties: {
-        id: { type: "string", description: "Automation id returned by automation_list/create." },
+        id: { type: "string", description: "Automation id." },
       },
       required: ["id"],
       additionalProperties: false,
@@ -35,19 +32,19 @@ export const AUTOMATION_TOOLS = [
   {
     name: "automation_create",
     description:
-      "Create a UseAgent scheduled automation in this organization. New automations are always created disabled and never auto-run until automation_update enables them. Engine and model default to the current run when omitted. Use this for workspace recurring-task requests.",
+      "Create a scheduled automation (always created disabled until enabled via automation_update). Engine and model default to current run.",
     inputSchema: {
       type: "object",
       properties: {
-        name: { type: "string", description: "Human-readable automation name." },
+        name: { type: "string", description: "Automation name." },
         cron: { type: "string", description: "Five-field cron expression." },
-        timezone: { type: "string", description: "IANA timezone the cron runs in, for example Asia/Kolkata. UTC when omitted." },
-        prompt: { type: "string", description: "Prompt to run when the automation fires." },
-        engine: { type: "string", description: "Optional UseAgent engine id." },
-        model: { type: "string", description: "Optional model id allowed for the selected engine." },
+        timezone: { type: "string", description: "IANA timezone (default UTC)." },
+        prompt: { type: "string", description: "Scheduled run prompt." },
+        engine: { type: "string" },
+        model: { type: "string" },
         skill: {
           type: ["object", "null"],
-          description: "Optional org-scoped skill/playbook pin: { id, version? }. Omit for no pin.",
+          description: "Skill pin: { id, version? }.",
           additionalProperties: false,
           properties: {
             id: { type: "string" },
@@ -55,11 +52,7 @@ export const AUTOMATION_TOOLS = [
           },
           required: ["id"],
         },
-        repos: {
-          type: "array",
-          description: "Optional validated repository refs for the scheduled run.",
-          items: { type: "string" },
-        },
+        repos: { type: "array", items: { type: "string" } },
         tags: { type: "array", items: { type: "string" } },
         delivery: { type: ["object", "null"], additionalProperties: true },
         notifications: { type: ["object", "null"], additionalProperties: true },
@@ -77,20 +70,20 @@ export const AUTOMATION_TOOLS = [
   {
     name: "automation_update",
     description:
-      "Update one existing UseAgent automation in this organization. To set enabled=true, the user must have explicitly asked to enable or activate the automation and confirmEnable must be true.",
+      "Update an existing automation. Enabling (enabled=true) requires explicit user approval.",
     inputSchema: {
       type: "object",
       properties: {
-        id: { type: "string", description: "Automation id returned by automation_list/create." },
+        id: { type: "string", description: "Automation id." },
         name: { type: "string" },
         cron: { type: "string" },
-        timezone: { type: "string", description: "IANA timezone the cron runs in." },
+        timezone: { type: "string", description: "IANA timezone." },
         prompt: { type: "string" },
         engine: { type: "string" },
         model: { type: "string" },
         skill: {
           type: ["object", "null"],
-          description: "Optional org-scoped skill/playbook pin: { id, version? }; null clears it.",
+          description: "Skill pin { id, version? } or null to clear.",
           additionalProperties: false,
           properties: {
             id: { type: "string" },
@@ -108,10 +101,7 @@ export const AUTOMATION_TOOLS = [
         approvalPolicy: { type: ["object", "null"], additionalProperties: true },
         enablementPolicy: { type: ["object", "null"], additionalProperties: true },
         enabled: { type: "boolean" },
-        confirmEnable: {
-          type: "boolean",
-          description: "Required true only when enabling after an explicit user request.",
-        },
+        confirmEnable: { type: "boolean" },
       },
       required: ["id"],
       additionalProperties: false,
@@ -119,12 +109,11 @@ export const AUTOMATION_TOOLS = [
   },
   {
     name: "automation_run_now",
-    description:
-      "Manually run one existing UseAgent automation now. This creates a durable run and records a manual firing in the automation history.",
+    description: "Manually trigger an existing automation now and record a manual firing.",
     inputSchema: {
       type: "object",
       properties: {
-        id: { type: "string", description: "Automation id returned by automation_list/create." },
+        id: { type: "string", description: "Automation id." },
       },
       required: ["id"],
       additionalProperties: false,
@@ -132,12 +121,11 @@ export const AUTOMATION_TOOLS = [
   },
   {
     name: "automation_history",
-    description:
-      "Read firing history for one UseAgent automation in this organization, including linked run status.",
+    description: "Read firing history and linked run status for one automation.",
     inputSchema: {
       type: "object",
       properties: {
-        id: { type: "string", description: "Automation id returned by automation_list/create." },
+        id: { type: "string", description: "Automation id." },
       },
       required: ["id"],
       additionalProperties: false,
@@ -145,12 +133,11 @@ export const AUTOMATION_TOOLS = [
   },
   {
     name: "automation_delete",
-    description:
-      "Delete one UseAgent automation in this organization and its firing projection rows. Use for cleanup of test or obsolete automations.",
+    description: "Delete an automation and its firing history.",
     inputSchema: {
       type: "object",
       properties: {
-        id: { type: "string", description: "Automation id returned by automation_list/create." },
+        id: { type: "string", description: "Automation id." },
       },
       required: ["id"],
       additionalProperties: false,

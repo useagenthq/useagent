@@ -5,20 +5,19 @@ export const GATEWAY_META_TOOLS = [
   {
     name: "gateway_tools_search",
     description:
-      "Search the signed UseAgent gateway's available tools by task, capability, or exact name. Use this when compact tool discovery is enabled or when you need to find a tool without carrying every schema in context.",
+      "Search available gateway tools by capability or exact name.",
     inputSchema: {
       type: "object",
       properties: {
         query: {
           type: "string",
-          description:
-            "Capability search query, for example memory, automation, computer, repository, or exact tool name.",
+          description: "Capability query (e.g. memory, automation, github) or exact tool name.",
         },
         limit: {
           type: "integer",
           minimum: 1,
           maximum: 20,
-          description: "Maximum matches to return (default 8, max 20).",
+          description: "Max matches (default 8, max 20).",
         },
       },
       required: ["query"],
@@ -28,11 +27,11 @@ export const GATEWAY_META_TOOLS = [
   {
     name: "gateway_tool_describe",
     description:
-      "Return the full authoritative JSON schema for one signed UseAgent gateway tool by exact name. Call this before using a tool discovered through gateway_tools_search.",
+      "Return the full JSON schema for one gateway tool by exact name. Call before invoking a tool found via gateway_tools_search.",
     inputSchema: {
       type: "object",
       properties: {
-        name: { type: "string", description: "Exact tool name returned by gateway_tools_search." },
+        name: { type: "string", description: "Exact tool name from gateway_tools_search." },
       },
       required: ["name"],
       additionalProperties: false,
@@ -41,17 +40,17 @@ export const GATEWAY_META_TOOLS = [
   {
     name: "gateway_tool_call",
     description:
-      "Invoke one exact signed UseAgent gateway tool discovered through gateway_tools_search and gateway_tool_describe. Use this bridge when compact tool discovery is enabled; the target must be available to the current live run.",
+      "Invoke one available gateway tool discovered via gateway_tools_search and gateway_tool_describe.",
     inputSchema: {
       type: "object",
       properties: {
         name: {
           type: "string",
-          description: "Exact non-meta tool name returned by gateway_tools_search.",
+          description: "Exact non-meta tool name from gateway_tools_search.",
         },
         arguments: {
           type: "object",
-          description: "Arguments matching the schema returned by gateway_tool_describe.",
+          description: "Arguments matching the schema from gateway_tool_describe.",
           additionalProperties: true,
         },
       },
@@ -65,14 +64,33 @@ const GATEWAY_META_TOOL_NAMES: ReadonlySet<string> = new Set(
   GATEWAY_META_TOOLS.map((tool) => tool.name),
 );
 
+export type GatewayToolDiscoveryMode = "direct" | "compact" | "hybrid";
+
 export function isGatewayMetaToolName(name: string): boolean {
   return GATEWAY_META_TOOL_NAMES.has(name);
+}
+
+export function gatewayToolDiscoveryMode(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): GatewayToolDiscoveryMode {
+  const value = env.GATEWAY_COMPACT_TOOLS?.trim().toLowerCase();
+  if (value === "hybrid") return "hybrid";
+  if (value === "1" || value === "true" || value === "yes" || value === "compact") {
+    return "compact";
+  }
+  return "direct";
 }
 
 export function gatewayCompactToolListEnabled(
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): boolean {
-  const value = env.GATEWAY_COMPACT_TOOLS?.trim().toLowerCase();
+  return gatewayToolDiscoveryMode(env) === "compact";
+}
+
+export function gatewayUnavailableToolFilteringEnabled(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): boolean {
+  const value = env.GATEWAY_FILTER_UNAVAILABLE_TOOLS?.trim().toLowerCase();
   return value === "1" || value === "true" || value === "yes";
 }
 
