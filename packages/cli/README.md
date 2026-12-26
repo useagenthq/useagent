@@ -142,13 +142,15 @@ ACP requires `session/new` to return before the first prompt exists, so a new
 session initially has a process-local ID. The first prompt creates a root run
 and stores a durable alias from that ACP session ID to the UseAgent thread ID.
 After restarting the ACP process, the editor can use the original ID from
-`session/new` or a known UseAgent thread ID. Use `session/load` to replay stored
-prompts, assistant text, and tool calls. Use `session/resume` to continue
-without replay. The next prompt continues the same thread. If a cloud run is
-still active, loading shows its saved text and finished tool calls, then links
-to the web app to follow the run. If history cannot finish, including when an older
-server omits the `history-end` marker, `session/load` shows a notice and
-continues the same thread without replaying the saved conversation.
+`session/new` or a known UseAgent thread ID. Use `session/load` to replay each
+saved prompt, its finished tool calls, and the run's saved final answer.
+Progress narration is not replayed. The UseAgent web app shows the full trace.
+Use `session/resume` to continue without replay. The next prompt continues the
+same thread. If a cloud run is still active, loading shows its finished tool
+calls and links to the web app to follow the run. If history cannot finish,
+including when an older server omits the `history-end` marker, `session/load`
+shows a notice and continues the same thread without replaying the saved
+conversation.
 
 Each alias is stored as an independent record in
 `$XDG_STATE_HOME/useagent/acp-sessions/`, or in

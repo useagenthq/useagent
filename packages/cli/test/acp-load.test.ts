@@ -54,13 +54,14 @@ test("load replays stored turns in order before its response and replies to the 
       expect(request.threadId).toBe("root-run");
       if (request.runId === "new-reply") return completed(request);
       const { onFrame } = request;
-      onFrame("snapshot", { ...end, runs: [root, {
+      onFrame("snapshot", { ...end, runs: [{ ...root, summary: "I found it." }, {
         ...root, id: "second-run", prompt: "What next?", status: "completed", summary: "Run the tests.",
       }] });
       onFrame("native", step);
-      onFrame("native", answer);
+      onFrame("native", native(root.id, "progress", "part.text", { text: "Checking the project." }, { seq: 2 }));
       onFrame("native", tool("part.tool.running", 3));
       onFrame("native", tool("part.tool.completed", 4));
+      onFrame("native", tool("part.tool.running", 5, undefined, "unfinished-read"));
       onFrame("history-end", end);
     };
     await withAgent({
@@ -77,9 +78,8 @@ test("load replays stored turns in order before its response and replies to the 
       expect(updates.every(({ sessionId }) => sessionId === "editor-session")).toBe(true);
       expect(updates.map(({ update }) => update)).toEqual([
         { sessionUpdate: "user_message_chunk", content: { type: "text", text: "Inspect the project" } },
+        { sessionUpdate: "tool_call", toolCallId: "root-run:read-part", title: "read: README.md", kind: "read", status: "completed" },
         { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "I found it." } },
-        { sessionUpdate: "tool_call", toolCallId: "root-run:read-part", title: "read: README.md", kind: "read", status: "in_progress" },
-        { sessionUpdate: "tool_call_update", toolCallId: "root-run:read-part", status: "completed" },
         { sessionUpdate: "user_message_chunk", content: { type: "text", text: "What next?" } },
         { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Run the tests." } },
       ]);
@@ -91,78 +91,6 @@ test("load replays stored turns in order before its response and replies to the 
   } finally {
     await rm(state, { recursive: true, force: true });
   }
-});
-
-test.each([
-  ["I will run the tests.", "All tests passed.", ["I will run the tests.", "\n\nAll tests passed."], "I will run the tests.\n\nAll tests passed."],
-  ["I will run the tests.\n\nAll tests passed.", "All tests passed.", ["I will run the tests.\n\nAll tests passed."], "I will run the tests.\n\nAll tests passed."],
-  ["All tests passed.", "All tests passed.", ["All tests passed."], "All tests passed."],
-  ["Not ready.", "ready.", ["Not ready.", "\n\nready."], "Not ready.\n\nready."],
-])("load replays progress and the finalized answer once for %p", async (narration, summary, expected, assembled) => {
-  await withAgent({
-    baseUrl: BASE, client: fakeClient(),
-    readEvents: async ({ onFrame }) => {
-      onFrame("snapshot", { ...end, runs: [{ ...root, summary }] });
-      onFrame("native", step);
-      onFrame("native", native(root.id, "progress", "part.text", { text: narration }, { seq: 2 }));
-      onFrame("history-end", end);
-    },
-  }, async (agent, updates) => {
-    await initialize(agent);
-    await load(agent);
-    expect(textUpdates(updates)).toEqual(expected);
-    expect(textUpdates(updates).join("")).toBe(assembled);
-  });
-});
-
-test.each([
-  ["Everything passed.", ["I checked the logs.", "\n\nI checked the tests.", "\n\nEverything passed."],
-    "I checked the logs.\n\nI checked the tests.\n\nEverything passed."],
-  ["First result.\n\nSecond result.", ["First result.", "\n\nSecond result."], "First result.\n\nSecond result."],
-])("load keeps paragraph breaks between saved text blocks and the answer %p", async (summary, expected, assembled) => {
-  const blocks = summary === "Everything passed." ? ["I checked the logs.", "I checked the tests."] : ["First result.", "Second result."];
-  await withAgent({
-    baseUrl: BASE, client: fakeClient(),
-    readEvents: async ({ onFrame }) => {
-      onFrame("snapshot", { ...end, runs: [{ ...root, summary }] });
-      onFrame("native", step);
-      blocks.forEach((text, index) => onFrame("native", native(root.id, `block-${index}`, "part.text", { text }, {
-        partId: `block-${index}`, seq: 2 + index,
-      })));
-      onFrame("history-end", end);
-    },
-  }, async (agent, updates) => {
-    await initialize(agent);
-    await load(agent);
-    expect(textUpdates(updates)).toEqual(expected);
-    expect(textUpdates(updates).join("")).toBe(assembled);
-  });
-});
-
-test("load places a late tool frame after its own message narration", async () => {
-  await withAgent({
-    baseUrl: BASE, client: fakeClient(),
-    readEvents: async ({ onFrame }) => {
-      onFrame("snapshot", { ...end, runs: [root] });
-      onFrame("native", step);
-      onFrame("native", answer);
-      onFrame("native", native(root.id, "next-step", "part.step", {}, { messageId: "message-2", seq: 5 }));
-      onFrame("native", native(root.id, "next-text", "part.text", { text: "Here is the result." }, {
-        messageId: "message-2", seq: 6,
-      }));
-      onFrame("native", tool("part.tool.completed", 9));
-      onFrame("history-end", end);
-    },
-  }, async (agent, updates) => {
-    await initialize(agent);
-    await load(agent);
-    expect(updates.map(({ update }) => update)).toEqual([
-      { sessionUpdate: "user_message_chunk", content: { type: "text", text: "Inspect the project" } },
-      { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "I found it." } },
-      { sessionUpdate: "tool_call", toolCallId: "root-run:read-part", title: "read: README.md", kind: "read", status: "completed" },
-      { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "\n\nHere is the result." } },
-    ]);
-  });
 });
 
 test.each([401, 403, 404])("load reports the same error as resume for HTTP %i", async (status) => {
@@ -194,21 +122,19 @@ test.each([401, 403, 404])("load reports the same error as resume for HTTP %i", 
 
 test("load skips malformed frames, duplicates, and subagent output", async () => {
   const frame = (event: string, data: unknown) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  const malformedTool = tool("part.tool.completed", 1, undefined, "bad-tool");
   const wire = [
     frame("snapshot", { ...end, runs: [null, {}, root, root, {
       ...root, id: "child-run", prompt: "Hidden child prompt", status: "completed", child_session: true,
     }] }),
     frame("history-end", {}),
     "event: native\ndata: {malformed\n\n",
-    frame("native", { runId: "root-run", frame: { eventType: "part.text" } }),
-    frame("native", { ...answer, frame: { ...answer.frame, payload: null } }),
-    frame("native", native("child-run", "child-step", "part.step", {})),
-    frame("native", native("child-run", "child-answer", "part.text", { text: "Hidden child run" })),
-    frame("native", step),
-    frame("native", answer),
-    frame("native", { ...answer, frame: { ...answer.frame, payload: { text: "duplicate identity" } } }),
-    frame("native", native("root-run", "sub-step", "part.step", {}, { parentSessionId: "parent", sessionId: "child", messageId: "sub" })),
-    frame("native", native("root-run", "sub-text", "part.text", { text: "Hidden subagent text" }, { parentSessionId: "parent", sessionId: "child", messageId: "sub" })),
+    frame("native", { runId: "root-run", frame: { eventType: "part.tool.completed" } }),
+    frame("native", {
+      ...malformedTool,
+      frame: { ...malformedTool.frame, payload: null },
+    }),
+    frame("native", { ...tool("part.tool.completed", 2, undefined, "child-run-tool"), runId: "child-run" }),
     frame("native", tool("part.tool.completed", 3, "parent")),
     frame("native", tool("part.tool.completed", 4)),
     frame("native", tool("part.tool.completed", 4)),
@@ -222,31 +148,12 @@ test("load skips malformed frames, duplicates, and subagent output", async () =>
     await load(agent);
     expect(updates.map(({ update }) => update)).toEqual([
       { sessionUpdate: "user_message_chunk", content: { type: "text", text: "Inspect the project" } },
-      { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "I found it." } },
       { sessionUpdate: "tool_call", toolCallId: "root-run:read-part", title: "read: README.md", kind: "read", status: "completed" },
     ]);
   });
 });
 
-test("load starts the active-run notice on a new paragraph after saved text", async () => {
-  await withAgent({
-    baseUrl: BASE, client: fakeClient(),
-    readEvents: async ({ onFrame }) => {
-      onFrame("snapshot", { ...end, runs: [{ ...root, status: "running" }] });
-      onFrame("native", step);
-      onFrame("native", answer);
-      onFrame("history-end", end);
-    },
-  }, async (agent, updates) => {
-    await initialize(agent);
-    await load(agent);
-    expect(textUpdates(updates).join("")).toBe(
-      "I found it.\n\nThis run is still going. Follow it in the UseAgent web app: https://cloud.test/session/root-run",
-    );
-  });
-});
-
-test("load replays an active run's text and finished tools, then gives the web link", async () => {
+test("load replays an active run's finished tools, then gives the web link", async () => {
   let replayAborted = false;
   const readEvents: ThreadEventReader = async (request) => {
     const { runId, onFrame, signal } = request;
@@ -258,13 +165,13 @@ test("load replays an active run's text and finished tools, then gives the web l
       onFrame("native", native(runId, "reply-text", "part.text", { text: "Reply output" }, { seq: 2 }));
       return completed(request);
     }
-    onFrame("snapshot", { ...end, runs: [{ ...root, status: "running" }] });
+    onFrame("snapshot", { ...end, runs: [{ ...root, status: "running", summary: "Partial answer." }] });
     onFrame("native", step);
     onFrame("native", answer);
     onFrame("native", tool("part.tool.running", 3));
     onFrame("native", tool("part.tool.running", 4, undefined, "finished-read"));
-    onFrame("native", tool("part.tool.completed", 5, undefined, "finished-read"));
-    onFrame("native", tool("part.tool.error", 6, undefined, "failed-read"));
+    onFrame("native", tool("part.tool.error", 5, undefined, "failed-read"));
+    onFrame("native", tool("part.tool.completed", 6, undefined, "finished-read"));
     onFrame("native", tool("part.tool", 7, undefined, "pending-read"));
     onFrame("history-end", end);
     onFrame("native", tool("part.tool.completed", 8));
@@ -286,17 +193,16 @@ test("load replays an active run's text and finished tools, then gives the web l
     expect(replayAborted).toBe(true);
     expect(updates.map(({ update }) => update)).toEqual([
       { sessionUpdate: "user_message_chunk", content: { type: "text", text: "Inspect the project" } },
-      { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "I found it." } },
       { sessionUpdate: "tool_call", toolCallId: "root-run:finished-read", title: "read: README.md", kind: "read", status: "completed" },
       { sessionUpdate: "tool_call", toolCallId: "root-run:failed-read", title: "read: README.md", kind: "read", status: "failed" },
       { sessionUpdate: "agent_message_chunk", content: {
-        type: "text", text: "\n\nThis run is still going. Follow it in the UseAgent web app: https://cloud.test/session/root-run",
+        type: "text", text: "This run is still going. Follow it in the UseAgent web app: https://cloud.test/session/root-run",
       } },
     ]);
     await agent.request(methods.agent.session.prompt, {
       sessionId: "root-run", prompt: [{ type: "text", text: "Follow up" }],
     });
-    expect(updates.slice(5).map(({ update }) => update)).toEqual([
+    expect(updates.slice(4).map(({ update }) => update)).toEqual([
       { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Reply output" } },
     ]);
   });
@@ -307,10 +213,9 @@ test("load retries a truncated replay without emitting partial or duplicate hist
   await withAgent({
     baseUrl: BASE, client: fakeClient(), reconnectDelaysMs: [0],
     readEvents: async ({ onFrame }) => {
-      onFrame("snapshot", { ...end, runs: [root] });
-      onFrame("native", step);
-      onFrame("native", answer);
-      if (++reads === 2) onFrame("history-end", end);
+      reads++;
+      onFrame("snapshot", { ...end, runs: [{ ...root, summary: reads === 1 ? "Partial history." : "I found it." }] });
+      if (reads === 2) onFrame("history-end", end);
     },
   }, async (agent, updates) => {
     await initialize(agent);
@@ -353,10 +258,8 @@ test("load pauses the idle deadline during a reconnect backoff longer than the i
     baseUrl: BASE, client: fakeClient(), reconnectDelaysMs: [180],
     historyReadTimeoutMs: 100, historyOverallTimeoutMs: 1_000,
     readEvents: async ({ onFrame }) => {
-      onFrame("snapshot", { ...end, runs: [root] });
+      onFrame("snapshot", { ...end, runs: [{ ...root, summary: "I found it." }] });
       if (++reads === 1) return;
-      onFrame("native", step);
-      onFrame("native", answer);
       onFrame("history-end", end);
     },
   }, async (agent, updates) => {
@@ -374,13 +277,11 @@ test("load keeps reading while frames arrive past the idle limit", async () => {
   await withAgent({
     baseUrl: BASE, client: fakeClient(), historyReadTimeoutMs: 120, historyOverallTimeoutMs: 1_000,
     readEvents: async ({ onFrame }) => {
-      onFrame("snapshot", { ...end, runs: [root] });
+      onFrame("snapshot", { ...end, runs: [{ ...root, summary: "I found it." }] });
       for (let i = 0; i < 6; i++) {
         await Bun.sleep(30);
         onFrame("canonical", {});
       }
-      onFrame("native", step);
-      onFrame("native", answer);
       onFrame("history-end", end);
     },
   }, async (agent, updates) => {
@@ -544,11 +445,11 @@ test("load falls back from silent history and the next prompt replies to the thr
   }
 });
 
-test("load closes unfinished tool rows for a failed run", async () => {
+test.each([null, "The run stopped."])("load closes unfinished tool rows for a failed run with summary %p", async (summary) => {
   await withAgent({
     baseUrl: BASE, client: fakeClient(),
     readEvents: async ({ onFrame }) => {
-      onFrame("snapshot", { ...end, runs: [{ ...root, status: "failed" }] });
+      onFrame("snapshot", { ...end, runs: [{ ...root, status: "failed", summary }] });
       onFrame("native", tool("part.tool.running", 1));
       onFrame("history-end", end);
     },
@@ -559,6 +460,7 @@ test("load closes unfinished tool rows for a failed run", async () => {
       { sessionUpdate: "user_message_chunk", content: { type: "text", text: "Inspect the project" } },
       { sessionUpdate: "tool_call", toolCallId: "root-run:read-part", title: "read: README.md", kind: "read", status: "in_progress" },
       { sessionUpdate: "tool_call_update", toolCallId: "root-run:read-part", status: "failed" },
+      ...(summary ? [{ sessionUpdate: "agent_message_chunk", content: { type: "text", text: summary } } satisfies SessionUpdate] : []),
     ]);
   });
 });
@@ -589,83 +491,34 @@ test("load skips a completed tool whose session is identified as a child later i
   });
 });
 
-const t3Anchor = native("root-run", "message-start", "t3.message.started", {
-  role: "assistant", turnId: "turn-1",
-});
-
-function segment(
-  seq: number, index: number, count: number, text: string, revision = "revision-1",
-  state: { final?: unknown; streaming?: unknown } = { final: true, streaming: false },
-) {
-  return native("root-run", `segment-${index}`, "t3.message.updated", {
-    role: "assistant", turnId: "turn-1", revision, segment: index, segmentCount: count,
-    text, ...state,
-  }, { seq });
-}
-
-test.each([
-  {
-    label: "T3 revision without final",
-    frames: [t3Anchor, segment(2, 0, 1, "T3 text", "revision-1", { streaming: false })],
-  },
-  {
-    label: "T3 revision with nonboolean streaming",
-    frames: [t3Anchor, segment(2, 0, 1, "T3 text", "revision-1", { final: true, streaming: "false" })],
-  },
-  {
-    label: "whitespace-only part.text",
-    frames: [step, native(root.id, "blank", "part.text", { text: " \t\n " }, { seq: 2 })],
-  },
-])("load shows the saved summary with $label", async ({ frames }) => {
+test("load skips a child tool identified only by a saved snapshot step", async () => {
+  const childTool = tool("part.tool.completed", 1, undefined, "child-read");
+  const row = {
+    ...root,
+    steps: [{
+      id: "spawn", run_id: root.id, idx: 0, kind: "task", label: "Subtask", chip: null,
+      code_json: '{"native":{"sessionID":"native","childSessionID":"child"}}',
+      created_at: root.created_at,
+    }],
+  };
   await withAgent({
     baseUrl: BASE, client: fakeClient(),
     readEvents: async ({ onFrame }) => {
-      onFrame("snapshot", { ...end, runs: [{ ...root, summary: "Saved summary." }] });
-      for (const frame of frames) onFrame("native", frame);
+      onFrame("snapshot", { ...end, runs: [row] });
+      onFrame("native", {
+        ...childTool,
+        frame: { ...childTool.frame, native: { ...childTool.frame.native, sessionId: "child", parentSessionId: null } },
+      });
+      onFrame("native", tool("part.tool.completed", 2));
       onFrame("history-end", end);
     },
   }, async (agent, updates) => {
     await initialize(agent);
     await load(agent);
-    expect(textUpdates(updates)).toEqual(["Saved summary."]);
-  });
-});
-
-test.each([
-  {
-    label: "replaces a longer T3 segment and drops a stale tail",
-    frames: [t3Anchor, segment(2, 0, 2, "A much longer answer. "), segment(3, 1, 2, "Old tail."),
-      segment(4, 0, 1, "Short.", "revision-2")],
-    expected: ["Short."],
-  },
-  {
-    label: "keeps T3 segment order when the first segment has a later seq",
-    frames: [t3Anchor, segment(2, 0, 2, "Fir"), segment(3, 1, 2, " second."),
-      segment(4, 0, 2, "First,")],
-    expected: ["First, second."],
-  },
-  {
-    label: "resolves a T3 anchor that arrives after its text",
-    frames: [segment(2, 0, 1, "Saved before its anchor."), t3Anchor],
-    expected: ["Saved before its anchor."],
-  },
-  {
-    label: "resolves a native step anchor that arrives after its text",
-    frames: [answer, step],
-    expected: ["I found it."],
-  },
-])("load $label", async ({ frames, expected }) => {
-  await withAgent({
-    baseUrl: BASE, client: fakeClient(),
-    readEvents: async ({ onFrame }) => {
-      onFrame("snapshot", { ...end, runs: [root] });
-      for (const frame of frames) onFrame("native", frame);
-      onFrame("history-end", end);
-    },
-  }, async (agent, updates) => {
-    await initialize(agent);
-    await load(agent);
-    expect(textUpdates(updates)).toEqual([...expected]);
+    expect(updates.map(({ update }) => update)).toEqual([
+      { sessionUpdate: "user_message_chunk", content: { type: "text", text: root.prompt } },
+      { sessionUpdate: "tool_call", toolCallId: "root-run:read-part", title: "read: README.md", kind: "read", status: "completed" },
+    ]);
   });
 });
 
@@ -703,9 +556,7 @@ test("load and the next prompt scope reused native tool IDs by run", async () =>
         : [],
     )).toEqual([
       ["tool_call", "root-run:pi-plan"],
-      ["tool_call_update", "root-run:pi-plan"],
       ["tool_call", "second-run:pi-plan"],
-      ["tool_call_update", "second-run:pi-plan"],
       ["tool_call", "run-2:pi-plan"],
       ["tool_call_update", "run-2:pi-plan"],
     ]);
