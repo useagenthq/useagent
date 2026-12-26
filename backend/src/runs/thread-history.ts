@@ -56,6 +56,18 @@ function framePreamble(blocks: readonly string[]): string {
     `unless a team-memory block is provided above.)\n\n${blocks.join("\n\n")}\n\n---\n\n`;
 }
 
+/** Pure formatter matching selectThreadPreamble for oldest-first turns. */
+export function formatThreadPreamble(
+  turns: ReadonlyArray<Pick<RunRecord, "prompt" | "status" | "summary">>,
+): string {
+  if (turns.length === 0) return "";
+  let blocks = turns.slice(-THREAD_MAX_TURNS).map(renderTurn);
+  while (blocks.length > 1 && blocks.join("\n\n").length > THREAD_MAX_CHARS) {
+    blocks = blocks.slice(1);
+  }
+  return framePreamble(blocks);
+}
+
 /** Compose the engine context preamble for a run: walk its thread's PRIOR turns
  * (every other run in the thread, oldest→newest) and render each as
  * `User: <prompt>` plus the reply, or the failure when there was none. The ids
