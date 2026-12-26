@@ -493,6 +493,34 @@ test("load skips a completed tool whose session is identified as a child later i
   });
 });
 
+test("load keeps a later frame's tool details when a completed run saved no terminal frame", async () => {
+  const pending = native("root-run", "late-read", "part.tool", { tool: "read", state: {} }, { seq: 2 });
+  const running = native("root-run", "late-read", "part.tool.running", {
+    tool: "read", state: { input: { file_path: "README.md" } },
+  }, { seq: 3 });
+  const withPart = (frame: typeof pending) => ({
+    ...frame, frame: { ...frame.frame, native: { ...frame.frame.native, partId: "late-read" } },
+  });
+  await withAgent({
+    baseUrl: BASE, client: fakeClient(),
+    readEvents: async ({ onFrame }) => {
+      onFrame("snapshot", { ...end, runs: [root] });
+      onFrame("native", withPart(pending));
+      onFrame("native", withPart(running));
+      onFrame("history-end", end);
+    },
+  }, async (agent, updates) => {
+    await initialize(agent);
+    await load(agent);
+    expect(updates.map(({ update }) => update)).toEqual([
+      { sessionUpdate: "user_message_chunk", content: { type: "text", text: "Inspect the project" } },
+      { sessionUpdate: "tool_call", toolCallId: "root-run:late-read", title: "read", kind: "read", status: "pending" },
+      { sessionUpdate: "tool_call_update", toolCallId: "root-run:late-read", title: "read: README.md", status: "in_progress" },
+      { sessionUpdate: "tool_call_update", toolCallId: "root-run:late-read", status: "completed" },
+    ]);
+  });
+});
+
 test.each(["childSessionID", "childSessionId"])("load skips a child tool identified only by a saved snapshot step (%s)", async (field) => {
   const childTool = tool("part.tool.completed", 1, undefined, "child-read");
   const row = {

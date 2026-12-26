@@ -127,7 +127,7 @@ function collectHistory(
             if (parentSessionId !== null || (sessionId && childSessions.has(sessionId))) continue;
             const update = tools.project(frame);
             if (update?.sessionUpdate === "tool_call") calls.set(update.toolCallId, [update]);
-            if (row.status === "failed" && update?.sessionUpdate === "tool_call_update") {
+            if ((row.status === "completed" || row.status === "failed") && update?.sessionUpdate === "tool_call_update") {
               calls.get(update.toolCallId)?.push(update);
             }
           }
@@ -136,7 +136,11 @@ function collectHistory(
             updates.push(...tools.closingUpdates("failed"));
           } else if (row.status === "completed") {
             // A settled run settles its calls too, even when a terminal tool frame was not saved.
-            for (const [toolCallId, [first]] of calls) updates.push(tools.finishedCall(toolCallId) ?? first!);
+            for (const [toolCallId, call] of calls) {
+              const finished = tools.finishedCall(toolCallId);
+              if (finished) updates.push(finished);
+              else updates.push(...call);
+            }
             updates.push(...tools.closingUpdates("completed"));
           } else {
             for (const toolCallId of calls.keys()) {
