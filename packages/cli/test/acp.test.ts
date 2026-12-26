@@ -14,7 +14,7 @@ import {
 import { BASE, completed, fakeClient, initialize, native, newSession, textUpdates, withAgent } from "./acp-test-helpers";
 
 describe("UseAgent ACP agent", () => {
-  test("literal initialize negotiates down to ACP v1 and advertises resume", async () => {
+  test("literal initialize negotiates down to ACP v1 and advertises resume and load", async () => {
     await withAgent({ baseUrl: BASE, client: fakeClient(), readEvents: completed }, async (agent) => {
       const result = await agent.request("initialize", {
         protocolVersion: 99,
@@ -25,6 +25,7 @@ describe("UseAgent ACP agent", () => {
         protocolVersion: 1,
         agentInfo: { name: "useagent", version: "0.0.0" },
         agentCapabilities: {
+          loadSession: true,
           sessionCapabilities: { resume: {} },
           promptCapabilities: { image: false, audio: false, embeddedContext: false },
         },

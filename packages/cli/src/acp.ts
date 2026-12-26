@@ -6,6 +6,7 @@ import {
   ndJsonStream,
   type AgentApp,
   type ContentBlock,
+  type ResumeSessionRequest,
   type SessionUpdate,
   type Stream,
 } from "@agentclientprotocol/sdk";
@@ -15,8 +16,9 @@ import { parseNativeFrame } from "@useagent/agent-client/wire";
 import { Readable, Writable } from "node:stream";
 import packageJson from "../package.json";
 import { readRunLifecycle, readThreadEvents, type RunLifecycleReader, type ThreadEventReader } from "./acp-http";
+import { readAcpHistory } from "./acp-load";
 import { AcpSessionMap, acpSessionStateDir } from "./acp-sessions";
-import { runProgressIdentity, waitForReconnect } from "./acp-stream";
+import { createNativeTextState, nativeText, record, REFUSED_STATUSES, runProgressIdentity, waitForReconnect } from "./acp-stream";
 import { AcpToolState } from "./acp-tools";
 import { resolveBaseUrl } from "./config";
 export type { RunLifecycleReader, ThreadEventReader } from "./acp-http";
@@ -40,6 +42,7 @@ export interface AcpAgentDeps {
   readonly reconnectDelaysMs?: readonly number[];
   readonly snapshotSettleMs?: number;
   readonly lifecycleReadTimeoutMs?: number;
+  readonly historyReadTimeoutMs?: number;
 }
 
 type ActivePrompt = { cancelled: boolean; cancel(): void };
@@ -56,14 +59,6 @@ const TERMINAL_STATUSES = new Set<TerminalStatus>(["completed", "failed"]);
 /** Two minutes of waiting while nothing new arrives: the server can restart while a cloud run goes on. */
 const DEFAULT_RECONNECT_DELAYS_MS = [500, 1_000, 2_000, 4_000, 8_000, 15_000, 30_000, 30_000, 30_000] as const;
 const DEFAULT_LIFECYCLE_READ_TIMEOUT_MS = 5_000;
-/** A revoked key or a deleted thread: asking again changes nothing. */
-const REFUSED_STATUSES: ReadonlySet<number | undefined> = new Set([401, 403, 404]);
-function record(value: unknown): Record<string, unknown> | null {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
-}
-
 function promptText(blocks: readonly ContentBlock[]): string {
   const parts = blocks.map((block) => {
     if (block.type === "text") return block.text;
@@ -88,75 +83,6 @@ function validSessionId(value: string): boolean {
   return /^[A-Za-z0-9_-]+$/.test(value);
 }
 
-function appendOnlyText(
-  prior: Map<string, string>,
-  eventId: string,
-  text: string,
-): string | null {
-  const before = prior.get(eventId) ?? "";
-  if (text === before) return null;
-  prior.set(eventId, text);
-  if (!text.startsWith(before)) return before ? null : text;
-  return text.slice(before.length) || null;
-}
-
-type NativeTextState = {
-  readonly prior: Map<string, string>;
-  readonly stepMessages: Set<string>;
-  readonly t3Anchors: Map<string, { sessionId: string | null; turnId: string }>;
-};
-
-function nativeText(
-  payload: Record<string, unknown>,
-  runId: string,
-  state: NativeTextState,
-): string | null {
-  if (payload.runId !== runId) return null;
-  const frame = parseNativeFrame(payload.frame);
-  if (!frame || frame.native.parentSessionId !== null) return null;
-  const body = record(frame.payload);
-  if (!body) return null;
-  const messageId = frame.native.messageId;
-
-  // Keep this small rule in sync with frontend/components/chat/timeline.ts:569-585
-  // and :681. Bare text messages are prompt/memory context; assistant narration
-  // belongs to messages that also carry a step/tool/subtask/reasoning frame.
-  if (
-    messageId &&
-    ["part.step", "part.tool", "part.subtask", "part.reasoning"].some((type) =>
-      frame.eventType.startsWith(type)
-    )
-  ) {
-    state.stepMessages.add(messageId);
-    return null;
-  }
-  if (frame.provider === "t3" && frame.eventType === "t3.message.started" && messageId) {
-    if (typeof body.turnId === "string") {
-      state.t3Anchors.set(messageId, {
-        sessionId: frame.native.sessionId,
-        turnId: body.turnId,
-      });
-    }
-    return null;
-  }
-
-  let text: unknown;
-  if (frame.eventType.startsWith("part.text")) {
-    if (!messageId || !state.stepMessages.has(messageId)) return null;
-    text = body.text;
-  } else if (frame.provider === "t3" && frame.eventType === "t3.message.updated") {
-    const anchor = messageId ? state.t3Anchors.get(messageId) : null;
-    if (
-      !anchor ||
-      body.role !== "assistant" ||
-      body.turnId !== anchor.turnId ||
-      frame.native.sessionId !== anchor.sessionId
-    ) return null;
-    text = body.text;
-  }
-  return typeof text === "string" ? appendOnlyText(state.prior, frame.eventId, text) : null;
-}
-
 function terminalStatus(payload: Record<string, unknown>, runId: string): TerminalStatus | null {
   const status = payload.status;
   return payload.runId === runId && TERMINAL_STATUSES.has(status as TerminalStatus)
@@ -178,6 +104,7 @@ export function createUseAgentAcpAgent(deps: AcpAgentDeps): AgentApp {
   let runClient = deps.client;
   const events = deps.readEvents ?? readThreadEvents;
   const lifecycle = deps.readLifecycle ?? readRunLifecycle;
+  const reconnectDelays = deps.reconnectDelaysMs ?? DEFAULT_RECONNECT_DELAYS_MS;
   const requireClient = (): AcpRunsClient => {
     if (runClient) return runClient;
     if (!apiKey) {
@@ -200,6 +127,7 @@ export function createUseAgentAcpAgent(deps: AcpAgentDeps): AgentApp {
       protocolVersion: PROTOCOL_VERSION,
       agentInfo: { name: "useagent", version: packageJson.version },
       agentCapabilities: {
+        loadSession: true,
         sessionCapabilities: { resume: {} },
         promptCapabilities: { image: false, audio: false, embeddedContext: false },
       },
@@ -215,7 +143,10 @@ export function createUseAgentAcpAgent(deps: AcpAgentDeps): AgentApp {
     return { sessionId: id };
   });
 
-  app.onRequest(methods.agent.session.resume, async ({ params }) => {
+  const restoreSession = async (
+    params: Pick<ResumeSessionRequest, "sessionId" | "mcpServers">,
+    load?: (threadId: string) => Promise<string>,
+  ) => {
     rejectMcpServers(params.mcpServers);
     const existing = sessions.get(params.sessionId);
     if (existing?.active) throw RequestError.invalidRequest(undefined, "A prompt is already running in this session");
@@ -227,11 +158,12 @@ export function createUseAgentAcpAgent(deps: AcpAgentDeps): AgentApp {
     sessions.set(params.sessionId, session);
     try {
       const threadId = session.threadId ?? await sessionMap.get(params.sessionId) ?? params.sessionId;
-      const thread = await runs.getThread(encodeURIComponent(threadId));
-      const latest = thread.runs.at(-1);
-      if (!latest) throw RequestError.sessionNotFound(params.sessionId);
+      const latestRunId = load
+        ? await load(threadId)
+        : (await runs.getThread(encodeURIComponent(threadId))).runs.at(-1)?.id;
+      if (!latestRunId) throw RequestError.sessionNotFound(params.sessionId);
       session.threadId = threadId;
-      session.latestRunId = latest.id;
+      session.latestRunId = latestRunId;
       return {};
     } catch (error) {
       if (record(error)?.status === 404 || (error instanceof Error && "status" in error && error.status === 404)) {
@@ -242,7 +174,20 @@ export function createUseAgentAcpAgent(deps: AcpAgentDeps): AgentApp {
       session.resuming = false;
       if (!existing && !session.threadId && sessions.get(params.sessionId) === session) sessions.delete(params.sessionId);
     }
-  });
+  };
+  app.onRequest(methods.agent.session.resume, ({ params }) => restoreSession(params));
+  app.onRequest(methods.agent.session.load, ({ params, client: peer }) =>
+    restoreSession(params, async (threadId) => {
+      const history = await readAcpHistory({
+        baseUrl: deps.baseUrl, apiKey, threadId, events, reconnectDelays,
+        timeoutMs: deps.historyReadTimeoutMs,
+      });
+      for (const update of history.updates) {
+        await peer.notify(methods.client.session.update, { sessionId: params.sessionId, update });
+      }
+      return history.latestRunId;
+    })
+  );
   app.onRequest(methods.agent.session.prompt, async ({ params, client: peer }) => {
     const session = sessions.get(params.sessionId);
     if (!session) throw RequestError.sessionNotFound(params.sessionId);
@@ -328,11 +273,7 @@ export function createUseAgentAcpAgent(deps: AcpAgentDeps): AgentApp {
 
     const controller = new AbortController();
     const result = Promise.withResolvers<{ stopReason: "end_turn" | "cancelled" }>();
-    const textState: NativeTextState = {
-      prior: new Map(),
-      stepMessages: new Set(),
-      t3Anchors: new Map(),
-    };
+    const textState = createNativeTextState();
     const toolState = new AcpToolState();
     const seenNotices = new Set<string>();
     let streamedText = false;
@@ -419,17 +360,16 @@ export function createUseAgentAcpAgent(deps: AcpAgentDeps): AgentApp {
     const onFrame = (event: string, payload: Record<string, unknown>) => {
       if (phase !== "streaming") return;
       if (event === "native") {
-        const chunk = nativeText(payload, handle.runId, textState);
+        const frame = payload.runId === handle.runId ? parseNativeFrame(payload.frame) : null;
+        if (!frame) return;
+        const chunk = nativeText(frame, textState);
         if (chunk) {
           streamedText = true;
           emit(chunk);
         }
-        const frame = payload.runId === handle.runId ? parseNativeFrame(payload.frame) : null;
-        if (frame) {
-          const toolUpdate = toolState.project(frame);
-          if (toolUpdate) emitUpdate(toolUpdate);
-        }
-        if (frame && !seenNotices.has(frame.eventId)) {
+        const toolUpdate = toolState.project(frame);
+        if (toolUpdate) emitUpdate(toolUpdate);
+        if (!seenNotices.has(frame.eventId)) {
           const approval =
             (frame.provider === "t3" && frame.eventType === "approval.requested") ||
             frame.eventType === "gateway.approval.requested";
@@ -463,7 +403,6 @@ export function createUseAgentAcpAgent(deps: AcpAgentDeps): AgentApp {
       }
     };
 
-    const reconnectDelays = deps.reconnectDelaysMs ?? DEFAULT_RECONNECT_DELAYS_MS;
     const seenProgress = new Set<string>();
     void (async () => {
       let attempt = 0;

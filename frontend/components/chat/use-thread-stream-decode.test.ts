@@ -141,6 +141,14 @@ describe("applyDecodedFrame maps decoded frames onto the product store", () => {
     expect(run?.liveText).toBe("");
   });
 
+  test("history-end leaves the current thread state untouched", () => {
+    const s = createThreadStore();
+    seedRun(s);
+    const before = s.getSnapshot();
+    apply(s, "history-end", { threadId: "t1" });
+    expect(s.getSnapshot()).toBe(before);
+  });
+
   test("malformed JSON and unknown event kinds are ignored, never fatal", () => {
     const s = createThreadStore();
     applyDecodedFrame(s, decodeFrame("canonical", "{not json"));

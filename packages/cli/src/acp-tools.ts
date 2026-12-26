@@ -254,6 +254,18 @@ export class AcpToolState {
     };
   }
 
+  finishedCall(toolCallId: string): SessionUpdate | null {
+    const call = this.#seen.get(toolCallId);
+    if (!call || (call.status !== "completed" && call.status !== "failed")) return null;
+    return {
+      sessionUpdate: "tool_call",
+      toolCallId,
+      title: call.title,
+      kind: toolKind(call.name),
+      status: call.status,
+    };
+  }
+
   closingUpdates(status: "completed" | "failed"): SessionUpdate[] {
     const updates: SessionUpdate[] = [];
     for (const [toolCallId, prior] of this.#seen) {

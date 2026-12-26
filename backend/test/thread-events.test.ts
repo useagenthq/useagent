@@ -282,6 +282,10 @@ describe("thread-events — live multiplexing", () => {
     const step = await insertStep({ runId: root, idx: 10, kind: "command", label: "ls", chip: null, code: { tool: "bash" } });
     bus.emit(channel(root), { type: "step", step });
     await c.waitFrame((f) => f.some((x) => x.event === "step" && x.data.runId === root && x.data.step.idx === 10));
+    expect(c.frames.filter((x) => x.event === "history-end")).toHaveLength(1);
+    expect(c.frames.findIndex((x) => x.event === "history-end")).toBeLessThan(
+      c.frames.findIndex((x) => x.event === "delta" && x.data.runId === root && x.data.delta === "hello "),
+    );
   });
 
   test("replay/live overlap does not duplicate a step (identical suppressed, enriched passes)", async () => {
@@ -507,13 +511,17 @@ describe("thread-events — resume cursor", () => {
     expect(d.frames[0]!.data.resume).toMatchObject({ canonicalAfter: 0, reset: false });
   });
 
-  test("completion records follow the canonical rows on every connection", async () => {
+  test("history-end follows the snapshot, native history, canonical history and completion records", async () => {
     const { org, root } = await seedResumable();
     await db.insert(canonicalizationOutbox).values({ runId: root, threadId: root, state: "complete", sourceFrameMax: 2, sourceStepCount: 0 }).onConflictDoNothing();
     const c = await open(`/api/runs/${root}/thread-events`, org.cookies);
-    await c.waitFrame((f) => f.some((x) => x.event === "canonical-complete"));
-    expect(eventIndex(c, "canonical")).toBeLessThan(eventIndex(c, "canonical-complete"));
-    expect(c.frames.filter((x) => x.event === "canonical").length).toBe(3);
+    await c.waitFrame((f) => f.some((x) => x.event === "history-end"));
+    const end = eventIndex(c, "history-end");
+    expect(c.frames.slice(0, end + 1).map((x) => x.event)).toEqual([
+      "resume", "snapshot", "native", "native", "native",
+      "canonical", "canonical", "canonical", "canonical-complete", "history-end",
+    ]);
+    expect(c.frames[end]?.data).toEqual({ threadId: root });
   });
 
   // ── Native cursors: a browser that holds a SEALED run up to the seal's watermark asks

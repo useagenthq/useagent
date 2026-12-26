@@ -136,14 +136,18 @@ Add a custom agent server to Zed's `settings.json`:
 Set `USEAGENT_BASE_URL` in `env` too when the server is not the default hosted
 origin. Keep the key in local editor settings, not a repository.
 
-### Resume after a restart
+### Load or resume after a restart
 
 ACP requires `session/new` to return before the first prompt exists, so a new
 session initially has a process-local ID. The first prompt creates a root run
 and stores a durable alias from that ACP session ID to the UseAgent thread ID.
-After restarting the ACP process, the editor can call `session/resume` with the
-original ID it received from `session/new`; the next prompt replies to the
-latest run in that thread. A known UseAgent thread ID also works directly.
+After restarting the ACP process, the editor can use the original ID from
+`session/new` or a known UseAgent thread ID. Use `session/load` to replay stored
+prompts, assistant text, and tool calls. Use `session/resume` to continue
+without replay. The next prompt continues the same thread. If a cloud run is
+still active, loading shows its saved text and finished tool calls, then links
+to the web app to follow the run. Older servers may lack the `history-end`
+marker required by `session/load`. You can still use `session/resume`.
 
 Each alias is stored as an independent record in
 `$XDG_STATE_HOME/useagent/acp-sessions/`, or in

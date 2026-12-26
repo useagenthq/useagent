@@ -32,12 +32,12 @@ distributed pub/sub, and that shapes how it scales.
 </CardGroup>
 
 The thread stream's frame types are `resume`, `snapshot`, `run`, `step`,
-`delta`, `native`, and `done`, plus `canonical` and `canonical-complete` for
-the canonical lane; the full contract lives in
-[Events and streaming](/concepts/events-and-streaming). Two facts matter here: a
-`done` frame settles one run but does **not** close the stream, and a bounded
-queue (20,000 live frames) closes the connection on overflow so the browser
-reconnects to a fresh authoritative snapshot instead of growing without limit.
+`delta`, `native`, `canonical`, `canonical-complete`, `history-end`, and
+`done`. The server sends `history-end` with `{threadId}` once per connection
+after replay and before live frames. A `done` frame settles one run and the
+stream stays open. The queue holds up to 20,000 live frames. If it overflows,
+the connection closes so the browser can reconnect to a fresh snapshot.
+See [Events and streaming](/concepts/events-and-streaming).
 The legacy per-run `/:id/events` route is retained as the rollback path.
 
 The org-change stream is backed by an in-process event bus. Its change types are

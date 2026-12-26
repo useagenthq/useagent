@@ -46,9 +46,10 @@ conflate them:
 
 <CardGroup cols={2}>
   <Card title="Thread stream" icon="messages-square">
-    A one-way stream scoped to a thread. On reconnect it delivers a fresh durable
-    snapshot, then live steps. This is how a session view stays current and how
-    it recovers after a drop without losing history.
+    A one-way stream scoped to a thread. Each connection delivers a fresh
+    snapshot and replays native and canonical history, then sends
+    `history-end` with `{threadId}` before any live frames. This lets a
+    session view recover after a drop and stay current.
   </Card>
   <Card title="Org-change stream" icon="bell">
     A single authenticated org stream that carries live invalidations only. It is
