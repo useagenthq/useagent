@@ -113,8 +113,9 @@ never broadens the API key's backend allowlist.
 ## Use UseAgent from Zed (ACP)
 
 The `acp` command makes UseAgent an ACP v1 agent over stdio. Zed can start cloud
-runs, receive live assistant text, and continue later prompts in the same
-UseAgent thread.
+runs, receive live assistant text and top-level tool-call rows, and continue
+later prompts in the same UseAgent thread. Tool rows show the tool name and a
+short target such as the program, file path, or host, plus live status.
 
 Add this custom agent server to Zed's `settings.json`:
 
@@ -155,7 +156,6 @@ contains a schema version, the ACP session ID, and the thread ID.
 
 Current limits:
 
-- Tool-call rows are not streamed to the editor yet.
 - Approvals cannot be answered in the editor. The agent sends one message with
   the web session link so the approval can be answered there.
 - `session/cancel` stops the ACP client from following the turn but cannot stop
