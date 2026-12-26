@@ -16,7 +16,7 @@ import { parseNativeFrame } from "@useagent/agent-client/wire";
 import { Readable, Writable } from "node:stream";
 import packageJson from "../package.json";
 import { readRunLifecycle, readThreadEvents, type RunLifecycleReader, type ThreadEventReader } from "./acp-http";
-import { readAcpHistory } from "./acp-load";
+import { DEFAULT_HISTORY_READ_TIMEOUT_MS, readAcpHistory } from "./acp-load";
 import { AcpSessionMap, acpSessionStateDir } from "./acp-sessions";
 import { createNativeTextState, nativeText, record, REFUSED_STATUSES, runProgressIdentity, waitForReconnect } from "./acp-stream";
 import { AcpToolState } from "./acp-tools";
@@ -171,7 +171,19 @@ export function createUseAgentAcpAgent(deps: AcpAgentDeps): AgentApp {
         baseUrl: deps.baseUrl, apiKey, threadId, events, reconnectDelays,
         timeoutMs: deps.historyReadTimeoutMs, overallTimeoutMs: deps.historyOverallTimeoutMs,
       }) : undefined;
-      const latestRunId = history?.latestRunId || (await runs.getThread(encodeURIComponent(threadId))).runs.at(-1)?.id;
+      let latestRunId = history?.latestRunId;
+      if (!latestRunId) {
+        const deadline = Promise.withResolvers<never>();
+        const timer = setTimeout(() => {
+          deadline.reject(RequestError.internalError(undefined, "UseAgent thread lookup timed out"));
+        }, deps.historyReadTimeoutMs ?? DEFAULT_HISTORY_READ_TIMEOUT_MS);
+        try {
+          const thread = await Promise.race([runs.getThread(encodeURIComponent(threadId)), deadline.promise]);
+          latestRunId = thread.runs.at(-1)?.id;
+        } finally {
+          clearTimeout(timer);
+        }
+      }
       if (!latestRunId) throw RequestError.sessionNotFound(params.sessionId);
       if (replay) await replay(history?.latestRunId ? history.updates : [HISTORY_UNAVAILABLE]);
       session.threadId = threadId;

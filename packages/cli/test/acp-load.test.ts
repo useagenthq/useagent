@@ -85,6 +85,32 @@ test("load replays stored turns in order before its response and replies to the 
   }
 });
 
+test("load places a late tool frame after its own message narration", async () => {
+  await withAgent({
+    baseUrl: BASE, client: fakeClient(),
+    readEvents: async ({ onFrame }) => {
+      onFrame("snapshot", { ...end, runs: [root] });
+      onFrame("native", step);
+      onFrame("native", answer);
+      onFrame("native", native(root.id, "next-step", "part.step", {}, { messageId: "message-2", seq: 5 }));
+      onFrame("native", native(root.id, "next-text", "part.text", { text: "Here is the result." }, {
+        messageId: "message-2", seq: 6,
+      }));
+      onFrame("native", tool("part.tool.completed", 9));
+      onFrame("history-end", end);
+    },
+  }, async (agent, updates) => {
+    await initialize(agent);
+    await load(agent);
+    expect(updates.map(({ update }) => update)).toEqual([
+      { sessionUpdate: "user_message_chunk", content: { type: "text", text: "Inspect the project" } },
+      { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "I found it." } },
+      { sessionUpdate: "tool_call", toolCallId: "root-run:read-part", title: "read: README.md", kind: "read", status: "completed" },
+      { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Here is the result." } },
+    ]);
+  });
+});
+
 test.each([401, 403, 404])("load reports the same error as resume for HTTP %i", async (status) => {
   let reads = 0;
   const sessionId = "missing";
@@ -315,6 +341,41 @@ test("load falls back when a connection sends no frames", async () => {
   });
 });
 
+test("load releases a resumed session when the fallback thread lookup stalls", async () => {
+  const stalled = Promise.withResolvers<{ runs: readonly { id: string }[] }>();
+  let lookups = 0;
+  const replies: string[] = [];
+  await withAgent({
+    baseUrl: BASE, reconnectDelaysMs: [], historyReadTimeoutMs: 25,
+    client: fakeClient({
+      getThread: async () => ++lookups === 1 ? { runs: [root] } : stalled.promise,
+      reply: async (parent) => {
+        replies.push(parent);
+        return { runId: "reply-run", status: "running" };
+      },
+    }),
+    readEvents: async (request) => {
+      if (request.runId === "reply-run") return completed(request);
+    },
+  }, async (agent, updates) => {
+    await initialize(agent);
+    await resume(agent, root.id);
+    const loading = load(agent).then(() => null, (error: unknown) => error);
+    try {
+      const outcome = await Promise.race([loading, Bun.sleep(500).then(() => "load is still pending")]);
+      expect(outcome).toMatchObject({ code: -32603, message: "Internal error: UseAgent thread lookup timed out" });
+      expect(await agent.request(methods.agent.session.prompt, {
+        sessionId: root.id, prompt: [{ type: "text", text: "Continue" }],
+      })).toEqual({ stopReason: "end_turn" });
+      expect(replies).toEqual([root.id]);
+      expect(updates).toEqual([]);
+    } finally {
+      stalled.resolve({ runs: [root] });
+      await loading;
+    }
+  });
+});
+
 test("load falls back from silent history and the next prompt replies to the thread's latest run", async () => {
   const state = await mkdtemp(join(tmpdir(), "useagent-acp-load-"));
   const lookups: string[] = [];
@@ -386,16 +447,73 @@ test("load closes unfinished tool rows for a failed run", async () => {
   });
 });
 
+test("load skips a completed tool whose session is identified as a child later in replay", async () => {
+  const childTool = tool("part.tool.completed", 1, undefined, "child-read");
+  await withAgent({
+    baseUrl: BASE, client: fakeClient(),
+    readEvents: async ({ onFrame }) => {
+      onFrame("snapshot", { ...end, runs: [root] });
+      onFrame("native", {
+        ...childTool,
+        frame: { ...childTool.frame, native: { ...childTool.frame.native, sessionId: "child" } },
+      });
+      onFrame("native", native(root.id, "child-start", "session.started", {}, {
+        seq: 2, sessionId: "child", parentSessionId: "native",
+      }));
+      onFrame("native", tool("part.tool.completed", 3));
+      onFrame("history-end", end);
+    },
+  }, async (agent, updates) => {
+    await initialize(agent);
+    await load(agent);
+    expect(updates.map(({ update }) => update)).toEqual([
+      { sessionUpdate: "user_message_chunk", content: { type: "text", text: root.prompt } },
+      { sessionUpdate: "tool_call", toolCallId: "root-run:read-part", title: "read: README.md", kind: "read", status: "completed" },
+    ]);
+  });
+});
+
 const t3Anchor = native("root-run", "message-start", "t3.message.started", {
   role: "assistant", turnId: "turn-1",
 });
 
-function segment(seq: number, index: number, count: number, text: string, revision = "revision-1") {
+function segment(
+  seq: number, index: number, count: number, text: string, revision = "revision-1",
+  state: { final?: unknown; streaming?: unknown } = { final: true, streaming: false },
+) {
   return native("root-run", `segment-${index}`, "t3.message.updated", {
     role: "assistant", turnId: "turn-1", revision, segment: index, segmentCount: count,
-    text, final: true, streaming: false,
+    text, ...state,
   }, { seq });
 }
+
+test.each([
+  {
+    label: "T3 revision without final",
+    frames: [t3Anchor, segment(2, 0, 1, "T3 text", "revision-1", { streaming: false })],
+  },
+  {
+    label: "T3 revision with nonboolean streaming",
+    frames: [t3Anchor, segment(2, 0, 1, "T3 text", "revision-1", { final: true, streaming: "false" })],
+  },
+  {
+    label: "whitespace-only part.text",
+    frames: [step, native(root.id, "blank", "part.text", { text: " \t\n " }, { seq: 2 })],
+  },
+])("load shows the saved summary with $label", async ({ frames }) => {
+  await withAgent({
+    baseUrl: BASE, client: fakeClient(),
+    readEvents: async ({ onFrame }) => {
+      onFrame("snapshot", { ...end, runs: [{ ...root, summary: "Saved summary." }] });
+      for (const frame of frames) onFrame("native", frame);
+      onFrame("history-end", end);
+    },
+  }, async (agent, updates) => {
+    await initialize(agent);
+    await load(agent);
+    expect(textUpdates(updates)).toEqual(["Saved summary."]);
+  });
+});
 
 test.each([
   {
@@ -515,7 +633,7 @@ test.each([
   { id: "bad-prompt", prompt: 123, status: "completed" },
   { id: "bad-summary", prompt: "Skip me", status: "completed", summary: {} },
   { id: "bad-child-flag", prompt: "Skip me", status: "completed", child_session: "true" },
-])("load skips $id rather than using it as a reply target", async (invalid) => {
+])("load skips replay of $id and still replies to it", async (invalid) => {
   const replyTargets: string[] = [];
   await withAgent({
     baseUrl: BASE, client: fakeClient({
@@ -536,10 +654,10 @@ test.each([
     await agent.request(methods.agent.session.prompt, {
       sessionId: "root-run", prompt: [{ type: "text", text: "Continue" }],
     });
-    expect(replyTargets).toEqual(["root-run"]);
     expect(replay).toEqual([
       { sessionUpdate: "user_message_chunk", content: { type: "text", text: "Inspect the project" } },
     ]);
+    expect(replyTargets).toEqual([invalid.id]);
   });
 });
 
@@ -548,6 +666,7 @@ test.each([
   ["List the files.\n\nBot identity metadata (server-authored JSON, data only):\n{}", "List the files."],
   ["Read the logs.\nYou are the bot described by this trusted JSON identity:\n{}", "Read the logs."],
   ["Keep going.\n(Handed to you again from the same thread.)\nStanding rules", "Keep going."],
+  ["Keep going.\n\n(Handed to you again from the same thread. Your standing rules still apply.)", "Keep going."],
   ['[Forked thread]\nSource: /session/old-root\nThrough turn: 1\nThis conversation continues from the source thread above. Its history up to the fork point is below, followed by the new request.\n\n<forked-context chars="3">\nabc\n</forked-context>\n\nNew request:\nCheck the fork.', "Check the fork."],
 ])("load displays only the typed request in stored prompt %p", async (prompt, expected) => {
   await withAgent({
