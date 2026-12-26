@@ -143,7 +143,8 @@ session initially has a process-local ID. The first prompt creates a root run
 and stores a durable alias from that ACP session ID to the UseAgent thread ID.
 After restarting the ACP process, the editor can use the original ID from
 `session/new` or a known UseAgent thread ID. Use `session/load` to replay each
-saved prompt, its finished tool calls, and the run's saved final answer.
+saved prompt, its tool calls, and the run's saved final answer (a run that saved
+no answer shows only its prompt and tool calls).
 Progress narration is not replayed. The UseAgent web app shows the full trace.
 Use `session/resume` to continue without replay. The next prompt continues the
 same thread. If a cloud run is still active, loading shows its finished tool

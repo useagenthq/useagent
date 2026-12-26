@@ -46,7 +46,8 @@ function savedChildSessions(steps: readonly ApiStep[]): Set<string> {
     if (!step.code_json) continue;
     try {
       const code = record(JSON.parse(step.code_json));
-      const child = record(code?.native)?.childSessionID;
+      const ids = record(code?.native);
+      const child = ids?.childSessionID ?? ids?.childSessionId;
       if (typeof child === "string" && child) children.add(child);
     } catch {
       // Older steps can contain plain text instead of JSON.
@@ -133,6 +134,10 @@ function collectHistory(
           if (row.status === "failed") {
             for (const call of calls.values()) updates.push(...call);
             updates.push(...tools.closingUpdates("failed"));
+          } else if (row.status === "completed") {
+            // A settled run settles its calls too, even when a terminal tool frame was not saved.
+            for (const [toolCallId, [first]] of calls) updates.push(tools.finishedCall(toolCallId) ?? first!);
+            updates.push(...tools.closingUpdates("completed"));
           } else {
             for (const toolCallId of calls.keys()) {
               const call = tools.finishedCall(toolCallId);

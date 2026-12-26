@@ -79,6 +79,8 @@ test("load replays stored turns in order before its response and replies to the 
       expect(updates.map(({ update }) => update)).toEqual([
         { sessionUpdate: "user_message_chunk", content: { type: "text", text: "Inspect the project" } },
         { sessionUpdate: "tool_call", toolCallId: "root-run:read-part", title: "read: README.md", kind: "read", status: "completed" },
+        { sessionUpdate: "tool_call", toolCallId: "root-run:unfinished-read", title: "read: README.md", kind: "read", status: "in_progress" },
+        { sessionUpdate: "tool_call_update", toolCallId: "root-run:unfinished-read", status: "completed" },
         { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "I found it." } },
         { sessionUpdate: "user_message_chunk", content: { type: "text", text: "What next?" } },
         { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Run the tests." } },
@@ -491,13 +493,13 @@ test("load skips a completed tool whose session is identified as a child later i
   });
 });
 
-test("load skips a child tool identified only by a saved snapshot step", async () => {
+test.each(["childSessionID", "childSessionId"])("load skips a child tool identified only by a saved snapshot step (%s)", async (field) => {
   const childTool = tool("part.tool.completed", 1, undefined, "child-read");
   const row = {
     ...root,
     steps: [{
       id: "spawn", run_id: root.id, idx: 0, kind: "task", label: "Subtask", chip: null,
-      code_json: '{"native":{"sessionID":"native","childSessionID":"child"}}',
+      code_json: `{"native":{"sessionID":"native","${field}":"child"}}`,
       created_at: root.created_at,
     }],
   };
