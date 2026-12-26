@@ -94,13 +94,15 @@ test("load replays stored turns in order before its response and replies to the 
 });
 
 test.each([
-  ["I will run the tests.", ["I will run the tests.", "All tests passed."]],
-  ["I will run the tests.\n\nAll tests passed.", ["I will run the tests.\n\nAll tests passed."]],
-])("load replays progress and the finalized answer once for %p", async (narration, expected) => {
+  ["I will run the tests.", "All tests passed.", ["I will run the tests.", "\n\nAll tests passed."], "I will run the tests.\n\nAll tests passed."],
+  ["I will run the tests.\n\nAll tests passed.", "All tests passed.", ["I will run the tests.\n\nAll tests passed."], "I will run the tests.\n\nAll tests passed."],
+  ["All tests passed.", "All tests passed.", ["All tests passed."], "All tests passed."],
+  ["Not ready.", "ready.", ["Not ready.", "\n\nready."], "Not ready.\n\nready."],
+])("load replays progress and the finalized answer once for %p", async (narration, summary, expected, assembled) => {
   await withAgent({
     baseUrl: BASE, client: fakeClient(),
     readEvents: async ({ onFrame }) => {
-      onFrame("snapshot", { ...end, runs: [{ ...root, summary: "All tests passed." }] });
+      onFrame("snapshot", { ...end, runs: [{ ...root, summary }] });
       onFrame("native", step);
       onFrame("native", native(root.id, "progress", "part.text", { text: narration }, { seq: 2 }));
       onFrame("history-end", end);
@@ -109,6 +111,7 @@ test.each([
     await initialize(agent);
     await load(agent);
     expect(textUpdates(updates)).toEqual(expected);
+    expect(textUpdates(updates).join("")).toBe(assembled);
   });
 });
 

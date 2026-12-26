@@ -3,7 +3,7 @@ import { AgentClientError } from "@useagent/agent-client/api";
 import { fleetRunUrl } from "@useagent/agent-client/fleet";
 import { decodeApiRun, parseNativeFrame, type ApiRun, type NativeFrame } from "@useagent/agent-client/wire";
 import type { ThreadEventReader } from "./acp-http";
-import { record, REFUSED_STATUSES, waitForReconnect } from "./acp-stream";
+import { isAssistantStepFrame, record, REFUSED_STATUSES, waitForReconnect } from "./acp-stream";
 import { AcpToolState } from "./acp-tools";
 
 export const DEFAULT_HISTORY_READ_TIMEOUT_MS = 30_000;
@@ -55,7 +55,7 @@ function savedNarration(frames: Iterable<NativeFrame>) {
     const { messageId, sessionId } = frame.native;
     if (!messageId) continue;
     if (!messageOrder.has(messageId)) messageOrder.set(messageId, frame.seq);
-    if (/^part\.(?:step|tool|subtask|reasoning)/.test(frame.eventType)) steps.add(messageId);
+    if (isAssistantStepFrame(frame.eventType)) steps.add(messageId);
     if (frame.provider === "t3" && frame.eventType === "t3.message.started" && sessionId) {
       const body = record(frame.payload);
       if (body?.role === "assistant" && typeof body.turnId === "string" && !anchors.has(messageId)) {
@@ -199,12 +199,16 @@ function collectHistory(
           if (row.status === "completed" || row.status === "failed") {
             for (const update of turn) updates.push(update);
             if (row.status === "completed" && row.summary?.trim()) {
-              const replayedText = turn.flatMap((update) =>
+              const replayed = turn.flatMap((update) =>
                 update.sessionUpdate === "agent_message_chunk" && update.content.type === "text"
                   ? [update.content.text] : [],
-              ).join("\n\n");
-              if (!replayedText.trimEnd().endsWith(row.summary.trim())) {
-                updates.push(assistantChunk(row.summary));
+              );
+              // Skip the answer only when the last narration message already is the whole
+              // answer (as the message itself or its last paragraph); clients join chunks as-is.
+              const last = replayed.at(-1)?.trim() ?? "";
+              const answer = row.summary.trim();
+              if (last !== answer && !last.endsWith(`\n\n${answer}`)) {
+                updates.push(assistantChunk(replayed.length ? `\n\n${row.summary}` : row.summary));
               }
             }
             for (const update of tools.closingUpdates(row.status)) updates.push(update);

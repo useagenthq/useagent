@@ -27,6 +27,11 @@ type NativeTextState = {
   readonly t3Anchors: Map<string, { sessionId: string | null; turnId: string }>;
 };
 
+/** A frame that marks its message as assistant work (frontend/components/chat/timeline.ts:569-585). */
+export function isAssistantStepFrame(eventType: string): boolean {
+  return ["part.step", "part.tool", "part.subtask", "part.reasoning"].some((type) => eventType.startsWith(type));
+}
+
 export function createNativeTextState(): NativeTextState {
   return { prior: new Map(), stepMessages: new Set(), t3Anchors: new Map() };
 }
@@ -40,12 +45,7 @@ export function nativeText(frame: NativeFrame, state: NativeTextState): string |
   // Keep this small rule in sync with frontend/components/chat/timeline.ts:569-585
   // and :681. Bare text messages are prompt/memory context; assistant narration
   // belongs to messages that also carry a step/tool/subtask/reasoning frame.
-  if (
-    messageId &&
-    ["part.step", "part.tool", "part.subtask", "part.reasoning"].some((type) =>
-      frame.eventType.startsWith(type)
-    )
-  ) {
+  if (messageId && isAssistantStepFrame(frame.eventType)) {
     state.stepMessages.add(messageId);
     return null;
   }
