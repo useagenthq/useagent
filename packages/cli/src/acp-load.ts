@@ -200,10 +200,9 @@ function collectHistory(
           if (row.status === "completed" || row.status === "failed") {
             for (const update of turn) updates.push(update);
             if (row.status === "completed" && row.summary?.trim()) {
-              // The web reply is the text after the turn's last tool row
-              // (frontend/components/chat/turn-trace-model.ts:103). Skip the saved answer
-              // only when that trailing text already is the whole answer, or ends with it
-              // as its own paragraph.
+              // Skip the saved answer only when the text after the turn's last tool row
+              // already is the whole answer, or ends with it as its own paragraph (the web
+              // shows narration plus the settled reply, turn-trace-model.ts splitTurn).
               const lastTool = turn.findLastIndex((update) => update.sessionUpdate !== "agent_message_chunk");
               const trailing = turn.slice(lastTool + 1).flatMap((update) =>
                 update.sessionUpdate === "agent_message_chunk" && update.content.type === "text"
@@ -226,7 +225,7 @@ function collectHistory(
               }
             }
             const webUrl = fleetRunUrl(request.baseUrl, request.threadId);
-            updates.push(assistantChunk(`This run is still going. Follow it in the UseAgent web app: ${webUrl}`));
+            updates.push(assistantChunk(`${textBlocks ? "\n\n" : ""}This run is still going. Follow it in the UseAgent web app: ${webUrl}`));
           }
         }
         complete.resolve({ runs: decodedRuns, updates });

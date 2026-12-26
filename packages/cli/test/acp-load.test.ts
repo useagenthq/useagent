@@ -228,6 +228,24 @@ test("load skips malformed frames, duplicates, and subagent output", async () =>
   });
 });
 
+test("load starts the active-run notice on a new paragraph after saved text", async () => {
+  await withAgent({
+    baseUrl: BASE, client: fakeClient(),
+    readEvents: async ({ onFrame }) => {
+      onFrame("snapshot", { ...end, runs: [{ ...root, status: "running" }] });
+      onFrame("native", step);
+      onFrame("native", answer);
+      onFrame("history-end", end);
+    },
+  }, async (agent, updates) => {
+    await initialize(agent);
+    await load(agent);
+    expect(textUpdates(updates).join("")).toBe(
+      "I found it.\n\nThis run is still going. Follow it in the UseAgent web app: https://cloud.test/session/root-run",
+    );
+  });
+});
+
 test("load replays an active run's text and finished tools, then gives the web link", async () => {
   let replayAborted = false;
   const readEvents: ThreadEventReader = async (request) => {
@@ -272,7 +290,7 @@ test("load replays an active run's text and finished tools, then gives the web l
       { sessionUpdate: "tool_call", toolCallId: "root-run:finished-read", title: "read: README.md", kind: "read", status: "completed" },
       { sessionUpdate: "tool_call", toolCallId: "root-run:failed-read", title: "read: README.md", kind: "read", status: "failed" },
       { sessionUpdate: "agent_message_chunk", content: {
-        type: "text", text: "This run is still going. Follow it in the UseAgent web app: https://cloud.test/session/root-run",
+        type: "text", text: "\n\nThis run is still going. Follow it in the UseAgent web app: https://cloud.test/session/root-run",
       } },
     ]);
     await agent.request(methods.agent.session.prompt, {
