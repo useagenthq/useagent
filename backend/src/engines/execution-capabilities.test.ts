@@ -85,7 +85,9 @@ describe("execution capability snapshot", () => {
       desktopAvailability: "on_demand",
     }, { GATEWAY_COMPACT_TOOLS: "1" });
     const prompt = executionCapabilityPrompt(snapshot);
-    expect(prompt.length).toBeLessThan(2_000);
+    expect(prompt.length).toBeLessThan(1_600);
+    const prose = prompt.slice("<execution_capabilities>\n".length, prompt.indexOf("{"));
+    expect(prose.length).toBeLessThan(560);
     expect(prompt).toContain("authoritative and supersedes earlier snapshots");
     expect(prompt).toContain("Before declaring any installed tool or integration unavailable");
     expect(prompt).toContain('"desktop":{"availability":"on_demand"');

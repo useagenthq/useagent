@@ -28,7 +28,7 @@ const entry = (over: Partial<SkillCatalogEntry> = {}): SkillCatalogEntry => ({
 });
 
 describe("skill catalog formatter", () => {
-  test("prefills every unpinned ordinary turn, resumed sessions included", () => {
+  test("prefills unpinned ordinary turns except short acknowledgement follow-ups", () => {
     expect(
       shouldPrefillSkillCatalog({
         hasPinnedSkill: false,
@@ -72,6 +72,24 @@ describe("skill catalog formatter", () => {
         engineSessionId: undefined,
       }),
     ).toBe(false);
+    expect(
+      shouldPrefillSkillCatalog({
+        hasPinnedSkill: false,
+        commandName: null,
+        orgId: "org-1",
+        engineSessionId: "native-session-1",
+        isShortAckFollowup: true,
+      }),
+    ).toBe(false);
+    expect(
+      shouldPrefillSkillCatalog({
+        hasPinnedSkill: false,
+        commandName: null,
+        orgId: "org-1",
+        engineSessionId: "native-session-1",
+        isShortAckFollowup: false,
+      }),
+    ).toBe(true);
   });
 
   test("formats the first page with bounded metadata only", () => {
