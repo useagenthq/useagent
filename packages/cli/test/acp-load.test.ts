@@ -115,6 +115,30 @@ test.each([
   });
 });
 
+test.each([
+  ["Everything passed.", ["I checked the logs.", "\n\nI checked the tests.", "\n\nEverything passed."],
+    "I checked the logs.\n\nI checked the tests.\n\nEverything passed."],
+  ["First result.\n\nSecond result.", ["First result.", "\n\nSecond result."], "First result.\n\nSecond result."],
+])("load keeps paragraph breaks between saved text blocks and the answer %p", async (summary, expected, assembled) => {
+  const blocks = summary === "Everything passed." ? ["I checked the logs.", "I checked the tests."] : ["First result.", "Second result."];
+  await withAgent({
+    baseUrl: BASE, client: fakeClient(),
+    readEvents: async ({ onFrame }) => {
+      onFrame("snapshot", { ...end, runs: [{ ...root, summary }] });
+      onFrame("native", step);
+      blocks.forEach((text, index) => onFrame("native", native(root.id, `block-${index}`, "part.text", { text }, {
+        partId: `block-${index}`, seq: 2 + index,
+      })));
+      onFrame("history-end", end);
+    },
+  }, async (agent, updates) => {
+    await initialize(agent);
+    await load(agent);
+    expect(textUpdates(updates)).toEqual(expected);
+    expect(textUpdates(updates).join("")).toBe(assembled);
+  });
+});
+
 test("load places a late tool frame after its own message narration", async () => {
   await withAgent({
     baseUrl: BASE, client: fakeClient(),
@@ -136,7 +160,7 @@ test("load places a late tool frame after its own message narration", async () =
       { sessionUpdate: "user_message_chunk", content: { type: "text", text: "Inspect the project" } },
       { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "I found it." } },
       { sessionUpdate: "tool_call", toolCallId: "root-run:read-part", title: "read: README.md", kind: "read", status: "completed" },
-      { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Here is the result." } },
+      { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "\n\nHere is the result." } },
     ]);
   });
 });

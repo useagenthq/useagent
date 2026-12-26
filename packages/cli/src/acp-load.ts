@@ -181,9 +181,8 @@ function collectHistory(
             native.parentSessionId === null && !childSessions.has(native.sessionId ?? "");
           const { narration, messageOrder } = savedNarration([...frames.values()].filter(isRoot));
           const tools = new AcpToolState(runId);
-          const ranked = narration.map(({ text, seq, order }) => ({
-            seq, order, priority: 0, update: assistantChunk(text),
-          }));
+          const ranked: { seq: number; order: number; priority: number; update: SessionUpdate; text?: string }[] =
+            narration.map(({ text, seq, order }) => ({ seq, order, priority: 0, update: assistantChunk(text), text }));
           const toolOrder = new Map<string, number>();
           for (const frame of toolFrames) {
             if (!isRoot(frame)) continue;
@@ -194,21 +193,25 @@ function collectHistory(
             toolOrder.set(update.toolCallId, order);
             ranked.push({ seq: frame.seq, order, priority: 1, update });
           }
+          // Clients join chunks as-is: start each later text block on a new paragraph.
+          let textBlocks = 0;
           const turn = ranked.sort((a, b) => a.order - b.order || a.priority - b.priority || a.seq - b.seq)
-            .map(({ update }) => update);
+            .map(({ update, text }) => text === undefined ? update : assistantChunk(textBlocks++ ? `\n\n${text}` : text));
           if (row.status === "completed" || row.status === "failed") {
             for (const update of turn) updates.push(update);
             if (row.status === "completed" && row.summary?.trim()) {
-              const replayed = turn.flatMap((update) =>
+              // The web reply is the text after the turn's last tool row
+              // (frontend/components/chat/turn-trace-model.ts:103). Skip the saved answer
+              // only when that trailing text already is the whole answer, or ends with it
+              // as its own paragraph.
+              const lastTool = turn.findLastIndex((update) => update.sessionUpdate !== "agent_message_chunk");
+              const trailing = turn.slice(lastTool + 1).flatMap((update) =>
                 update.sessionUpdate === "agent_message_chunk" && update.content.type === "text"
                   ? [update.content.text] : [],
-              );
-              // Skip the answer only when the last narration message already is the whole
-              // answer (as the message itself or its last paragraph); clients join chunks as-is.
-              const last = replayed.at(-1)?.trim() ?? "";
+              ).join("").trim();
               const answer = row.summary.trim();
-              if (last !== answer && !last.endsWith(`\n\n${answer}`)) {
-                updates.push(assistantChunk(replayed.length ? `\n\n${row.summary}` : row.summary));
+              if (trailing !== answer && !trailing.endsWith(`\n\n${answer}`)) {
+                updates.push(assistantChunk(textBlocks ? `\n\n${row.summary}` : row.summary));
               }
             }
             for (const update of tools.closingUpdates(row.status)) updates.push(update);
