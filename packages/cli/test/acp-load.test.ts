@@ -1,6 +1,7 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { methods, RequestError, type ClientContext, type SessionUpdate } from "@agentclientprotocol/sdk";
-import { AgentClientError } from "@useagent/agent-client/api";
+import { AgentClientError, createAgentClient } from "@useagent/agent-client/api";
+import type { ApiRun } from "@useagent/agent-client/wire";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,7 +14,14 @@ const resume = (agent: ClientContext, sessionId: string) =>
   agent.request(methods.agent.session.resume, { sessionId, cwd: "/tmp", mcpServers: [] });
 const load = (agent: ClientContext, sessionId = "root-run") =>
   agent.request(methods.agent.session.load, { sessionId, cwd: "/tmp", mcpServers: [] });
-const root = { id: "root-run", prompt: "Inspect the project", status: "completed" };
+const root = {
+  id: "root-run", prompt: "Inspect the project", status: "completed", summary: null,
+  model: "model", engine: "pi", duration_ms: null, project_id: null, repo: null, repos: [], repo_specs: [],
+  created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z",
+  org_id: null, user_id: null, parent_run_id: null, child_session: false,
+  thread_id: "root-run", engine_session_id: null, sandbox_id: null, resolved_resources: [], memory_scope: "org",
+  skill_id: null, skill_version: null, skill_content_hash: null, uploads: [], steps: [],
+} satisfies ApiRun;
 const historyNotice: SessionUpdate = {
   sessionUpdate: "agent_message_chunk",
   content: {
@@ -47,7 +55,7 @@ test("load replays stored turns in order before its response and replies to the 
       if (request.runId === "new-reply") return completed(request);
       const { onFrame } = request;
       onFrame("snapshot", { ...end, runs: [root, {
-        id: "second-run", prompt: "What next?", status: "completed", summary: "Run the tests.",
+        ...root, id: "second-run", prompt: "What next?", status: "completed", summary: "Run the tests.",
       }] });
       onFrame("native", step);
       onFrame("native", answer);
@@ -83,6 +91,25 @@ test("load replays stored turns in order before its response and replies to the 
   } finally {
     await rm(state, { recursive: true, force: true });
   }
+});
+
+test.each([
+  ["I will run the tests.", ["I will run the tests.", "All tests passed."]],
+  ["I will run the tests.\n\nAll tests passed.", ["I will run the tests.\n\nAll tests passed."]],
+])("load replays progress and the finalized answer once for %p", async (narration, expected) => {
+  await withAgent({
+    baseUrl: BASE, client: fakeClient(),
+    readEvents: async ({ onFrame }) => {
+      onFrame("snapshot", { ...end, runs: [{ ...root, summary: "All tests passed." }] });
+      onFrame("native", step);
+      onFrame("native", native(root.id, "progress", "part.text", { text: narration }, { seq: 2 }));
+      onFrame("history-end", end);
+    },
+  }, async (agent, updates) => {
+    await initialize(agent);
+    await load(agent);
+    expect(textUpdates(updates)).toEqual(expected);
+  });
 });
 
 test("load places a late tool frame after its own message narration", async () => {
@@ -142,7 +169,7 @@ test("load skips malformed frames, duplicates, and subagent output", async () =>
   const frame = (event: string, data: unknown) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
   const wire = [
     frame("snapshot", { ...end, runs: [null, {}, root, root, {
-      id: "child-run", prompt: "Hidden child prompt", status: "completed", child_session: true,
+      ...root, id: "child-run", prompt: "Hidden child prompt", status: "completed", child_session: true,
     }] }),
     frame("history-end", {}),
     "event: native\ndata: {malformed\n\n",
@@ -341,38 +368,82 @@ test("load falls back when a connection sends no frames", async () => {
   });
 });
 
-test("load releases a resumed session when the fallback thread lookup stalls", async () => {
-  const stalled = Promise.withResolvers<{ runs: readonly { id: string }[] }>();
+test("load aborts a stalled fallback fetch and releases a resumed session", async () => {
+  const stalled = Promise.withResolvers<Response>();
   let lookups = 0;
+  let aborted = false;
   const replies: string[] = [];
-  await withAgent({
-    baseUrl: BASE, reconnectDelaysMs: [], historyReadTimeoutMs: 25,
-    client: fakeClient({
-      getThread: async () => ++lookups === 1 ? { runs: [root] } : stalled.promise,
-      reply: async (parent) => {
-        replies.push(parent);
-        return { runId: "reply-run", status: "running" };
-      },
-    }),
-    readEvents: async (request) => {
-      if (request.runId === "reply-run") return completed(request);
-    },
-  }, async (agent, updates) => {
-    await initialize(agent);
-    await resume(agent, root.id);
-    const loading = load(agent).then(() => null, (error: unknown) => error);
-    try {
-      const outcome = await Promise.race([loading, Bun.sleep(500).then(() => "load is still pending")]);
-      expect(outcome).toMatchObject({ code: -32603, message: "Internal error: UseAgent thread lookup timed out" });
-      expect(await agent.request(methods.agent.session.prompt, {
-        sessionId: root.id, prompt: [{ type: "text", text: "Continue" }],
-      })).toEqual({ stopReason: "end_turn" });
-      expect(replies).toEqual([root.id]);
-      expect(updates).toEqual([]);
-    } finally {
-      stalled.resolve({ runs: [root] });
-      await loading;
+  const fakeFetch = async (url: string | URL | Request, init?: RequestInit) => {
+    if (url === `${BASE}/api/runs/${root.id}?thread=1`) {
+      if (++lookups === 1) return Response.json({ thread: [root] });
+      const signal = init?.signal;
+      return await new Promise<Response>((resolve, reject) => {
+        signal?.addEventListener("abort", () => {
+          aborted = true;
+          reject(signal.reason);
+        }, { once: true });
+        void stalled.promise.then(resolve);
+      });
     }
+    expect(url).toBe(`${BASE}/api/runs`);
+    replies.push(JSON.parse(String(init?.body)).parent_run_id);
+    return Response.json({ id: "reply-run", status: "running" });
+  };
+  const fetch = spyOn(globalThis, "fetch").mockImplementation(Object.assign(fakeFetch, {
+    preconnect: globalThis.fetch.preconnect,
+  }));
+  try {
+    await withAgent({
+      baseUrl: BASE, apiKey: "test-key", reconnectDelaysMs: [], historyReadTimeoutMs: 25,
+      readEvents: async (request) => {
+        if (request.runId === "reply-run") return completed(request);
+      },
+    }, async (agent, updates) => {
+      await initialize(agent);
+      await resume(agent, root.id);
+      const loading = load(agent).then(() => null, (error: unknown) => error);
+      try {
+        const outcome = await Promise.race([loading, Bun.sleep(500).then(() => "load is still pending")]);
+        expect(outcome).toMatchObject({ code: -32603, message: "Internal error: UseAgent thread lookup timed out" });
+        expect(await agent.request(methods.agent.session.prompt, {
+          sessionId: root.id, prompt: [{ type: "text", text: "Continue" }],
+        })).toEqual({ stopReason: "end_turn" });
+        expect(replies).toEqual([root.id]);
+        expect(updates).toEqual([]);
+        expect(aborted).toBe(true);
+      } finally {
+        stalled.resolve(Response.json({ thread: [root] }));
+        await loading;
+      }
+    });
+  } finally {
+    fetch.mockRestore();
+  }
+});
+
+test("resume waits for a thread lookup beyond the load fallback deadline", async () => {
+  const lookup = Promise.withResolvers<void>();
+  const waiting = Promise.withResolvers<void>();
+  const client = createAgentClient({
+    fetch: async (_url, init) => {
+      waiting.resolve();
+      await lookup.promise;
+      expect(init?.signal).toBeUndefined();
+      return Response.json({ thread: [root] });
+    },
+  });
+  await withAgent({ baseUrl: BASE, client, historyReadTimeoutMs: 25 }, async (agent, updates) => {
+    await initialize(agent);
+    const restoring = resume(agent, root.id).catch((error: unknown) => error);
+    await waiting.promise;
+    try {
+      expect(await Promise.race([restoring, Bun.sleep(75).then(() => "still waiting")])).toBe("still waiting");
+    } finally {
+      lookup.resolve();
+      await restoring;
+    }
+    expect(await restoring).toEqual({});
+    expect(updates).toEqual([]);
   });
 });
 
@@ -629,36 +700,47 @@ test("load reaches its overall deadline while an older server keeps sending live
 });
 
 test.each([
-  { id: "bad-status", prompt: "Skip me", status: "done" },
-  { id: "bad-prompt", prompt: 123, status: "completed" },
-  { id: "bad-summary", prompt: "Skip me", status: "completed", summary: {} },
-  { id: "bad-child-flag", prompt: "Skip me", status: "completed", child_session: "true" },
-])("load skips replay of $id and still replies to it", async (invalid) => {
+  { ...root, id: "bad-status", status: "done" },
+  { ...root, id: "bad-prompt", prompt: 123 },
+  { ...root, id: "bad-summary", summary: {} },
+  { ...root, id: "bad-child-flag", child_session: "true" },
+])("load and resume skip the same malformed $id row when selecting a reply target", async (invalid) => {
+  const rows = [root, invalid];
+  const lookups: string[] = [];
   const replyTargets: string[] = [];
-  await withAgent({
-    baseUrl: BASE, client: fakeClient({
-      reply: async (parent) => {
-        replyTargets.push(parent);
-        return { runId: "reply", status: "running" };
-      },
-    }),
-    readEvents: async (request) => {
+  const client = createAgentClient({
+    baseUrl: BASE,
+    fetch: async (url, init) => {
+      if (init?.method === "POST") {
+        replyTargets.push(JSON.parse(String(init.body)).parent_run_id);
+        return Response.json({ id: "reply", status: "running" });
+      }
+      lookups.push(url);
+      return Response.json({ thread: rows });
+    },
+  });
+  const deps = {
+    baseUrl: BASE, client,
+    readEvents: async (request: Parameters<ThreadEventReader>[0]) => {
       if (request.runId === "reply") return completed(request);
-      request.onFrame("snapshot", { ...end, runs: [root, invalid] });
+      request.onFrame("snapshot", { ...end, runs: rows });
       request.onFrame("history-end", end);
     },
-  }, async (agent, updates) => {
-    await initialize(agent);
-    await load(agent);
-    const replay = updates.map(({ update }) => update);
-    await agent.request(methods.agent.session.prompt, {
-      sessionId: "root-run", prompt: [{ type: "text", text: "Continue" }],
+  };
+  for (const restore of [resume, load]) {
+    await withAgent(deps, async (agent, updates) => {
+      await initialize(agent);
+      await restore(agent, root.id);
+      expect(updates.map(({ update }) => update)).toEqual(restore === load ? [
+        { sessionUpdate: "user_message_chunk", content: { type: "text", text: root.prompt } },
+      ] : []);
+      await agent.request(methods.agent.session.prompt, {
+        sessionId: root.id, prompt: [{ type: "text", text: "Continue" }],
+      });
     });
-    expect(replay).toEqual([
-      { sessionUpdate: "user_message_chunk", content: { type: "text", text: "Inspect the project" } },
-    ]);
-    expect(replyTargets).toEqual([invalid.id]);
-  });
+  }
+  expect(lookups).toEqual([`${BASE}/api/runs/${root.id}?thread=1`]);
+  expect(replyTargets).toEqual([root.id, root.id]);
 });
 
 test.each([

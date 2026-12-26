@@ -28,7 +28,7 @@ type PromptInput = { readonly prompt: string; readonly idempotencyKey: string };
 export interface AcpRunsClient {
   createRun(input: PromptInput): Promise<{ runId: string; status: string }>;
   reply(parentRunId: string, input: PromptInput): Promise<{ runId: string; status: string }>;
-  getThread(rootRunId: string): Promise<{ runs: readonly { id: string }[] }>;
+  getThread(rootRunId: string, signal?: AbortSignal): Promise<{ runs: readonly { id: string }[] }>;
 }
 
 export interface AcpAgentDeps {
@@ -114,17 +114,34 @@ export function createUseAgentAcpAgent(deps: AcpAgentDeps): AgentApp {
   const events = deps.readEvents ?? readThreadEvents;
   const lifecycle = deps.readLifecycle ?? readRunLifecycle;
   const reconnectDelays = deps.reconnectDelaysMs ?? DEFAULT_RECONNECT_DELAYS_MS;
+  const httpClient = (signal?: AbortSignal) => createAgentClient({
+    baseUrl: deps.baseUrl,
+    fetch: (url, init) => globalThis.fetch(url, signal ? { ...init, signal } : init),
+    headers: () => ({ Authorization: `Bearer ${apiKey}` }),
+  });
   const requireClient = (): AcpRunsClient => {
     if (runClient) return runClient;
     if (!apiKey) {
       throw RequestError.authRequired(undefined, "Set USEAGENT_API_KEY before starting a session");
     }
-    runClient = createAgentClient({
-      baseUrl: deps.baseUrl,
-      fetch: (url, init) => globalThis.fetch(url, init),
-      headers: () => ({ Authorization: `Bearer ${apiKey}` }),
-    });
+    runClient = httpClient();
     return runClient;
+  };
+  const loadFallbackThread = async (rootRunId: string) => {
+    const controller = new AbortController();
+    const deadline = Promise.withResolvers<never>();
+    const timer = setTimeout(() => {
+      const error = RequestError.internalError(undefined, "UseAgent thread lookup timed out");
+      deadline.reject(error);
+      controller.abort(error);
+    }, deps.historyReadTimeoutMs ?? DEFAULT_HISTORY_READ_TIMEOUT_MS);
+    try {
+      // getThread has no signal option, so bind it to this lookup at the fetch boundary.
+      const client: AcpRunsClient = deps.client ?? httpClient(controller.signal);
+      return await Promise.race([client.getThread(rootRunId, controller.signal), deadline.promise]);
+    } finally {
+      clearTimeout(timer);
+    }
   };
   const app = agent({ name: "useagent" });
 
@@ -167,25 +184,18 @@ export function createUseAgentAcpAgent(deps: AcpAgentDeps): AgentApp {
     sessions.set(params.sessionId, session);
     try {
       const threadId = session.threadId ?? await sessionMap.get(params.sessionId) ?? params.sessionId;
-      const history = replay ? await readAcpHistory({
+      const saved = replay ? await readAcpHistory({
         baseUrl: deps.baseUrl, apiKey, threadId, events, reconnectDelays,
         timeoutMs: deps.historyReadTimeoutMs, overallTimeoutMs: deps.historyOverallTimeoutMs,
       }) : undefined;
-      let latestRunId = history?.latestRunId;
-      if (!latestRunId) {
-        const deadline = Promise.withResolvers<never>();
-        const timer = setTimeout(() => {
-          deadline.reject(RequestError.internalError(undefined, "UseAgent thread lookup timed out"));
-        }, deps.historyReadTimeoutMs ?? DEFAULT_HISTORY_READ_TIMEOUT_MS);
-        try {
-          const thread = await Promise.race([runs.getThread(encodeURIComponent(threadId)), deadline.promise]);
-          latestRunId = thread.runs.at(-1)?.id;
-        } finally {
-          clearTimeout(timer);
-        }
-      }
+      const history = saved?.runs.length ? saved : undefined;
+      const rootRunId = encodeURIComponent(threadId);
+      const thread = history ?? (replay
+        ? await loadFallbackThread(rootRunId)
+        : await runs.getThread(rootRunId));
+      const latestRunId = thread.runs.at(-1)?.id;
       if (!latestRunId) throw RequestError.sessionNotFound(params.sessionId);
-      if (replay) await replay(history?.latestRunId ? history.updates : [HISTORY_UNAVAILABLE]);
+      if (replay) await replay(history?.updates ?? [HISTORY_UNAVAILABLE]);
       session.threadId = threadId;
       session.latestRunId = latestRunId;
       return {};

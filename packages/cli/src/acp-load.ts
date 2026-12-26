@@ -1,7 +1,7 @@
 import type { SessionUpdate } from "@agentclientprotocol/sdk";
 import { AgentClientError } from "@useagent/agent-client/api";
 import { fleetRunUrl } from "@useagent/agent-client/fleet";
-import { parseNativeFrame, RUN_STATUSES, type NativeFrame, type RunStatus } from "@useagent/agent-client/wire";
+import { decodeApiRun, parseNativeFrame, type ApiRun, type NativeFrame } from "@useagent/agent-client/wire";
 import type { ThreadEventReader } from "./acp-http";
 import { record, REFUSED_STATUSES, waitForReconnect } from "./acp-stream";
 import { AcpToolState } from "./acp-tools";
@@ -18,26 +18,7 @@ type HistoryRequest = {
   overallTimeoutMs?: number;
 };
 
-type History = { latestRunId: string; updates: SessionUpdate[] };
-
-type SnapshotRun = {
-  id: string;
-  prompt: string;
-  status: RunStatus;
-  summary?: string | null;
-  child_session?: boolean;
-};
-
-function snapshotRun(row: Record<string, unknown>): SnapshotRun | null {
-  const { id, prompt, summary, child_session } = row;
-  const status = RUN_STATUSES.find((status) => status === row.status);
-  if (
-    typeof id !== "string" || !id || typeof prompt !== "string" || !status ||
-    (summary !== undefined && summary !== null && typeof summary !== "string") ||
-    (child_session !== undefined && typeof child_session !== "boolean")
-  ) return null;
-  return { id, prompt, status, summary, child_session };
-}
+type History = { runs: readonly ApiRun[]; updates: SessionUpdate[] };
 
 // Match cleanPrompt and BOT_PREAMBLE in frontend/components/chat/types.ts:54-71
 // and the fork wrapper in frontend/components/chat/fork-prompt.ts.
@@ -146,13 +127,13 @@ function collectHistory(
   // any native rows that were revised while the previous connection was open.
   const complete = Promise.withResolvers<History>();
   const runs = new Map<string, {
-    row: SnapshotRun;
+    row: ApiRun;
     frames: Map<string, NativeFrame>;
     toolFrames: NativeFrame[];
     childSessions: Set<string>;
   }>();
   let snapshotThreadId: string | undefined;
-  let latestRunId = "";
+  let decodedRuns: ApiRun[] = [];
   let finished = false;
   const reading = request.events({
     baseUrl: request.baseUrl,
@@ -167,13 +148,9 @@ function collectHistory(
       const snapshot = event === "snapshot" && typeof threadId === "string" && Array.isArray(snapshotRuns);
       if (snapshot) {
         snapshotThreadId = threadId;
-        latestRunId = "";
-        for (const value of snapshotRuns) {
-          const stored = record(value);
-          if (!stored) continue;
-          if (typeof stored.id === "string" && stored.id) latestRunId = stored.id;
-          const row = snapshotRun(stored);
-          if (!row || runs.has(row.id)) continue;
+        decodedRuns = snapshotRuns.map(decodeApiRun).filter((run): run is ApiRun => run !== null);
+        for (const row of decodedRuns) {
+          if (runs.has(row.id)) continue;
           runs.set(row.id, { row, frames: new Map(), toolFrames: [], childSessions: new Set() });
         }
       } else if (event === "native" && typeof payload.runId === "string") {
@@ -221,8 +198,14 @@ function collectHistory(
             .map(({ update }) => update);
           if (row.status === "completed" || row.status === "failed") {
             for (const update of turn) updates.push(update);
-            if (row.status === "completed" && narration.length === 0 && row.summary) {
-              updates.push(assistantChunk(row.summary));
+            if (row.status === "completed" && row.summary?.trim()) {
+              const replayedText = turn.flatMap((update) =>
+                update.sessionUpdate === "agent_message_chunk" && update.content.type === "text"
+                  ? [update.content.text] : [],
+              ).join("\n\n");
+              if (!replayedText.trimEnd().endsWith(row.summary.trim())) {
+                updates.push(assistantChunk(row.summary));
+              }
             }
             for (const update of tools.closingUpdates(row.status)) updates.push(update);
           } else {
@@ -239,7 +222,7 @@ function collectHistory(
             updates.push(assistantChunk(`This run is still going. Follow it in the UseAgent web app: ${webUrl}`));
           }
         }
-        complete.resolve({ latestRunId, updates });
+        complete.resolve({ runs: decodedRuns, updates });
       }
     },
   });
