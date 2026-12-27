@@ -12,6 +12,7 @@ import {
 } from "pdf-lib";
 import {
   DECK_THEME_PRESETS,
+  DEFAULT_DOCUMENT_THEME,
   migrateSlidesToDeck,
   type DeckBlock,
   type PresentationDeck,
@@ -188,6 +189,18 @@ async function withZipStringReadSpy<T>(
 }
 
 describe("artifact native formats", () => {
+  test("preserves literal HTML entity text in document text exports", async () => {
+    const output = await renderArtifactExport({
+      document: {
+        schemaVersion: 2,
+        html: "<p>&amp;lt;b&amp;gt; / &amp;quot;<br>&amp; &lt;</p>",
+        theme: DEFAULT_DOCUMENT_THEME,
+      },
+    }, "text");
+
+    expect(new TextDecoder().decode(output.bytes)).toBe("&lt;b&gt; / &quot;\n& <");
+  });
+
   test("renders and extracts DOCX text", async () => {
     const output = await renderArtifactExport({ text: "# Brief\n\nHello Loop" }, "docx");
     expect(output.contentType).toBe(DOCX_CONTENT_TYPE);
@@ -1315,6 +1328,16 @@ describe("artifact native formats", () => {
       const block = imported?.deck.slides[0]?.blocks.find((candidate) => candidate.content === item.content);
       expect(block).toMatchObject(item.geometry);
     }
+  });
+
+  test("preserves literal XML entity text in a PPTX text box", async () => {
+    const pptx = new PptxGenJS();
+    const text = '&quot; &apos; &amp;lt; " \' < &';
+    pptx.addSlide().addText(text, { x: 1, y: 1, w: 8, h: 2 });
+    const written = await pptx.write({ outputType: "nodebuffer" });
+    const imported = await extractPptxDeck(new Uint8Array(written as Buffer));
+
+    expect(imported?.deck.slides[0]?.blocks[0]?.content).toBe(text);
   });
 
   test("falls back to canonical font scaling for invalid PPTX slide heights", async () => {

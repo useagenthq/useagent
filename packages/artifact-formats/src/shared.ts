@@ -51,17 +51,26 @@ export function assertBoundedOfficeOutput(state: unknown): void {
   }
 }
 
+const textEntities: Readonly<Record<string, string>> = {
+  "&nbsp;": " ",
+  "&amp;": "&",
+  "&lt;": "<",
+  "&gt;": ">",
+  "&quot;": '"',
+  "&apos;": "'",
+  "&#39;": "'",
+};
+
+function decodeTextEntity(entity: string): string {
+  return textEntities[entity] ?? entity;
+}
+
 function plainTextFromHtml(html: string): string {
   return html
     .replace(/<\s*br\s*\/?\s*>/gi, "\n")
     .replace(/<\s*\/\s*(p|div|h[1-6]|li|tr)\s*>/gi, "\n")
     .replace(/<[^>]+>/g, "")
-    .replace(/&nbsp;/g, " ")
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
+    .replace(/&(?:nbsp|amp|lt|gt|quot|#39);/g, decodeTextEntity)
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 }
@@ -80,12 +89,7 @@ export function textForState(state: WorkpieceState): string {
 
 
 export function xmlText(value: string): string {
-  return value
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&amp;/g, "&")
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'");
+  return value.replace(/&(?:lt|gt|amp|quot|apos);/g, decodeTextEntity);
 }
 
 
