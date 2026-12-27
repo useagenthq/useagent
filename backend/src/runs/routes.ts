@@ -481,7 +481,8 @@ runsRoutes.get("/:id/events", async (c) => {
 //
 // Frame contract (each `event:` type):
 //   resume   { threadId, resume }         accepted replay cursor and backend epoch
-//   snapshot { threadId, runs }            authoritative full thread (durable steps)
+//   snapshot { threadId, runs, historyEnd }  authoritative full thread (durable steps); historyEnd: true says
+//                                          that `history-end` follows (older servers send neither)
 //   run      { threadId, run }             one run upserted (new/queued/running/settled)
 //   step     { threadId, runId, step }     durable step upsert (same idx enriches)
 //   delta    { threadId, runId, delta }    transient live narration
@@ -671,7 +672,7 @@ runsRoutes.get("/:rootRunId/thread-events", async (c) => {
       const resume = await resolveResumeCursor(threadId, requested);
       canonicalCursor = resume.canonicalAfter;
       stream.sendEvent("resume", resumeFramePayload(threadId, resume));
-      stream.sendEvent("snapshot", { threadId, runs: thread });
+      stream.sendEvent("snapshot", { threadId, runs: thread, historyEnd: true });
       for (const run of thread) seedStepDedupe(run.id, run.steps);
 
       // 3. Runs whose canonicalization is COMPLETE (H2), read BEFORE the canonical rows so a

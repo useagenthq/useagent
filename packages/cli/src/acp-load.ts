@@ -60,14 +60,16 @@ function assistantChunk(text: string): SessionUpdate {
   return { sessionUpdate: "agent_message_chunk", content: { type: "text", text } };
 }
 
+/** The whole history, undefined when the connection ended before it was read, or null when the server
+ *  does not mark where it ends: waiting for that would hold the editor until a time limit. */
 function collectHistory(
   request: HistoryRequest,
   signal: AbortSignal,
   onFrameReceived: () => void,
-): Promise<History | undefined> {
+): Promise<History | null | undefined> {
   // Publish only a finished replay. A reconnect gets a fresh snapshot, including
   // any native rows that were revised while the previous connection was open.
-  const complete = Promise.withResolvers<History>();
+  const complete = Promise.withResolvers<History | null>();
   const runs = new Map<string, {
     row: ApiRun;
     toolEventSeq: Map<string, number>;
@@ -88,7 +90,10 @@ function collectHistory(
       onFrameReceived();
       const { threadId, runs: snapshotRuns } = payload;
       const snapshot = event === "snapshot" && typeof threadId === "string" && Array.isArray(snapshotRuns);
-      if (snapshot) {
+      if (snapshot && payload.historyEnd !== true) {
+        finished = true;
+        complete.resolve(null);
+      } else if (snapshot) {
         snapshotThreadId = threadId;
         decodedRuns = snapshotRuns.map(decodeApiRun).filter((run): run is ApiRun => run !== null);
         for (const row of decodedRuns) {
@@ -185,7 +190,7 @@ export async function readAcpHistory(request: HistoryRequest): Promise<History |
         resetIdleTimer();
         try {
           const history = await collectHistory(request, controller.signal, resetIdleTimer);
-          if (history) return history;
+          if (history !== undefined) return history ?? undefined;
         } catch (error) {
           if (error instanceof AgentClientError && REFUSED_STATUSES.has(error.status)) return undefined;
         } finally {

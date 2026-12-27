@@ -34,7 +34,8 @@ distributed pub/sub, and that shapes how it scales.
 The thread stream's frame types are `resume`, `snapshot`, `run`, `step`,
 `delta`, `native`, `canonical`, `canonical-complete`, `history-end`, and
 `done`. The server sends `history-end` with `{threadId}` once per connection
-after replay and before live frames. A `done` frame settles one run and the
+after replay and before live frames, and `historyEnd: true` in the `snapshot`
+says that it will. A `done` frame settles one run and the
 stream stays open. The queue holds up to 20,000 live frames. If it overflows,
 the connection closes so the browser can reconnect to a fresh snapshot.
 See [Events and streaming](/concepts/events-and-streaming).

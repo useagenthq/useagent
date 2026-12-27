@@ -522,6 +522,8 @@ describe("thread-events — resume cursor", () => {
       "canonical", "canonical", "canonical", "canonical-complete", "history-end",
     ]);
     expect(c.frames[end]?.data).toEqual({ threadId: root });
+    // The snapshot says that the end will be marked, so a reader never waits for it on an older server.
+    expect(c.frames[1]?.data.historyEnd).toBe(true);
   });
 
   // ── Native cursors: a browser that holds a SEALED run up to the seal's watermark asks

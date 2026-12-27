@@ -30,6 +30,8 @@ const historyNotice: SessionUpdate = {
   },
 };
 const end = { threadId: "root-run" };
+/** A server that marks the end of the saved history says so in its snapshot. */
+const opening = { ...end, historyEnd: true };
 const step = native("root-run", "step", "part.step", {});
 const answer = native("root-run", "text", "part.text", { text: "I found it." }, { seq: 2 });
 
@@ -54,7 +56,7 @@ test("load replays stored turns in order before its response and replies to the 
       expect(request.threadId).toBe("root-run");
       if (request.runId === "new-reply") return completed(request);
       const { onFrame } = request;
-      onFrame("snapshot", { ...end, runs: [{ ...root, summary: "I found it." }, {
+      onFrame("snapshot", { ...opening, runs: [{ ...root, summary: "I found it." }, {
         ...root, id: "second-run", prompt: "What next?", status: "completed", summary: "Run the tests.",
       }] });
       onFrame("native", step);
@@ -126,7 +128,7 @@ test("load skips malformed frames, duplicates, and subagent output", async () =>
   const frame = (event: string, data: unknown) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
   const malformedTool = tool("part.tool.completed", 1, undefined, "bad-tool");
   const wire = [
-    frame("snapshot", { ...end, runs: [null, {}, root, root, {
+    frame("snapshot", { ...opening, runs: [null, {}, root, root, {
       ...root, id: "child-run", prompt: "Hidden child prompt", status: "completed", child_session: true,
     }] }),
     frame("history-end", {}),
@@ -167,7 +169,7 @@ test("load replays an active run's finished tools, then gives the web link", asy
       onFrame("native", native(runId, "reply-text", "part.text", { text: "Reply output" }, { seq: 2 }));
       return completed(request);
     }
-    onFrame("snapshot", { ...end, runs: [{ ...root, status: "running", summary: "Partial answer." }] });
+    onFrame("snapshot", { ...opening, runs: [{ ...root, status: "running", summary: "Partial answer." }] });
     onFrame("native", step);
     onFrame("native", answer);
     onFrame("native", tool("part.tool.running", 3));
@@ -216,7 +218,7 @@ test("load retries a truncated replay without emitting partial or duplicate hist
     baseUrl: BASE, client: fakeClient(), reconnectDelaysMs: [0],
     readEvents: async ({ onFrame }) => {
       reads++;
-      onFrame("snapshot", { ...end, runs: [{ ...root, summary: reads === 1 ? "Partial history." : "I found it." }] });
+      onFrame("snapshot", { ...opening, runs: [{ ...root, summary: reads === 1 ? "Partial history." : "I found it." }] });
       if (reads === 2) onFrame("history-end", end);
     },
   }, async (agent, updates) => {
@@ -260,7 +262,7 @@ test("load pauses the idle deadline during a reconnect backoff longer than the i
     baseUrl: BASE, client: fakeClient(), reconnectDelaysMs: [180],
     historyReadTimeoutMs: 100, historyOverallTimeoutMs: 1_000,
     readEvents: async ({ onFrame }) => {
-      onFrame("snapshot", { ...end, runs: [{ ...root, summary: "I found it." }] });
+      onFrame("snapshot", { ...opening, runs: [{ ...root, summary: "I found it." }] });
       if (++reads === 1) return;
       onFrame("history-end", end);
     },
@@ -279,7 +281,7 @@ test("load keeps reading while frames arrive past the idle limit", async () => {
   await withAgent({
     baseUrl: BASE, client: fakeClient(), historyReadTimeoutMs: 120, historyOverallTimeoutMs: 1_000,
     readEvents: async ({ onFrame }) => {
-      onFrame("snapshot", { ...end, runs: [{ ...root, summary: "I found it." }] });
+      onFrame("snapshot", { ...opening, runs: [{ ...root, summary: "I found it." }] });
       for (let i = 0; i < 6; i++) {
         await Bun.sleep(30);
         onFrame("canonical", {});
@@ -422,7 +424,7 @@ test("load falls back from silent history and the next prompt replies to the thr
           onFrame("native", native(runId, "reply-text", "part.text", { text: "Reply output" }, { seq: 2 }));
           return completed(request);
         }
-        onFrame("snapshot", { ...end, runs: [root] });
+        onFrame("snapshot", { ...opening, runs: [root] });
         onFrame("native", step);
         onFrame("native", answer);
         await new Promise<void>((resolve) => signal.addEventListener("abort", () => {
@@ -451,7 +453,7 @@ test.each([null, "The run stopped."])("load closes unfinished tool rows for a fa
   await withAgent({
     baseUrl: BASE, client: fakeClient(),
     readEvents: async ({ onFrame }) => {
-      onFrame("snapshot", { ...end, runs: [{ ...root, status: "failed", summary }] });
+      onFrame("snapshot", { ...opening, runs: [{ ...root, status: "failed", summary }] });
       onFrame("native", tool("part.tool.running", 1));
       onFrame("history-end", end);
     },
@@ -472,7 +474,7 @@ test("load skips a completed tool whose session is identified as a child later i
   await withAgent({
     baseUrl: BASE, client: fakeClient(),
     readEvents: async ({ onFrame }) => {
-      onFrame("snapshot", { ...end, runs: [root] });
+      onFrame("snapshot", { ...opening, runs: [root] });
       onFrame("native", {
         ...childTool,
         frame: { ...childTool.frame, native: { ...childTool.frame.native, sessionId: "child" } },
@@ -504,7 +506,7 @@ test("load keeps a later frame's tool details when a completed run saved no term
   await withAgent({
     baseUrl: BASE, client: fakeClient(),
     readEvents: async ({ onFrame }) => {
-      onFrame("snapshot", { ...end, runs: [root] });
+      onFrame("snapshot", { ...opening, runs: [root] });
       onFrame("native", withPart(pending));
       onFrame("native", withPart(running));
       onFrame("history-end", end);
@@ -534,7 +536,7 @@ test.each(["childSessionID", "childSessionId"])("load skips a child tool identif
   await withAgent({
     baseUrl: BASE, client: fakeClient(),
     readEvents: async ({ onFrame }) => {
-      onFrame("snapshot", { ...end, runs: [row] });
+      onFrame("snapshot", { ...opening, runs: [row] });
       onFrame("native", {
         ...childTool,
         frame: { ...childTool.frame, native: { ...childTool.frame.native, sessionId: "child", parentSessionId: null } },
@@ -567,7 +569,7 @@ test("load and the next prompt scope reused native tool IDs by run", async () =>
         onFrame("native", plan(runId, "part.tool.completed", 2));
         return completed(request);
       }
-      onFrame("snapshot", { ...end, runs: [root, { ...root, id: "second-run" }] });
+      onFrame("snapshot", { ...opening, runs: [root, { ...root, id: "second-run" }] });
       for (const savedRunId of ["root-run", "second-run"]) {
         onFrame("native", plan(savedRunId, "part.tool.running", 1));
         onFrame("native", plan(savedRunId, "part.tool.completed", 2));
@@ -593,13 +595,34 @@ test("load and the next prompt scope reused native tool IDs by run", async () =>
   });
 });
 
-test("load reaches its overall deadline while an older server keeps sending live frames", async () => {
+test("load does not wait for an older server, whose snapshot does not say that the end will be marked", async () => {
+  let reads = 0;
+  let aborted = false;
+  await withAgent({
+    // Waiting for either limit would outlast this test.
+    baseUrl: BASE, client: fakeClient(), historyReadTimeoutMs: 60_000, historyOverallTimeoutMs: 60_000,
+    readEvents: async ({ signal, onFrame }) => {
+      reads += 1;
+      onFrame("snapshot", { ...end, runs: [root] });
+      onFrame("native", step);
+      if (!signal.aborted) await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
+      aborted = true;
+    },
+  }, async (agent, updates) => {
+    await initialize(agent);
+    expect(await load(agent)).toEqual({});
+    expect({ reads, aborted }).toEqual({ reads: 1, aborted: true });
+    expect(updates.map(({ update }) => update)).toEqual([historyNotice]);
+  });
+});
+
+test("load reaches its overall deadline while live frames keep coming and the end is never marked", async () => {
   let aborted = false;
   let streamedFor = 0;
   await withAgent({
     baseUrl: BASE, client: fakeClient(), historyReadTimeoutMs: 120, historyOverallTimeoutMs: 180,
     readEvents: async ({ signal, onFrame }) => {
-      onFrame("snapshot", { ...end, runs: [root] });
+      onFrame("snapshot", { ...opening, runs: [root] });
       await new Promise<void>((resolve) => {
         const started = performance.now();
         const interval = setInterval(() => onFrame("canonical", {}), 15);
@@ -649,7 +672,7 @@ test.each([
     baseUrl: BASE, client,
     readEvents: async (request: Parameters<ThreadEventReader>[0]) => {
       if (request.runId === "reply") return completed(request);
-      request.onFrame("snapshot", { ...end, runs: rows });
+      request.onFrame("snapshot", { ...opening, runs: rows });
       request.onFrame("history-end", end);
     },
   };
@@ -680,7 +703,7 @@ test.each([
   await withAgent({
     baseUrl: BASE, client: fakeClient(),
     readEvents: async ({ onFrame }) => {
-      onFrame("snapshot", { ...end, runs: [{ ...root, prompt }] });
+      onFrame("snapshot", { ...opening, runs: [{ ...root, prompt }] });
       onFrame("history-end", end);
     },
   }, async (agent, updates) => {
