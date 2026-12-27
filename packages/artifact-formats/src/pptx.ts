@@ -495,6 +495,11 @@ const PACKAGE_RELATIONSHIPS_NAMESPACE = "http://schemas.openxmlformats.org/packa
  * quadratic time. A normal presentation part nests far less than this. */
 const MAX_XML_DEPTH = 64;
 
+/** The slide list and its relationships take about 200 characters a slide, so
+ * this holds some 5,000 slides. Both are parsed on the caller's thread: longer
+ * ones are no deck's, and the file number order stands. */
+const MAX_SLIDE_ORDER_CHARS = 1_000_000;
+
 /** Walk an XML part's elements, handing over each open tag with the open tags
  * around it. Throws on malformed XML and on extreme nesting. */
 function walkXmlElements(
@@ -530,7 +535,8 @@ function slideRelationshipIds(presentation: string): string[] {
   return ids;
 }
 
-/** The presentation's internal slide relationships: id to part path. */
+/** The presentation's internal slide relationships: id to part path, in lower
+ * case, since part names compare without case. */
 function slideRelationshipTargets(relsXml: string): Map<string, string> {
   const targets = new Map<string, string>();
   walkXmlElements(relsXml, (tag, ancestors) => {
@@ -541,7 +547,7 @@ function slideRelationshipTargets(relsXml: string): Map<string, string> {
     const { Id: id, Type: type, Target: target, TargetMode: mode } = tag.attributes;
     if (!id || !target || (mode && mode.value !== "Internal")) return;
     if (OFFICE_RELATIONSHIP_NAMESPACES.some((namespace) => type?.value === `${namespace}/slide`)) {
-      targets.set(id.value, resolveRelatedPartPath("ppt/presentation.xml", target.value));
+      targets.set(id.value, resolveRelatedPartPath("ppt/presentation.xml", target.value).toLowerCase());
     }
   });
   return targets;
@@ -557,15 +563,14 @@ async function orderedSlideFiles(zip: JSZip): Promise<string[]> {
     .toSorted((a, b) => a.localeCompare(b, undefined, { numeric: true }));
   const ordered = new Set<string>();
   try {
-    const presentation = await zip.file("ppt/presentation.xml")?.async("string");
-    const ids = slideRelationshipIds(presentation ?? "");
-    if (ids.length === 0) return slideFiles;
-    const relsXml = await zip.file("ppt/_rels/presentation.xml.rels")?.async("string");
-    const targets = slideRelationshipTargets(relsXml ?? "");
-    // Part names compare without case, but the zip entry needs its own spelling.
+    const presentation = await zip.file("ppt/presentation.xml")?.async("string") ?? "";
+    const relsXml = await zip.file("ppt/_rels/presentation.xml.rels")?.async("string") ?? "";
+    if (presentation.length + relsXml.length > MAX_SLIDE_ORDER_CHARS) return slideFiles;
+    const targets = slideRelationshipTargets(relsXml);
+    // The zip entry needs its own spelling.
     const entries = new Map(slideFiles.map((name) => [name.toLowerCase(), name]));
-    for (const id of ids) {
-      const name = entries.get(targets.get(id)?.toLowerCase() ?? "");
+    for (const id of new Set(slideRelationshipIds(presentation))) {
+      const name = entries.get(targets.get(id) ?? "");
       if (name) ordered.add(name);
     }
   } catch {

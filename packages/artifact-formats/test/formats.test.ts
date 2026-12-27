@@ -1517,6 +1517,23 @@ describe("artifact native formats", () => {
       expect(await importedOrder(bytes)).toEqual({ deck: ["A", "B"], slides: ["A", "B"] });
     });
 
+    test("keeps the file number order when the list's parts are longer than any deck's", async () => {
+      const bytes = await rewrittenDeck({
+        manifest: (xml) => xml.replace("<p:sldIdLst>", `<!--${" ".repeat(1_000_000)}--><p:sldIdLst>`),
+      });
+      expect(await importedOrder(bytes)).toEqual({ deck: ["A", "B"], slides: ["A", "B"] });
+    });
+
+    test("resolves an id once, however often the list names it", async () => {
+      const slideType = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide";
+      const bytes = await rewrittenDeck({
+        manifest: (xml) => xml.replace("<p:sldIdLst>", `<p:sldIdLst>${'<p:sldId id="900" r:id="rId900"/>'.repeat(12_000)}`),
+        rels: (xml) =>
+          xml.replace("</Relationships>", `<Relationship Id="rId900" Type="${slideType}" Target="slides/${"A".repeat(500_000)}.xml"/></Relationships>`),
+      });
+      expect(await importedOrder(bytes)).toEqual({ deck: ["B", "A"], slides: ["B", "A"] });
+    });
+
     test("finds a slide part named in another letter case", async () => {
       const zip = await JSZip.loadAsync(await rewrittenDeck({
         rels: slideTwoRel((rel) => rel.replace("slides/slide2.xml", "slides/Slide2.xml")),
