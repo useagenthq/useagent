@@ -17,6 +17,7 @@ export const THREAD_FRAME_TYPES = [
   "native",
   "canonical",
   "canonical-complete",
+  "history-end",
   "done",
   "resume",
 ] as const;

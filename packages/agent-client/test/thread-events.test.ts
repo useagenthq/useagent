@@ -73,6 +73,11 @@ describe("decodeFrame: valid frames still decode", () => {
   test("valid snapshot -> raw", () => {
     expect(decodeFrame("snapshot", JSON.stringify({ runs: [] }))).toMatchObject({ kind: "raw", type: "snapshot" });
   });
+  test("history-end decodes as a raw replay marker", () => {
+    expect(decodeFrame("history-end", '{"threadId":"t1"}')).toEqual({
+      kind: "raw", type: "history-end", payload: { threadId: "t1" },
+    });
+  });
   test("unknown future frame -> unknown (surfaced, not fatal)", () => {
     expect(decodeFrame("some-future-frame", JSON.stringify({ x: 1 }))).toMatchObject({ kind: "unknown", type: "some-future-frame" });
   });

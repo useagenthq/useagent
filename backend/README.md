@@ -26,7 +26,7 @@ In Slack, a message that starts with `(aside)` or `!aside` is for the people in 
 2. The backend resolves org and user server-side, then validates the request against the current org, engine policy, repos, branches, uploads, and skill selection.
 3. The run and its durable command record are written atomically.
 4. The worker resolves the selected engine through the production provider registry. Codex, Claude Code, OpenCode, and Pi receive their provider-native `ProviderDriver`; sandbox selection never changes the engine protocol.
-5. The thread SSE endpoint multiplexes snapshots, runs, steps, live deltas, native frames, and canonical events to the frontend. A reconnect receives a fresh authoritative snapshot. The separate `/api/runs/changes` stream carries live org invalidations only; it has no replay log.
+5. The thread SSE endpoint multiplexes snapshots, runs, steps, live deltas, native frames, canonical events, and the `history-end` marker to the frontend. A reconnect receives a fresh authoritative snapshot and replay, followed by `history-end` before live frames. The separate `/api/runs/changes` stream carries live org invalidations only; it has no replay log.
 6. Finalization records the terminal run state and enqueues follow-up work such as memory capture, Slack delivery, and canonicalization.
 
 ## Trusted Gateway

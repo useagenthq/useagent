@@ -80,6 +80,7 @@ export function native(
   options: {
     provider?: string;
     messageId?: string;
+    partId?: string | null;
     parentSessionId?: string | null;
     sessionId?: string;
     seq?: number;
@@ -97,7 +98,7 @@ export function native(
         sessionId: options.sessionId ?? "native",
         parentSessionId: options.parentSessionId ?? null,
         messageId: options.messageId ?? "message",
-        partId: null,
+        partId: options.partId ?? null,
         callId: null,
       },
       payload,

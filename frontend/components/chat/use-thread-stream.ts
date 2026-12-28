@@ -212,6 +212,8 @@ export function applyDecodedFrame(store: ThreadStore, frame: DecodedFrame): void
     case "raw": {
       const p = frame.payload;
       switch (frame.type) {
+        case "history-end":
+          return;
         case "snapshot": {
           const runs = toThread({ thread: (p as { runs?: unknown }).runs });
           if (runs.length) store.applySnapshot(runs);

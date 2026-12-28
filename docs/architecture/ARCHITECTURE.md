@@ -132,10 +132,12 @@ it (`backend/src/worker.ts:L599-L606`), and the thread SSE subscribes per run
 on durable settlement (`frontend/components/chat/thread-store.ts:L272-L285`).
 
 The thread SSE route is authorized from the root run, derives the thread server-side, and
-multiplexes snapshot, run, step, delta, native, canonical, canonical-complete, and done frames
-(`backend/src/runs/routes.ts:L660-L679`, `backend/src/runs/routes.ts:L824-L898`). Its in-memory queue is bounded; overflow closes the
-connection so the client can reconnect to a fresh durable snapshot
-(`backend/src/runs/routes.ts:L701-L708`).
+streams `resume`, `snapshot`, `run`, `step`, `delta`, `native`, `canonical`,
+`canonical-complete`, `history-end`, and `done` frames. It sends `history-end`
+with `{threadId}` once per connection, after replaying the snapshot, native history,
+canonical history, and canonical completion records, and before live frames
+(`backend/src/runs/routes.ts`). If its in-memory queue overflows, the connection
+closes so the client can reconnect to a fresh durable snapshot.
 
 Raw provider events persist before native publication
 (`backend/src/runs/provider-events.ts:L457-L485`). Canonicalization drains in-flight capture,

@@ -479,12 +479,17 @@ runsRoutes.get("/:id/events", async (c) => {
 // multiplexing every run in the thread onto one connection. It is NOT a second
 // execution system and NOT a new source of truth.
 //
-// Frame contract (each `event:` type; every non-snapshot frame identifies its run):
-//   snapshot { threadId, runs }            authoritative full thread (durable steps)
+// Frame contract (each `event:` type):
+//   resume   { threadId, resume }         accepted replay cursor and backend epoch
+//   snapshot { threadId, runs, historyEnd }  authoritative full thread (durable steps); historyEnd: true says
+//                                          that `history-end` follows (older servers send neither)
 //   run      { threadId, run }             one run upserted (new/queued/running/settled)
 //   step     { threadId, runId, step }     durable step upsert (same idx enriches)
 //   delta    { threadId, runId, delta }    transient live narration
 //   native   { threadId, runId, frame }    versioned native frame (dedupe by eventId+seq)
+//   canonical { threadId, event }         provider-neutral event
+//   canonical-complete { threadId, complete }  per-run canonical completion record
+//   history-end { threadId }             once after initial replay, before live frames
 //   done     { threadId, runId, status }   settles ONE run; does NOT close the stream
 //
 // Reconnect replays the snapshot plus, per thread-resume.ts, the native frames and canonical
@@ -667,7 +672,7 @@ runsRoutes.get("/:rootRunId/thread-events", async (c) => {
       const resume = await resolveResumeCursor(threadId, requested);
       canonicalCursor = resume.canonicalAfter;
       stream.sendEvent("resume", resumeFramePayload(threadId, resume));
-      stream.sendEvent("snapshot", { threadId, runs: thread });
+      stream.sendEvent("snapshot", { threadId, runs: thread, historyEnd: true });
       for (const run of thread) seedStepDedupe(run.id, run.steps);
 
       // 3. Runs whose canonicalization is COMPLETE (H2), read BEFORE the canonical rows so a
@@ -693,6 +698,8 @@ runsRoutes.get("/:rootRunId/thread-events", async (c) => {
         if (stream.closed) return;
         sendCanonicalComplete({ ...complete, threadId });
       }
+
+      stream.sendEvent("history-end", { threadId });
 
       // 4. Live loop — never closes on a single run settling; only the browser
       //    disconnect (abort) or a queue overflow closes it.
