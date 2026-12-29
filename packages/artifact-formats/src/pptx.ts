@@ -2,6 +2,7 @@
 
 import JSZip from "jszip";
 import PptxGenJS from "pptxgenjs";
+import { SaxesParser, type SaxesTagNS } from "saxes";
 import {
   DECK_REFERENCE_HEIGHT,
   DEFAULT_DECK_THEME,
@@ -479,6 +480,105 @@ async function relatedPartPath(
   return undefined;
 }
 
+// Each Office namespace has a Transitional (usual) and a Strict spelling.
+const PRESENTATION_NAMESPACES = [
+  "http://schemas.openxmlformats.org/presentationml/2006/main",
+  "http://purl.oclc.org/ooxml/presentationml/main",
+];
+const OFFICE_RELATIONSHIP_NAMESPACES = [
+  "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+  "http://purl.oclc.org/ooxml/officeDocument/relationships",
+];
+const PACKAGE_RELATIONSHIPS_NAMESPACE = "http://schemas.openxmlformats.org/package/2006/relationships";
+
+/** The parser searches every open element for a prefix, so deep nesting costs
+ * quadratic time. A normal presentation part nests far less than this. */
+const MAX_XML_DEPTH = 64;
+
+/** The slide list and its relationships take about 200 characters a slide, so
+ * this holds some 5,000 slides. Both are parsed on the caller's thread: longer
+ * ones are no deck's, and the file number order stands. */
+const MAX_SLIDE_ORDER_CHARS = 1_000_000;
+
+/** Walk an XML part's elements, handing over each open tag with the open tags
+ * around it. Throws on malformed XML and on extreme nesting. */
+function walkXmlElements(
+  xml: string,
+  onElement: (tag: SaxesTagNS, ancestors: readonly SaxesTagNS[]) => void,
+): void {
+  const parser = new SaxesParser({ xmlns: true });
+  const ancestors: SaxesTagNS[] = [];
+  parser.on("opentag", (tag) => {
+    onElement(tag, ancestors);
+    ancestors.push(tag);
+    if (ancestors.length > MAX_XML_DEPTH) throw new Error("XML part is nested too deeply");
+  });
+  parser.on("closetag", () => ancestors.pop());
+  parser.write(xml).close();
+}
+
+/** The relationship ids in the presentation's own slide list, in deck order. The
+ * full path keeps out the section lists PowerPoint stores in extensions, which
+ * use the same element names. */
+function slideRelationshipIds(presentation: string): string[] {
+  const ids: string[] = [];
+  walkXmlElements(presentation, (tag, ancestors) => {
+    const path = [...ancestors.slice(0, 3), tag];
+    const names = ["presentation", "sldIdLst", "sldId"];
+    if (path.length !== names.length) return;
+    if (!path.every(({ local, uri }, i) => local === names[i] && PRESENTATION_NAMESPACES.includes(uri))) return;
+    const id = Object.values(tag.attributes).find(({ local, uri }) =>
+      local === "id" && OFFICE_RELATIONSHIP_NAMESPACES.includes(uri)
+    );
+    if (id) ids.push(id.value);
+  });
+  return ids;
+}
+
+/** The presentation's internal slide relationships: id to part path, in lower
+ * case, since part names compare without case. */
+function slideRelationshipTargets(relsXml: string): Map<string, string> {
+  const targets = new Map<string, string>();
+  walkXmlElements(relsXml, (tag, ancestors) => {
+    const path = [...ancestors.slice(0, 2), tag];
+    const names = ["Relationships", "Relationship"];
+    if (path.length !== names.length) return;
+    if (!path.every(({ local, uri }, i) => local === names[i] && uri === PACKAGE_RELATIONSHIPS_NAMESPACE)) return;
+    const { Id: id, Type: type, Target: target, TargetMode: mode } = tag.attributes;
+    if (!id || !target || (mode && mode.value !== "Internal")) return;
+    if (OFFICE_RELATIONSHIP_NAMESPACES.some((namespace) => type?.value === `${namespace}/slide`)) {
+      targets.set(id.value, resolveRelatedPartPath("ppt/presentation.xml", target.value).toLowerCase());
+    }
+  });
+  return targets;
+}
+
+/** Slide parts in the order the deck shows them: the `<p:sldIdLst>` of
+ * ppt/presentation.xml, each id resolved through its relationship, then any
+ * slide part the list leaves out, in file number order. Without a readable list
+ * and relationships this is the file number order alone. */
+async function orderedSlideFiles(zip: JSZip): Promise<string[]> {
+  const slideFiles = Object.keys(zip.files)
+    .filter((name) => /^ppt\/slides\/slide\d+\.xml$/i.test(name))
+    .toSorted((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  const ordered = new Set<string>();
+  try {
+    const presentation = await zip.file("ppt/presentation.xml")?.async("string") ?? "";
+    const relsXml = await zip.file("ppt/_rels/presentation.xml.rels")?.async("string") ?? "";
+    if (presentation.length + relsXml.length > MAX_SLIDE_ORDER_CHARS) return slideFiles;
+    const targets = slideRelationshipTargets(relsXml);
+    // The zip entry needs its own spelling.
+    const entries = new Map(slideFiles.map((name) => [name.toLowerCase(), name]));
+    for (const id of new Set(slideRelationshipIds(presentation))) {
+      const name = entries.get(targets.get(id) ?? "");
+      if (name) ordered.add(name);
+    }
+  } catch {
+    return slideFiles;
+  }
+  return [...ordered, ...slideFiles.filter((name) => !ordered.has(name))];
+}
+
 async function importPlaceholderParents(
   zip: JSZip,
   slideFile: string,
@@ -616,9 +716,7 @@ export async function extractPptxDeck(bytes: Uint8Array): Promise<PptxImportResu
   const slideWidth = declaredWidth !== null && declaredHeight !== null ? declaredWidth : DEFAULT_SLIDE_WIDTH_EMU;
   const slideHeight = declaredWidth !== null && declaredHeight !== null ? declaredHeight : DEFAULT_SLIDE_HEIGHT_EMU;
 
-  const slideFiles = Object.keys(zip.files)
-    .filter((name) => /^ppt\/slides\/slide\d+\.xml$/.test(name))
-    .toSorted((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  const slideFiles = await orderedSlideFiles(zip);
 
   const slides: DeckSlide[] = [];
   const images: PptxImportImage[] = [];
@@ -685,9 +783,7 @@ export async function extractPptxDeck(bytes: Uint8Array): Promise<PptxImportResu
 
 export async function extractPptxSlides(bytes: Uint8Array): Promise<PresentationSlide[]> {
   const zip = await loadBoundedOfficeZip(bytes);
-  const slideFiles = Object.keys(zip.files)
-    .filter((name) => /^ppt\/slides\/slide\d+\.xml$/.test(name))
-    .toSorted((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  const slideFiles = await orderedSlideFiles(zip);
   const slides: PresentationSlide[] = [];
   for (const name of slideFiles) {
     const xml = await zip.file(name)?.async("string");

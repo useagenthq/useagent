@@ -1340,6 +1340,246 @@ describe("artifact native formats", () => {
     expect(imported?.deck.slides[0]?.blocks[0]?.content).toBe(text);
   });
 
+  describe("PPTX slide order", () => {
+    async function letteredDeck(letters: string[], image?: string): Promise<JSZip> {
+      const pptx = new PptxGenJS();
+      for (const letter of letters) {
+        const slide = pptx.addSlide();
+        slide.addText(letter, { x: 1, y: 1, w: 2, h: 1 });
+        if (image && letter === letters[0]) {
+          slide.addImage({ data: `image/png;base64,${image}`, x: 4, y: 2, w: 2, h: 1 });
+        }
+      }
+      return JSZip.loadAsync(await pptx.write({ outputType: "nodebuffer" }) as Buffer);
+    }
+    async function editManifest(zip: JSZip, edit: (ids: string[]) => string[]): Promise<Uint8Array> {
+      const path = "ppt/presentation.xml";
+      const manifest = await zip.file(path)?.async("string") ?? "";
+      const ids = manifest.match(/<p:sldId\b[^>]*\/>/g) ?? [];
+      expect(ids.length).toBeGreaterThan(1);
+      zip.file(path, manifest.replace(ids.join(""), edit(ids).join("")));
+      return zip.generateAsync({ type: "uint8array" });
+    }
+    async function importedOrder(bytes: Uint8Array): Promise<{ deck: unknown[]; slides: string[] }> {
+      const imported = await extractPptxDeck(bytes);
+      return {
+        deck: imported?.deck.slides.map((slide) => slide.blocks[0]?.content) ?? [],
+        slides: (await extractPptxSlides(bytes)).map((slide) => slide.title),
+      };
+    }
+
+    test("follows the slide list in presentation.xml, not the part file names", async () => {
+      const bytes = await editManifest(await letteredDeck(["A", "B"]), (ids) => ids.toReversed());
+      expect(await importedOrder(bytes)).toEqual({ deck: ["B", "A"], slides: ["B", "A"] });
+    });
+
+    test("keeps a slide part the list leaves out, after the listed slides", async () => {
+      const bytes = await editManifest(
+        await letteredDeck(["A", "B", "C"]),
+        (ids) => [ids[2]!, ids[1]!],
+      );
+      expect(await importedOrder(bytes)).toEqual({ deck: ["C", "B", "A"], slides: ["C", "B", "A"] });
+    });
+
+    test("imports a slide listed twice once", async () => {
+      const bytes = await editManifest(
+        await letteredDeck(["A", "B"]),
+        (ids) => [ids[1]!, ids[0]!, ids[1]!],
+      );
+      expect(await importedOrder(bytes)).toEqual({ deck: ["B", "A"], slides: ["B", "A"] });
+    });
+
+    test("uses file number order when the list cannot be resolved", async () => {
+      const withoutRels = await letteredDeck(["A", "B"]);
+      withoutRels.remove("ppt/_rels/presentation.xml.rels");
+      expect(await importedOrder(await editManifest(withoutRels, (ids) => ids.toReversed())))
+        .toEqual({ deck: ["A", "B"], slides: ["A", "B"] });
+
+      // rId1 is the slide master, rId99 does not exist: neither is a slide.
+      const badIds = await editManifest(await letteredDeck(["A", "B"]), (ids) => [
+        ids[1]!.replace(/r:id="[^"]+"/, 'r:id="rId1"'),
+        ids[0]!.replace(/r:id="[^"]+"/, 'r:id="rId99"'),
+      ]);
+      expect(await importedOrder(badIds)).toEqual({ deck: ["A", "B"], slides: ["A", "B"] });
+    });
+
+    /** Swap the slide list, then rewrite the manifest and its relationships. */
+    async function rewrittenDeck(
+      rewrite: { manifest?: (xml: string) => string; rels?: (xml: string) => string },
+    ): Promise<Uint8Array> {
+      const zip = await JSZip.loadAsync(
+        await editManifest(await letteredDeck(["A", "B"]), (ids) => ids.toReversed()),
+      );
+      for (const [path, edit] of [
+        ["ppt/presentation.xml", rewrite.manifest],
+        ["ppt/_rels/presentation.xml.rels", rewrite.rels],
+      ] as const) {
+        if (!edit) continue;
+        const before = await zip.file(path)?.async("string") ?? "";
+        const after = edit(before);
+        expect(after).not.toBe(before);
+        zip.file(path, after);
+      }
+      return zip.generateAsync({ type: "uint8array" });
+    }
+    const strictNamespaces = (xml: string) =>
+      xml.replaceAll("http://schemas.openxmlformats.org/presentationml/2006/main", "http://purl.oclc.org/ooxml/presentationml/main")
+        .replaceAll(
+          "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+          "http://purl.oclc.org/ooxml/officeDocument/relationships",
+        );
+    /** Edit the relationship of slide B (slide2.xml) only. */
+    const slideTwoRel = (edit: (rel: string) => string) => (xml: string) =>
+      xml.replace(/<Relationship\b[^>]*slides\/slide2\.xml[^>]*>/, edit);
+
+    test.each([
+      ["another presentation prefix", {
+        manifest: (xml: string) => xml.replaceAll("<p:", "<deck:").replaceAll("</p:", "</deck:")
+          .replace("xmlns:p=", "xmlns:deck="),
+      }],
+      ["another relationship prefix", {
+        manifest: (xml: string) => xml.replaceAll(" r:id=", " rel:id=").replace("xmlns:r=", "xmlns:rel="),
+      }],
+      ["single quotes and spaces around the id", {
+        manifest: (xml: string) => xml.replace(/ r:id="([^"]+)"/g, " r:id = '$1'"),
+      }],
+      ["a prefixed relationships part", {
+        rels: (xml: string) => xml.replaceAll("<Relationship", "<x:Relationship")
+          .replaceAll("</Relationship", "</x:Relationship").replace("xmlns=", "xmlns:x="),
+      }],
+      ["a commented-out slide id", {
+        manifest: (xml: string) => {
+          const last = /<p:sldId\b[^>]*\/><\/p:sldIdLst>/.exec(xml)?.[0].replace("</p:sldIdLst>", "");
+          return xml.replace("<p:sldIdLst>", `<p:sldIdLst><!-- ${last} -->`);
+        },
+      }],
+      ["an absolute target", {
+        rels: slideTwoRel((rel) => rel.replace("slides/slide2.xml", "/ppt/slides/slide2.xml")),
+      }],
+      ["a target in another letter case", {
+        rels: slideTwoRel((rel) => rel.replace("slides/slide2.xml", "slides/Slide2.xml")),
+      }],
+      ["the Strict namespaces", {
+        manifest: (xml: string) => strictNamespaces(xml),
+        rels: (xml: string) => strictNamespaces(xml),
+      }],
+    ])("reads the slide list with %s", async (_name, rewrite) => {
+      expect(await importedOrder(await rewrittenDeck(rewrite)))
+        .toEqual({ deck: ["B", "A"], slides: ["B", "A"] });
+    });
+
+    test.each([
+      ["a relationship that is not a slide", {
+        rels: slideTwoRel((rel) => rel.replace('/slide"', '/customXml"')),
+      }],
+      ["a slide relationship type from another vocabulary", {
+        rels: slideTwoRel((rel) => rel.replace(/Type="[^"]+"/, 'Type="https://example.invalid/slide"')),
+      }],
+      ["an unknown target mode", {
+        rels: slideTwoRel((rel) => rel.replace("<Relationship ", '<Relationship TargetMode="Bogus" ')),
+      }],
+      ["a list in another namespace", {
+        manifest: (xml: string) =>
+          xml.replace(/<p:sldIdLst>.*<\/p:sldIdLst>/s, (list) =>
+            list.replaceAll("p:sldId", "x:sldId").replace("<x:sldIdLst", '<x:sldIdLst xmlns:x="urn:other"')),
+      }],
+      ["relationships under a root in another namespace", {
+        rels: (xml: string) =>
+          xml.replace("<Relationships ", '<x:Relationships xmlns:x="urn:other" ')
+            .replace("</Relationships>", "</x:Relationships>"),
+      }],
+      ["an external relationship", {
+        rels: slideTwoRel((rel) => rel.replace("<Relationship ", '<Relationship TargetMode="External" ')),
+      }],
+      ["an empty list", {
+        manifest: (xml: string) => xml.replace(/<p:sldIdLst>.*<\/p:sldIdLst>/s, "<p:sldIdLst></p:sldIdLst>"),
+      }],
+      ["a self-closing list", {
+        manifest: (xml: string) => xml.replace(/<p:sldIdLst>.*<\/p:sldIdLst>/s, "<p:sldIdLst/>"),
+      }],
+      ["a list that belongs to an extension", {
+        manifest: (xml: string) => xml.replace(/<p:sldIdLst>.*<\/p:sldIdLst>/s, (list) => `<p:extLst>${list}</p:extLst>`),
+      }],
+      ["a manifest that is not well formed", {
+        manifest: (xml: string) => xml.replace("</p:presentation>", ""),
+      }],
+    ])("does not reorder slides from %s", async (_name, rewrite) => {
+      expect(await importedOrder(await rewrittenDeck(rewrite)))
+        .toEqual({ deck: ["A", "B"], slides: ["A", "B"] });
+    });
+
+    test("stops reading a manifest with extreme nesting", async () => {
+      const levels = 40_000;
+      const bytes = await rewrittenDeck({
+        manifest: (xml) =>
+          xml.replace("</p:presentation>", `${"<p:x>".repeat(levels)}${"</p:x>".repeat(levels)}</p:presentation>`),
+      });
+      expect(await importedOrder(bytes)).toEqual({ deck: ["A", "B"], slides: ["A", "B"] });
+    });
+
+    test("keeps the file number order when the list's parts are longer than any deck's", async () => {
+      const bytes = await rewrittenDeck({
+        manifest: (xml) => xml.replace("<p:sldIdLst>", `<!--${" ".repeat(1_000_000)}--><p:sldIdLst>`),
+      });
+      expect(await importedOrder(bytes)).toEqual({ deck: ["A", "B"], slides: ["A", "B"] });
+    });
+
+    test("resolves an id once, however often the list names it", async () => {
+      const slideType = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide";
+      const bytes = await rewrittenDeck({
+        manifest: (xml) => xml.replace("<p:sldIdLst>", `<p:sldIdLst>${'<p:sldId id="900" r:id="rId900"/>'.repeat(12_000)}`),
+        rels: (xml) =>
+          xml.replace("</Relationships>", `<Relationship Id="rId900" Type="${slideType}" Target="slides/${"A".repeat(500_000)}.xml"/></Relationships>`),
+      });
+      expect(await importedOrder(bytes)).toEqual({ deck: ["B", "A"], slides: ["B", "A"] });
+    });
+
+    test("finds a slide part named in another letter case", async () => {
+      const zip = await JSZip.loadAsync(await rewrittenDeck({
+        rels: slideTwoRel((rel) => rel.replace("slides/slide2.xml", "slides/Slide2.xml")),
+      }));
+      const slide = await zip.file("ppt/slides/slide2.xml")?.async("string");
+      expect(slide).toBeDefined();
+      zip.remove("ppt/slides/slide2.xml");
+      zip.file("ppt/slides/Slide2.xml", slide!);
+      expect(await importedOrder(await zip.generateAsync({ type: "uint8array" })))
+        .toEqual({ deck: ["B", "A"], slides: ["B", "A"] });
+    });
+
+    test("reads slide text when the manifest entry cannot be decompressed", async () => {
+      const zip = await letteredDeck(["A", "B"]);
+      const bytes = await zip.generateAsync({ type: "uint8array", compression: "DEFLATE" });
+      // The first match is the entry's local header; its data follows the name.
+      const name = "ppt/presentation.xml";
+      const data = Buffer.from(bytes).indexOf(name) + name.length;
+      bytes.fill(0xff, data, data + 20);
+      const reread = await JSZip.loadAsync(bytes);
+      await expect(reread.file(name)!.async("string")).rejects.toThrow();
+      expect((await extractPptxSlides(bytes)).map((slide) => slide.title)).toEqual(["A", "B"]);
+      await expect(extractPptxDeck(bytes)).rejects.toThrow();
+    });
+
+    test("skips the entries it cannot resolve and keeps the order of the rest", async () => {
+      const bytes = await editManifest(await letteredDeck(["A", "B", "C"]), (ids) => [
+        ids[2]!,
+        ids[0]!.replace(/r:id="[^"]+"/, 'r:id="rId99"'),
+        ids[0]!.replace(/r:id="[^"]+"/, 'r:id="rId1"'),
+        ids[1]!,
+        ids[0]!,
+      ]);
+      expect(await importedOrder(bytes)).toEqual({ deck: ["C", "B", "A"], slides: ["C", "B", "A"] });
+    });
+
+    test("an image stays on its slide when the slide moves", async () => {
+      const png =
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+      const bytes = await editManifest(await letteredDeck(["A", "B"], png), (ids) => ids.toReversed());
+      const imported = await extractPptxDeck(bytes);
+      expect(imported?.deck.slides.map((slide) => slide.blocks[0]?.content)).toEqual(["B", "A"]);
+      expect(imported?.images.map((image) => image.slideIndex)).toEqual([1]);
+    });
+  });
+
   test("falls back to canonical font scaling for invalid PPTX slide heights", async () => {
     const pptx = new PptxGenJS();
     pptx.defineLayout({ name: "DECK", width: 10, height: 5.625 });
