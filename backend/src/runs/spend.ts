@@ -1,6 +1,15 @@
 import { and, eq, like, or, sql } from "drizzle-orm";
 import { db, type Executor } from "../db/client";
 import { providerEvents, spendAccounts, spendEntries, type SpendSource } from "../db/schema";
+import {
+  boundedCost,
+  boundedTokens,
+  SPEND_CHARGE_MAX_USD,
+  SPEND_TOKENS_MAX,
+  summarizeRunUsageEvents,
+} from "./usage-events";
+
+export { boundedCost, SPEND_CHARGE_MAX_USD, SPEND_TOKENS_MAX };
 
 // ---------------------------------------------------------------------------
 // Spend allowance. Every organisation member may spend SPEND_ALLOWANCE_USD
@@ -9,10 +18,6 @@ import { providerEvents, spendAccounts, spendEntries, type SpendSource } from ".
 // is refused new runs at acceptance, and a running turn is never cut off.
 // SPEND_ALLOWANCE_USD=0 turns the cap off (the ledger keeps accruing).
 // ---------------------------------------------------------------------------
-
-/** The most one charge or one account may carry: well inside numeric(14,6), so a
- *  runaway figure is clamped and logged instead of rolling a settlement back. */
-export const SPEND_CHARGE_MAX_USD = 1_000_000;
 
 let ceilingWarned = false;
 
@@ -41,8 +46,6 @@ export function spendAllowanceDefaultUsd(env: Record<string, string | undefined>
  *  the ceiling an account can reach. */
 const effectiveAllowance = (override: number | null, fallback: number): number =>
   Math.min(override ?? fallback, SPEND_CHARGE_MAX_USD);
-/** The token column is a Postgres integer; a count past it is clamped, never a failed settlement. */
-export const SPEND_TOKENS_MAX = 2_147_483_647;
 
 const usd = (n: number): string => `$${n.toFixed(2)}`;
 
@@ -98,86 +101,6 @@ export interface UsageFigure {
   readonly tokens: number;
 }
 
-const record = (value: unknown): Record<string, unknown> | null =>
-  value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
-
-const finite = (value: unknown): number | null =>
-  typeof value === "number" && Number.isFinite(value) ? value : null;
-
-/** A charge figure a run may carry; anything else is logged and clamped, never
- *  subtracted, never allowed to roll the settlement back. */
-export function boundedCost(value: number | null, context: string): number | null {
-  if (value === null) return null;
-  if (value < 0 || value > SPEND_CHARGE_MAX_USD) {
-    console.warn(`[spend] ${context}: cost ${value} is outside [0, ${SPEND_CHARGE_MAX_USD}]; clamped`);
-    return Math.min(Math.max(value, 0), SPEND_CHARGE_MAX_USD);
-  }
-  return value;
-}
-
-/** Tokens from a usage record in either grammar: the `part.step-finish` shape
- *  (`tokens.total`, or input + output + cache) or the typed usage the runtime
- *  reports on task and tool activities (`totalTokens`, or the summed parts). */
-const boundedTokens = (value: number): number =>
-  Math.min(SPEND_TOKENS_MAX, Math.max(0, Math.round(value)));
-
-function usageTokens(usage: Record<string, unknown> | null): number {
-  if (!usage) return 0;
-  const tokens = record(usage.tokens);
-  if (tokens) {
-    const cache = record(tokens.cache);
-    return boundedTokens(
-      finite(tokens.total) ??
-        (finite(tokens.input) ?? 0) + (finite(tokens.output) ?? 0) +
-          (finite(cache?.read) ?? 0) + (finite(cache?.write) ?? 0),
-    );
-  }
-  return boundedTokens(
-    finite(usage.totalTokens) ??
-      (finite(usage.inputTokens) ?? 0) + (finite(usage.outputTokens) ?? 0) +
-        (finite(usage.reasoningOutputTokens) ?? 0) + (finite(usage.cachedInputTokens) ?? 0),
-  );
-}
-
-/** The figure a stored `part.step-finish` usage event carries. */
-function stepFinishFigure(payload: Record<string, unknown>): UsageFigure & { readonly settled: boolean } {
-  return {
-    cost: finite(payload.cost),
-    tokens: usageTokens(payload),
-    settled: payload.costSource === "provider_generation",
-  };
-}
-
-/**
- * The figure a stored runtime activity (`t3.activity.*`) carries. The runtime
- * reports usage on task and tool activities as `typedUsage` (or `usage`) in
- * the activity payload, under exactly the nesting the harness's canonical
- * extractor reads for child usage (payload.state, data.state, data.item.state,
- * data.item, data, then the payload itself), with the cost as `costUsd` or
- * `cost` beside it.
- */
-function runtimeActivityFigure(stored: Record<string, unknown>): UsageFigure | null {
-  const payload = record(stored.payload);
-  if (!payload) return null;
-  const data = record(payload.data);
-  const item = record(data?.item);
-  const containers = [
-    record(payload.state), record(data?.state), record(item?.state), item, data, payload,
-  ];
-  let usage: Record<string, unknown> | null = null;
-  for (const container of containers) {
-    usage = record(container?.typedUsage) ?? record(container?.usage);
-    if (usage) break;
-  }
-  let cost: number | null = null;
-  for (const container of [usage, ...containers]) {
-    cost = finite(container?.costUsd) ?? finite(container?.cost);
-    if (cost !== null) break;
-  }
-  if (!usage && cost === null) return null;
-  return { cost, tokens: usageTokens(usage) };
-}
-
 export interface RunCharge {
   readonly cost: number;
   readonly tokens: number;
@@ -185,15 +108,11 @@ export interface RunCharge {
 }
 
 /**
- * Price a settled run from the usage events it actually carries. Step-finish
- * events (OpenCode's own lane, Pi, chat) are one figure per model call and are
- * summed. Runtime activities report CUMULATIVE usage per task or tool call and
- * are revised under the same identity as they progress, so the largest figure
- * per identity is taken and those are summed. A run whose events carried
+ * Price a settled run from the usage events it actually carries via the shared
+ * provider-event usage parser (`usage-events.ts`). A run whose events carried
  * tokens but no cost is `unpriced`: there is no per-token rate table in the
  * deployment, and a guessed price would be worse than an honest zero with the
- * tokens beside it. Reads the rows into code, not a SQL cast, so a malformed
- * payload can never keep a run from settling.
+ * tokens beside it.
  */
 export async function priceRunUsage(runId: string, exec: Executor = db): Promise<RunCharge> {
   const rows = await exec
@@ -206,59 +125,12 @@ export async function priceRunUsage(runId: string, exec: Executor = db): Promise
       eq(providerEvents.runId, runId),
       or(eq(providerEvents.eventType, "part.step-finish"), like(providerEvents.eventType, "t3.activity.%")),
     ));
-  let cost = 0;
-  let tokens = 0;
-  let priced = false;
-  let settled = false;
-  const perIdentity = new Map<string, UsageFigure>();
-  for (const row of rows) {
-    let stored: Record<string, unknown> | null = null;
-    try {
-      stored = row.payload ? record(JSON.parse(row.payload)) : null;
-    } catch {
-      stored = null;
-    }
-    if (!stored) continue;
-    if (row.eventType === "part.step-finish") {
-      // The runtime lane stores the context in use after a call as its own
-      // step-finish frame (runtime-usage-frame.ts), revised in place: a
-      // snapshot the composer ring reads, not a per-call ledger. That lane is
-      // priced from its activities below.
-      if (row.provider === "t3") continue;
-      const figure = stepFinishFigure(stored);
-      const bounded = boundedCost(figure.cost, `run ${runId} event ${row.id}`);
-      if (bounded !== null) {
-        cost += bounded;
-        priced = true;
-      }
-      tokens += figure.tokens;
-      settled ||= figure.settled;
-      continue;
-    }
-    const figure = runtimeActivityFigure(stored);
-    if (!figure) continue;
-    const bounded = boundedCost(figure.cost, `run ${runId} event ${row.id}`);
-    const identity = row.nativeCallId ?? row.id;
-    const previous = perIdentity.get(identity);
-    perIdentity.set(identity, {
-      cost: bounded === null ? (previous?.cost ?? null) : Math.max(previous?.cost ?? 0, bounded),
-      tokens: Math.max(previous?.tokens ?? 0, figure.tokens),
-    });
+  const usage = summarizeRunUsageEvents(runId, rows);
+  const source: SpendSource = usage.settled ? "provider_generation" : usage.priced ? "usage" : "unpriced";
+  if (source === "unpriced" && usage.totalTokens > 0) {
+    console.warn(`[spend] run ${runId} reported ${usage.totalTokens} tokens but no cost; charged as unpriced`);
   }
-  for (const figure of perIdentity.values()) {
-    if (figure.cost !== null) {
-      cost += figure.cost;
-      priced = true;
-    }
-    tokens += figure.tokens;
-  }
-  cost = Math.min(cost, SPEND_CHARGE_MAX_USD);
-  tokens = boundedTokens(tokens);
-  const source: SpendSource = settled ? "provider_generation" : priced ? "usage" : "unpriced";
-  if (source === "unpriced" && tokens > 0) {
-    console.warn(`[spend] run ${runId} reported ${tokens} tokens but no cost; charged as unpriced`);
-  }
-  return { cost, tokens, source };
+  return { cost: usage.cost, tokens: usage.totalTokens, source };
 }
 
 // ── Charging ────────────────────────────────────────────────────────────────
