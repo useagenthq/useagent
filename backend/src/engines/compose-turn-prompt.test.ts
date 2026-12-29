@@ -12,12 +12,15 @@ import {
   AGENT_WORKFLOW_ROUTING_RULES,
   composeRunTurnPrompt,
   composeTurnPrompt,
+  operatingRulesPrompt,
   type EngineRunContext,
 } from "./types";
-import { turnPreambleHashes } from "./turn-prompt";
+import { MAX_PREAMBLE_MEMORY_KEYS, turnPreambleHashes } from "./turn-prompt";
 import { executionCapabilityPrompt } from "./execution-capabilities";
+import { formatResourceAccessContext, type ResourceAccessSnapshot } from "../resources/access-snapshot";
 import { botContextForTurn } from "../bots/prompt-context";
 import { frameTurnContexts } from "./turn-contexts";
+import { BLOCK_FOOTER, BLOCK_HEADER, memoryItemKey } from "../memory/memory-block";
 import { MEMORY_TURN_GUIDANCE, MEMORY_TURN_GUIDANCE_NO_TOOLS, MEMORY_UNAVAILABLE_NOTE } from "../memory/memory-skill-text";
 
 const ctx = (
@@ -30,6 +33,7 @@ const ctx = (
     skillContext: string;
     skillCatalogContext: string;
     botContext: string;
+    botIdentity: string;
     commandName: string | null;
     orgId: string | null;
     origin: string | null;
@@ -429,6 +433,40 @@ describe("resumed preamble dedupe", () => {
       .toBe(`${bots}TURN${userRequest("USER")}`);
   });
 
+  test("a resumed session omits unchanged resourceContext across runs and re-sends on change or legacy hash", () => {
+    const baseSnapshot = (bindingId: string, sampleNames: string[]): ResourceAccessSnapshot => ({
+      version: 1,
+      sandboxFilesystemAuthoritative: false,
+      exactInventoryTool: "resource_catalog_search",
+      inventory: [{ provider: "github", status: "available", sampleNames, sampleCount: sampleNames.length, hasMore: false }],
+      runBindings: [{ bindingId, provider: "github", kind: "code.repository", locator: { type: "github.repository", repository: "acme/api" } }],
+    });
+    const runA = formatResourceAccessContext(baseSnapshot("rb_run_a", ["acme/api"]));
+    const runB = formatResourceAccessContext(baseSnapshot("rb_run_b", ["acme/api"]));
+    const changed = formatResourceAccessContext(baseSnapshot("rb_run_b", ["acme/web"]));
+    expect(runA).toBe(runB);
+    expect(runA).not.toContain("rb_run_a");
+
+    const held = turnPreambleHashes(context({ resourceContext: runA }), EXECUTION, env);
+
+    expect(composeTurnPrompt({ ...context({ resourceContext: runB }), priorPreamble: held }, true, EXECUTION, env))
+      .toBe(`TURN${userRequest("USER")}`);
+    expect(composeTurnPrompt({ ...context({ resourceContext: changed }), priorPreamble: held }, true, EXECUTION, env))
+      .toBe(`${changed}TURN${userRequest("USER")}`);
+
+    const legacyHeld = { rules: held.rules, catalog: held.catalog, bots: held.bots };
+    expect(composeTurnPrompt({ ...context({ resourceContext: runB }), priorPreamble: legacyHeld }, true, EXECUTION, env))
+      .toBe(`${runB}TURN${userRequest("USER")}`);
+    expect(composeTurnPrompt({ ...context({ resourceContext: runB }), priorPreamble: held }, false, EXECUTION, env))
+      .toBe(`${R}BOOT${P}${W}${S}${catalog}${runB}TURN${userRequest("USER")}`);
+
+    const emptyHeld = turnPreambleHashes(context({ resourceContext: "" }), EXECUTION, env);
+    expect(composeTurnPrompt({ ...context({ resourceContext: runA }), priorPreamble: emptyHeld }, true, EXECUTION, env))
+      .toBe(`${runA}TURN${userRequest("USER")}`);
+    expect(composeTurnPrompt({ ...context({ resourceContext: "" }), priorPreamble: held }, true, EXECUTION, env))
+      .toBe(`TURN${userRequest("USER")}`);
+  });
+
   test("a fresh session gets everything whatever an earlier session held", () => {
     const priorPreamble = turnPreambleHashes(context(), EXECUTION, env);
     expect(composeTurnPrompt({ ...context(), priorPreamble }, false, EXECUTION, env))
@@ -439,6 +477,40 @@ describe("resumed preamble dedupe", () => {
     const pinned = turnPreambleHashes(context({ skillContext: "PINNED\n" }), EXECUTION, env);
     expect(composeTurnPrompt({ ...context(), priorPreamble: pinned }, true, EXECUTION, env))
       .toBe(`${P}${W}${S}${catalog}TURN${userRequest("USER")}`);
+  });
+
+  test("a resumed turn that skips catalog prefill preserves the held catalog hash", () => {
+    const held = turnPreambleHashes(context(), EXECUTION, env, false);
+    const skippedCtx = { ...context({ skillCatalogContext: "" }), priorPreamble: held };
+    expect(composeTurnPrompt(skippedCtx, true, EXECUTION, env)).toBe(`TURN${userRequest("USER")}`);
+
+    const afterSkip = turnPreambleHashes(skippedCtx, EXECUTION, env, true);
+    expect(afterSkip.catalog).toBe(held.catalog);
+    expect(composeTurnPrompt({ ...context(), priorPreamble: afterSkip }, true, EXECUTION, env))
+      .toBe(`TURN${userRequest("USER")}`);
+
+    const otherCatalog = "<skill_catalog>\nOTHER_JSON\n</skill_catalog>\n\n";
+    expect(
+      composeTurnPrompt(
+        { ...context({ skillCatalogContext: otherCatalog }), priorPreamble: afterSkip },
+        true,
+        EXECUTION,
+        env,
+      ),
+    ).toBe(`${otherCatalog}TURN${userRequest("USER")}`);
+
+    // Fresh turns never inherit a prior catalog hash.
+    const freshEmpty = turnPreambleHashes(skippedCtx, EXECUTION, env, false);
+    expect(freshEmpty.catalog).not.toBe(held.catalog);
+
+    // Pinned-skill turns clear the catalog hash even on resume.
+    const pinnedResumed = turnPreambleHashes(
+      { ...context({ skillContext: "PINNED\n", skillCatalogContext: "" }), priorPreamble: held },
+      EXECUTION,
+      env,
+      true,
+    );
+    expect(pinnedResumed.catalog).not.toBe(held.catalog);
   });
 
   test("the workspace notice follows the turn context", () => {
@@ -489,5 +561,249 @@ describe("composeRunTurnPrompt", () => {
     const ctxValue = runCtx({ prompt: "/compact", commandName: "compact" });
     expect(await composeRunTurnPrompt(ctxValue, true, EXECUTION)).toBe("/compact");
     expect(ctxValue.deliveredPreamble).toBeNull();
+  });
+
+  test("forwards resumed to turnPreambleHashes so skipped catalog prefill keeps the held hash only on resume", async () => {
+    const held = turnPreambleHashes(
+      {
+        prompt: "deploy",
+        bootstrapContext: "",
+        turnContext: "",
+        skillCatalogContext: "<skill_catalog>\nPAGE\n</skill_catalog>\n\n",
+      },
+      EXECUTION,
+      process.env,
+      false,
+    );
+    const resumedCtx = runCtx({ skillCatalogContext: "", priorPreamble: held });
+    await composeRunTurnPrompt(resumedCtx, true, EXECUTION);
+    expect(resumedCtx.deliveredPreamble?.catalog).toBe(held.catalog);
+
+    const freshCtx = runCtx({ skillCatalogContext: "", priorPreamble: held });
+    await composeRunTurnPrompt(freshCtx, false, EXECUTION);
+    expect(freshCtx.deliveredPreamble?.catalog).not.toBe(held.catalog);
+  });
+});
+
+describe("resumed recalled memory deduplication", () => {
+  const env = { PRODUCT_CHILD_THREADS: "off" };
+  const entry = (line: string) => ({ key: memoryItemKey(line), line });
+  const factA = entry("- [org] Org persona: always write tests");
+  const factB = entry("- [org] API port is 3201");
+  const factC = entry("- [personal] Prefers concise summaries");
+
+  test("fresh session receives full recalled memory even if priorPreamble carries those keys", () => {
+    const priorPreamble = {
+      ...turnPreambleHashes(ctx({ turnContext: "" }), EXECUTION, env),
+      memoryKeys: [factA.key, factB.key],
+    };
+    const out = composeTurnPrompt(
+      { ...ctx({ turnContext: "" }), recalledMemory: { entries: [factA, factB] }, priorPreamble },
+      false,
+      EXECUTION,
+      env,
+    );
+    expect(out).toContain(`${BLOCK_HEADER}\n${factA.line}\n${factB.line}\n${BLOCK_FOOTER}\n\n`);
+  });
+
+  test("resumed session omits duplicate memory facts along with header and footer", () => {
+    const turn1Ctx = { ...ctx({ turnContext: "" }), recalledMemory: { entries: [factA, factB] } };
+    const held = turnPreambleHashes(turn1Ctx, EXECUTION, env, false);
+    expect(held.memoryKeys).toEqual([factA.key, factB.key]);
+
+    const turn2Out = composeTurnPrompt(
+      { ...ctx({ turnContext: "" }), recalledMemory: { entries: [factA, factB] }, priorPreamble: held },
+      true,
+      EXECUTION,
+      env,
+    );
+    expect(turn2Out).toBe(userRequest("USER"));
+    expect(turn2Out).not.toContain(BLOCK_HEADER);
+    expect(turn2Out).not.toContain(BLOCK_FOOTER);
+  });
+
+  test("resumed session emits only novel memory facts and preserves degraded outage notes", () => {
+    const held = turnPreambleHashes(
+      { ...ctx({ turnContext: "" }), recalledMemory: { entries: [factA, factB] } },
+      EXECUTION,
+      env,
+      false,
+    );
+
+    const partialOut = composeTurnPrompt(
+      { ...ctx({ turnContext: "" }), recalledMemory: { entries: [factA, factC] }, priorPreamble: held },
+      true,
+      EXECUTION,
+      env,
+    );
+    expect(partialOut).toBe(`${BLOCK_HEADER}\n${factC.line}\n${BLOCK_FOOTER}\n\n${userRequest("USER")}`);
+
+    const degradedOut = composeTurnPrompt(
+      { ...ctx({ turnContext: "" }), recalledMemory: { entries: [factA], degraded: true }, priorPreamble: held },
+      true,
+      EXECUTION,
+      env,
+    );
+    expect(degradedOut).toBe(`${MEMORY_UNAVAILABLE_NOTE}${userRequest("USER")}`);
+  });
+
+  test("accumulates memoryKeys across resumed turns (including recall-free turns) and caps at 64", () => {
+    const h1 = turnPreambleHashes(
+      { ...ctx({ turnContext: "" }), recalledMemory: { entries: [factA] } },
+      EXECUTION,
+      env,
+      false,
+    );
+    // Turn 2: no recall (e.g. short acknowledgement) still carries Turn 1 keys forward
+    const h2 = turnPreambleHashes(
+      { ...ctx({ turnContext: "" }), recalledMemory: null, priorPreamble: h1 },
+      EXECUTION,
+      env,
+      true,
+    );
+    expect(h2.memoryKeys).toEqual([factA.key]);
+
+    // Turn 3: adds factB and factC
+    const h3 = turnPreambleHashes(
+      { ...ctx({ turnContext: "" }), recalledMemory: { entries: [factB, factC] }, priorPreamble: h2 },
+      EXECUTION,
+      env,
+      true,
+    );
+    expect(h3.memoryKeys).toEqual([factA.key, factB.key, factC.key]);
+
+    // Cap at MAX_PREAMBLE_MEMORY_KEYS (64), retaining the most recent keys
+    const manyEntries = Array.from({ length: 70 }, (_, i) => entry(`- fact-${i}`));
+    const capped = turnPreambleHashes(
+      { ...ctx({ turnContext: "" }), recalledMemory: { entries: manyEntries }, priorPreamble: h3 },
+      EXECUTION,
+      env,
+      true,
+    );
+    expect(capped.memoryKeys).toHaveLength(MAX_PREAMBLE_MEMORY_KEYS);
+    expect(capped.memoryKeys?.[0]).toBe(manyEntries[6]!.key);
+    expect(capped.memoryKeys?.at(-1)).toBe(manyEntries[69]!.key);
+  });
+
+  test("post-/compact (priorPreamble: null) and legacy rows without memoryKeys resend full memory and self-heal", () => {
+    const afterCompact = composeTurnPrompt(
+      { ...ctx({ turnContext: "" }), recalledMemory: { entries: [factA] }, priorPreamble: null },
+      true,
+      EXECUTION,
+      env,
+    );
+    expect(afterCompact).toContain(factA.line);
+
+    const legacy = turnPreambleHashes(ctx({ turnContext: "" }), EXECUTION, env);
+    expect(legacy.memoryKeys).toBeUndefined();
+    const legacyOut = composeTurnPrompt(
+      { ...ctx({ turnContext: "" }), recalledMemory: { entries: [factA] }, priorPreamble: legacy },
+      true,
+      EXECUTION,
+      env,
+    );
+    expect(legacyOut).toBe(`${BLOCK_HEADER}\n${factA.line}\n${BLOCK_FOOTER}\n\n${userRequest("USER")}`);
+    const healed = turnPreambleHashes(
+      { ...ctx({ turnContext: "" }), recalledMemory: { entries: [factA] }, priorPreamble: legacy },
+      EXECUTION,
+      env,
+      true,
+    );
+    expect(healed.memoryKeys).toEqual([factA.key]);
+  });
+});
+
+describe("instruction capability gating, ceilings, and botIdentity dedupe", () => {
+  const env = { PRODUCT_CHILD_THREADS: "off" };
+  const noDesktop: ExecutionCapabilitySnapshot = {
+    ...EXECUTION,
+    facilities: {
+      ...EXECUTION.facilities,
+      desktop: { availability: "unsupported", access: { kind: "none" } },
+      browser: { availability: "unsupported", access: { kind: "none" } },
+    },
+  };
+  const withoutGateway: ExecutionCapabilitySnapshot = {
+    ...noDesktop,
+    facilities: {
+      ...noDesktop.facilities,
+      tools: { availability: "unsupported", access: { kind: "none" } },
+    },
+  };
+
+  test("omits browser operating rules when desktop and browser are both unsupported", () => {
+    const core = operatingRulesPrompt(noDesktop);
+    expect(core).toContain("<operating_rules>");
+    expect(core).toContain("do NOT sleep-and-retry");
+    expect(core).not.toContain("prefer bounded DOM/locator actions");
+    expect(core).not.toContain("viewport screenshot");
+    expect(core).not.toContain("Inspection screenshots");
+    expect(core.length).toBeLessThan(540);
+
+    const freshOut = composeTurnPrompt(ctx(), false, noDesktop, env);
+    expect(freshOut.startsWith(core)).toBe(true);
+    expect(operatingRulesPrompt(EXECUTION)).toBe(AGENT_OPERATING_RULES);
+  });
+
+  test("omits workflow_routing and skill_discovery when gateway tools are unreachable", () => {
+    const freshOut = composeTurnPrompt(ctx(), false, withoutGateway, env);
+    expect(freshOut).not.toContain("<workflow_routing>");
+    expect(freshOut).not.toContain("automation_create");
+    expect(freshOut).not.toContain("<skill_discovery>");
+    expect(freshOut).not.toContain("skills_list");
+
+    const resumedOut = composeTurnPrompt(ctx(), true, withoutGateway, env);
+    expect(resumedOut).not.toContain("<workflow_routing>");
+    expect(resumedOut).not.toContain("<skill_discovery>");
+  });
+
+  test("keeps delegation_routing compact while preserving every rule", () => {
+    const out = composeTurnPrompt(ctx(), true, EXECUTION, { PRODUCT_CHILD_THREADS: "on" });
+    const match = out.match(/<delegation_routing>[\s\S]*?<\/delegation_routing>\n\n/);
+    expect(match).not.toBeNull();
+    expect(match![0].length).toBeLessThan(960);
+  });
+
+  test("deduplicates botIdentity on resumed turns and resends when rules change or on legacy rows", () => {
+    const idV1 = "<bot_assignment>\nStanding rules:\nCite every claim.\n</bot_assignment>\n";
+    const idV2 = "<bot_assignment>\nStanding rules:\nCite every claim and date.\n</bot_assignment>\n";
+
+    // Fresh turn emits botIdentity immediately before turnContext
+    const freshOut = composeTurnPrompt(ctx({ botIdentity: idV1 }), false, EXECUTION, env);
+    expect(freshOut).toContain(`${idV1}TURN`);
+
+    const held = turnPreambleHashes(ctx({ botIdentity: idV1 }), EXECUTION, env);
+    expect(typeof held.botIdentity).toBe("string");
+
+    // Resumed turn with same botIdentity omits it
+    const resumedSame = composeTurnPrompt(
+      { ...ctx({ botIdentity: idV1 }), priorPreamble: held },
+      true,
+      EXECUTION,
+      env,
+    );
+    expect(resumedSame).toBe(`TURN${userRequest("USER")}`);
+
+    // Resumed turn with updated bot rules resends botIdentity
+    const resumedChanged = composeTurnPrompt(
+      { ...ctx({ botIdentity: idV2 }), priorPreamble: held },
+      true,
+      EXECUTION,
+      env,
+    );
+    expect(resumedChanged).toBe(`${idV2}TURN${userRequest("USER")}`);
+
+    // Legacy row without botIdentity hash resends botIdentity
+    const legacy = { rules: held.rules, catalog: held.catalog, bots: held.bots };
+    const resumedLegacy = composeTurnPrompt(
+      { ...ctx({ botIdentity: idV1 }), priorPreamble: legacy },
+      true,
+      EXECUTION,
+      env,
+    );
+    expect(resumedLegacy).toBe(`${idV1}TURN${userRequest("USER")}`);
+
+    // Non-bot turn omits botIdentity from preambleHashes
+    expect(turnPreambleHashes(ctx(), EXECUTION, env).botIdentity).toBeUndefined();
   });
 });

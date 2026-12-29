@@ -26,6 +26,8 @@ describe("bot prompt context", () => {
     expect(out).toContain("chat engine has no browsing");
     expect(out.startsWith("<bot_delegation_policy>")).toBe(true);
     expect(out.trimEnd().endsWith("</bot_delegation_policy>")).toBe(true);
+    const proseOnly = out.replace(/<bot_roster_json>[\s\S]*?<\/bot_roster_json>/, "");
+    expect(proseOnly.length).toBeLessThan(960);
   });
 
   test("is empty when the workspace has no bots", () => {

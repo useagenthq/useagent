@@ -99,6 +99,16 @@ export async function buildResourceAccessSnapshot(
   };
 }
 
+/**
+ * Serialize a resource access snapshot for model prompts. Ephemeral per-run
+ * `bindingId` values are omitted here (live binding IDs come from the
+ * `resource_bindings_list` gateway tool), keeping multi-turn snapshots stable
+ * across runs with identical inventory and bindings.
+ */
 export function formatResourceAccessContext(snapshot: ResourceAccessSnapshot): string {
-  return `<resource_access_snapshot>\n${JSON.stringify(snapshot)}\n</resource_access_snapshot>\n\n`;
+  const promptSnapshot: ResourceAccessSnapshot = {
+    ...snapshot,
+    runBindings: snapshot.runBindings.map(({ bindingId: _bindingId, ...rest }) => rest),
+  };
+  return `<resource_access_snapshot>\n${JSON.stringify(promptSnapshot)}\n</resource_access_snapshot>\n\n`;
 }

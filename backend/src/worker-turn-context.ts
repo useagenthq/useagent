@@ -1,7 +1,7 @@
 import type { getRun, ThreadProviderSessionState } from "./runs/repo";
 import { threadHistoryForTurn } from "./runs/thread-history";
 import type { RunStageTimer } from "./runs/run-timing";
-import { recallScopedMemory } from "./memory/team-memory";
+import { recallScopedMemory, toRecalledMemoryContext } from "./memory/team-memory";
 import type { ScopedMemoryPlan } from "./memory/scope";
 import { recordContextRetrieval } from "./memory/retrieval-ledger";
 import { listSkillCatalogForOrg } from "./skills/repo";
@@ -18,10 +18,56 @@ type WorkerRun = NonNullable<Awaited<ReturnType<typeof getRun>>>;
  *  never worth holding a turn for. */
 export const TURN_RECALL_DEADLINE_MS = 1_500;
 
-/** A short follow-up with no question ("ok", "thanks!") asks memory nothing new. */
+const SHORT_ACKNOWLEDGEMENT_EMOJIS = new Set(["👍", "👌", "🙏", "✅"]);
+const SHORT_ACKNOWLEDGEMENTS = new Set([
+  "ok",
+  "okay",
+  "k",
+  "kk",
+  "yes",
+  "yep",
+  "yeah",
+  "yup",
+  "no",
+  "nope",
+  "nah",
+  "sure",
+  "thanks",
+  "thank you",
+  "thx",
+  "ty",
+  "ok thanks",
+  "okay thanks",
+  "thanks ok",
+  "got it",
+  "understood",
+  "sounds good",
+  "looks good",
+  "lgtm",
+  "makes sense",
+  "cool",
+  "great",
+  "nice",
+  "awesome",
+  "perfect",
+  "fine",
+  "alright",
+  "all right",
+  "roger",
+  "ack",
+  "noted",
+  "cheers",
+]);
+
+/** A short follow-up that only acknowledges ("ok", "thanks!", "sounds good!").
+ *  Uses an explicit allowlist so short actionable prompts like "deploy" or
+ *  "make a demo" still receive memory recall and skill catalog prefill. */
 export function isShortAcknowledgement(prompt: string): boolean {
-  const text = prompt.trim();
-  return text.length < 12 && !text.includes("?");
+  const trimmed = prompt.trim();
+  if (trimmed.length === 0 || trimmed.length > 24 || trimmed.includes("?")) return false;
+  if (SHORT_ACKNOWLEDGEMENT_EMOJIS.has(trimmed)) return true;
+  const normalized = trimmed.toLowerCase().replace(/[!.,;:]+/g, " ").replace(/\s+/g, " ").trim();
+  return SHORT_ACKNOWLEDGEMENTS.has(normalized);
 }
 
 /** Gathering the turn context failed. The worker fails the run with the cause,
@@ -70,8 +116,8 @@ async function gather({
       end?.();
     }
   };
-  // A follow-up that only acknowledges keeps the memory its session already holds.
-  const skipRecall = run.parentRunId !== null && isShortAcknowledgement(run.prompt);
+  // A follow-up that only acknowledges keeps the memory and catalog page its session already holds.
+  const isShortAckFollowup = run.parentRunId !== null && isShortAcknowledgement(run.prompt);
   const [bot, recall, history, skillCatalogPage, resourceSnapshot] = await timed("worker.context", () => Promise.all([
     run.commandName
       ? NO_BOT_TURN_CONTEXT
@@ -80,7 +126,7 @@ async function gather({
     // incl. explicit "remember X") and L1 (distilled) searched in parallel and
     // merged, so a freshly taught fact reaches a NEW thread before extraction.
     timed("worker.memory_recall", () =>
-      plan && !skipRecall
+      plan && !isShortAckFollowup
         ? recallScopedMemory(run.prompt, plan.readPools, { timeoutMs: TURN_RECALL_DEADLINE_MS })
         : Promise.resolve(null),
     ),
@@ -94,6 +140,8 @@ async function gather({
           commandName: run.commandName ?? null,
           orgId: run.orgId,
           engineSessionId,
+          isShortAckFollowup:
+            isShortAckFollowup && Boolean(engineSessionId) && state.preambleHashes !== null,
         }) ||
         run.orgId === null
       ) {
@@ -121,16 +169,17 @@ async function gather({
         : Promise.resolve(null),
     ),
   ]));
+  const recalledMemory = toRecalledMemoryContext(recall);
   const { turnContext, skillCatalogContext, resourceContext } = frameTurnContexts({
-    recall,
+    recall: null,
     skillCatalogPage,
     resourceSnapshot,
-    botIdentity: bot.identity,
   });
-  if (turnContext || history.bootstrapContext || history.unseenTurnsContext || skillContext || skillCatalogContext || resourceContext) {
+  const totalTurnContextChars = turnContext.length + bot.identity.length + (recall?.rendered.length ?? 0);
+  if (totalTurnContextChars || recalledMemory || history.bootstrapContext || history.unseenTurnsContext || skillContext || skillCatalogContext || resourceContext) {
     console.log(
       `[worker] run ${run.id} thread ${run.threadId} scope=${plan?.scope ?? "off"}: ` +
-        `turnContext ${turnContext.length} (${recall?.items.length ?? 0} memory items, ` +
+        `turnContext ${totalTurnContextChars} (${recall?.items.length ?? 0} memory items, ` +
         `${recall?.latencyMs ?? 0}ms) + bootstrapContext ${history.bootstrapContext.length} + unseenTurnsContext ${history.unseenTurnsContext.length}` +
         ` + skillContext ${skillContext.length} chars` +
         ` + skillCatalogContext ${skillCatalogContext.length} chars` +
@@ -138,7 +187,16 @@ async function gather({
     );
   }
   return {
-    parts: { ...history, turnContext, resourceContext, skillCatalogContext, botContext: bot.delegation, engine: run.engine },
+    parts: {
+      ...history,
+      turnContext,
+      recalledMemory,
+      resourceContext,
+      skillCatalogContext,
+      botContext: bot.delegation,
+      botIdentity: bot.identity,
+      engine: run.engine,
+    },
     // Retrieval ledger (Phase 3a): durably record + stream what was recalled as a
     // `context.retrieved` native frame, awaited before the prompt is sent (a
     // crash must not lose the record of what context a run used). A persist

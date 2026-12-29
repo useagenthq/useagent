@@ -8,18 +8,18 @@ import { SANDBOX_STATE_DIR } from "../sandboxes/sandbox-names";
  * for user-visible strings).
  */
 export const MEMORY_TURN_GUIDANCE = `<memory_rules>
-Durable memory for this user and organization lives in the UseAgent memory tools, not in any file. Writing /root/${SANDBOX_STATE_DIR}/memory.md or any other file in this sandbox saves nothing; the sandbox is destroyed after the task.
-- A "Team memory" block in a turn is what was recalled for that turn: reference only, possibly stale.
-- To find what you already know: memory_search(query). Read one result in full with memory_read(memoryRef).
-- To save a durable fact (a preference, where something lives, a gotcha): memory_remember(content, kind?, key?). Give a stable key to a fact that may change later.
-- To change a stored fact: memory_search for it, then memory_correct(memoryRef, content). To drop one: memory_forget(memoryRef).
-- Never tell the user something was saved, remembered or updated unless the tool call succeeded. Never store secrets, credentials or transient task details.
+Durable memory lives in UseAgent memory tools, not sandbox files (writing /root/${SANDBOX_STATE_DIR}/memory.md or any file saves nothing; sandboxes are ephemeral).
+- "Team memory" blocks are recalled reference only, possibly stale.
+- Search: memory_search(query); read full item: memory_read(memoryRef).
+- Save durable fact: memory_remember(content, kind?, key?) (use a stable key if it may change).
+- Update/drop: memory_search then memory_correct(memoryRef, content) or memory_forget(memoryRef).
+- Never claim a save/update unless the tool call succeeded. Never store secrets or transient task details.
 </memory_rules>
 `;
 
 /** The honest text for a session that cannot reach the memory tools. */
 export const MEMORY_TURN_GUIDANCE_NO_TOOLS = `<memory_rules>
-No memory tools are available in this session. Do not write /root/${SANDBOX_STATE_DIR}/memory.md or any other file as a memory store; the sandbox is destroyed after the task. Durable facts from this conversation are captured automatically when the run ends, so acknowledge a request to remember something plainly without claiming you saved it now.
+No memory tools are available here. Do not write /root/${SANDBOX_STATE_DIR}/memory.md or any sandbox file as memory; sandboxes are ephemeral. Durable facts are captured automatically when the run ends; acknowledge remember requests without claiming you saved now.
 </memory_rules>
 `;
 
