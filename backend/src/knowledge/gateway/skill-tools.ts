@@ -23,23 +23,16 @@ export const SKILL_TOOLS = [
   {
     name: "skills_list",
     description:
-      "List this organization's available skills and playbooks with their descriptions. " +
-      "Use this when no skill_catalog entry in your context fits a non-trivial or recurring " +
-      "workflow, choose by semantic fit, then call skill_activate with the selected id. " +
-      "The gateway performs no keyword routing.",
+      "List org skills and playbooks with descriptions. Choose by semantic fit, then call skill_activate with the id.",
     inputSchema: {
       type: "object",
       properties: {
-        cursor: {
-          type: "integer",
-          minimum: 0,
-          description: "Zero-based catalog offset returned as nextCursor by the previous page.",
-        },
+        cursor: { type: "integer", minimum: 0, description: "Zero-based offset from previous nextCursor." },
         limit: {
           type: "integer",
           minimum: 1,
           maximum: MAX_CATALOG_PAGE_SIZE,
-          description: `Entries per page (default ${DEFAULT_CATALOG_PAGE_SIZE}, max ${MAX_CATALOG_PAGE_SIZE}).`,
+          description: `Page size (default ${DEFAULT_CATALOG_PAGE_SIZE}, max ${MAX_CATALOG_PAGE_SIZE}).`,
         },
       },
       additionalProperties: false,
@@ -48,13 +41,11 @@ export const SKILL_TOOLS = [
   {
     name: "skill_activate",
     description:
-      "Activate the current immutable revision of one skill or playbook from skill_catalog or skills_list " +
-      "for this running turn. Returns its full authoritative instructions and records the " +
-      "load in the timeline. Call this before following the procedure or using a tool guarded by it.",
+      "Activate a skill/playbook from skill_catalog or skills_list for this turn. Returns authoritative instructions and records the load.",
     inputSchema: {
       type: "object",
       properties: {
-        skillId: { type: "string", description: "Exact skill id from skill_catalog or skills_list." },
+        skillId: { type: "string", description: "Exact skill id." },
       },
       required: ["skillId"],
       additionalProperties: false,

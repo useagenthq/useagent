@@ -31,8 +31,7 @@ export const AUTOMATION_APPROVAL_REQUIRED_TOOL_NAMES: ReadonlySet<string> = new 
 
 const APPROVAL_CAPABILITY_SCHEMA = {
   type: "string",
-  description:
-    "Opaque, short-lived, one-shot capability minted by the authenticated UseAgent backend for this exact tool and argument object after user approval.",
+  description: "Server-minted one-shot approval capability for these exact arguments.",
 } as const;
 
 export const AUTOMATION_TOOLS: readonly GatewayToolDescriptor[] = AUTOMATION_TOOL_CATALOG.map((tool) => {
@@ -46,7 +45,7 @@ export const AUTOMATION_TOOLS: readonly GatewayToolDescriptor[] = AUTOMATION_TOO
   return {
     ...tool,
     description:
-      `${tool.description} This operation requires a server-minted one-shot approval capability bound to these exact arguments.`,
+      `${tool.description} Requires one-shot approvalCapability bound to exact arguments.`,
     inputSchema: {
       ...tool.inputSchema,
       properties: { ...properties, approvalCapability: APPROVAL_CAPABILITY_SCHEMA },

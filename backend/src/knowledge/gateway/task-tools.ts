@@ -26,30 +26,26 @@ export const TASK_TOOLS = [
   {
     name: "task_create",
     description:
-      "Create a durable task in this organization's task board. The task persists after this run ends " +
-      "(it outlives the session), so use it to record follow-up work, a plan item, or a TODO the team " +
-      "should see later. The project defaults to this run's repository; pass `project` to file it elsewhere.",
+      "Create a durable org task that outlives this session. Project defaults to this run's primary repo.",
     inputSchema: {
       type: "object",
       properties: {
-        title: { type: "string", description: "Short task title (required)." },
-        body: { type: "string", description: "Optional longer description / notes." },
+        title: { type: "string", description: "Task title." },
+        body: { type: "string", description: "Optional notes." },
         status: {
           type: "string",
           enum: [...TASK_STATUSES],
-          description: "Initial column. Defaults to 'todo'.",
+          description: "Initial column (default 'todo').",
         },
         priority: {
           type: "integer",
           minimum: -2147483648,
           maximum: 2147483647,
-          description: "Optional priority (higher = more urgent).",
+          description: "Priority (higher = more urgent).",
         },
         project: {
           type: "string",
-          description:
-            "Project key to file under - a repo full name ('owner/name') or a free label. " +
-            "Defaults to this run's primary repository.",
+          description: "Project key ('owner/name' or label; default run's repo).",
         },
       },
       required: ["title"],
@@ -59,53 +55,28 @@ export const TASK_TOOLS = [
   {
     name: "task_list",
     description:
-      "List this organization's durable tasks. By default lists this run's project; pass `project` " +
-      "to list another, pass an empty `project` for unfiled tasks, or set `all_projects` true for an " +
-      "explicit bounded cross-project list. Optionally filter by `status`.",
+      "List durable org tasks. Defaults to this run's project; pass project='' for unfiled or all_projects=true for all.",
     inputSchema: {
       type: "object",
       properties: {
-        all_projects: {
-          type: "boolean",
-          description: "Set true to list across every project. Defaults to this run's project.",
-        },
-        project: {
-          type: "string",
-          description:
-            "Project key to list. Defaults to this run's primary repository; pass an explicit value to " +
-            "list another project.",
-        },
-        status: {
-          type: "string",
-          enum: [...TASK_STATUSES],
-          description: "Optional status filter.",
-        },
-        limit: {
-          type: "integer",
-          minimum: 1,
-          maximum: 100,
-          description: "Maximum tasks to return. Defaults to 50.",
-        },
+        all_projects: { type: "boolean", description: "List across all projects." },
+        project: { type: "string", description: "Project key (default run's repo)." },
+        status: { type: "string", enum: [...TASK_STATUSES], description: "Optional status filter." },
+        limit: { type: "integer", minimum: 1, maximum: 100, description: "Max tasks (default 50)." },
       },
       additionalProperties: false,
     },
   },
   {
     name: "task_update",
-    description:
-      "Update one durable task by id (from task_list) - transition its status, edit the title/body, or " +
-      "change its priority. Org-scoped: a task from another organization is not found.",
+    description: "Update a durable org task by id (status, title, body, or priority).",
     inputSchema: {
       type: "object",
       properties: {
-        taskId: { type: "string", description: "Exact task id returned by task_list." },
-        status: {
-          type: "string",
-          enum: [...TASK_STATUSES],
-          description: "New column, e.g. 'in_progress' or 'done'.",
-        },
+        taskId: { type: "string", description: "Task id from task_list." },
+        status: { type: "string", enum: [...TASK_STATUSES], description: "New status." },
         title: { type: "string", description: "New title." },
-        body: { type: "string", description: "New description / notes." },
+        body: { type: "string", description: "New notes." },
         priority: {
           type: "integer",
           minimum: -2147483648,

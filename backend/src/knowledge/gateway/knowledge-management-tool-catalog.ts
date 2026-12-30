@@ -12,15 +12,15 @@ export const KNOWLEDGE_MANAGEMENT_TOOLS = [
   {
     name: "knowledge_draft_create",
     description:
-      "Propose new organization knowledge as a draft document. This always creates a draft only; it is not searchable until knowledge_draft_publish is explicitly confirmed. Identity comes only from the gateway capability.",
+      "Create an org knowledge draft (not searchable until published via knowledge_draft_publish).",
     inputSchema: {
       type: "object",
       properties: {
-        title: { type: "string", description: "Short human-readable draft title." },
-        content: { type: "string", description: "Draft content to preserve as the first immutable revision." },
-        collection: { type: "string", description: "Optional collection label; defaults to wiki." },
-        slug: { type: "string", description: "Optional stable source slug." },
-        source: { type: "string", description: "Optional source/provenance label for the revision." },
+        title: { type: "string", description: "Draft title." },
+        content: { type: "string", description: "Initial revision content." },
+        collection: { type: "string", description: "Collection label (default wiki)." },
+        slug: { type: "string", description: "Optional stable slug." },
+        source: { type: "string", description: "Optional provenance label." },
       },
       required: ["title", "content"],
       additionalProperties: false,
@@ -28,21 +28,20 @@ export const KNOWLEDGE_MANAGEMENT_TOOLS = [
   },
   {
     name: "knowledge_draft_list",
-    description:
-      "List bounded organization knowledge drafts or suggestions. Defaults to draft status and never accepts org/user scope arguments.",
+    description: "List org knowledge drafts or documents (default status: draft).",
     inputSchema: {
       type: "object",
       properties: {
         status: {
           type: "string",
           enum: ["draft", "published", "archived", "all"],
-          description: "Document status to list; defaults to draft.",
+          description: "Status filter (default draft).",
         },
         limit: {
           type: "integer",
           minimum: 1,
           maximum: KNOWLEDGE_LIST_MAX_LIMIT,
-          description: `Maximum documents to return (1-${KNOWLEDGE_LIST_MAX_LIMIT}, default ${KNOWLEDGE_LIST_DEFAULT_LIMIT}).`,
+          description: `Max docs (1-${KNOWLEDGE_LIST_MAX_LIMIT}, default ${KNOWLEDGE_LIST_DEFAULT_LIMIT}).`,
         },
       },
       additionalProperties: false,
@@ -50,12 +49,11 @@ export const KNOWLEDGE_MANAGEMENT_TOOLS = [
   },
   {
     name: "knowledge_draft_get",
-    description:
-      "Read one bounded draft/suggestion document and its latest immutable revisions. Refuses ids outside the capability organization.",
+    description: "Read one org draft document and its latest revisions.",
     inputSchema: {
       type: "object",
       properties: {
-        documentId: { type: "string", description: "Draft/document id returned by knowledge_draft_create/list." },
+        documentId: { type: "string", description: "Document id." },
       },
       required: ["documentId"],
       additionalProperties: false,
@@ -64,17 +62,14 @@ export const KNOWLEDGE_MANAGEMENT_TOOLS = [
   {
     name: "knowledge_draft_update",
     description:
-      "Update draft content by appending an immutable revision. Optional baseRevisionId provides optimistic conflict detection. Title/metadata edits are not supported by the current knowledge schema.",
+      "Append an immutable content revision to a draft (title edits unsupported; optional baseRevisionId guards conflicts).",
     inputSchema: {
       type: "object",
       properties: {
-        documentId: { type: "string", description: "Draft id returned by knowledge_draft_create/list." },
-        content: { type: "string", description: "Replacement draft content to store as a new immutable revision." },
-        baseRevisionId: {
-          type: "string",
-          description: "Optional revision id the caller edited from; mismatches fail with conflict.",
-        },
-        source: { type: "string", description: "Optional source/provenance label for the revision." },
+        documentId: { type: "string", description: "Draft id." },
+        content: { type: "string", description: "Replacement content." },
+        baseRevisionId: { type: "string", description: "Expected revision id for conflict check." },
+        source: { type: "string", description: "Optional provenance label." },
       },
       required: ["documentId", "content"],
       additionalProperties: false,
@@ -82,25 +77,15 @@ export const KNOWLEDGE_MANAGEMENT_TOOLS = [
   },
   {
     name: "knowledge_draft_publish",
-    description:
-      "Publish a draft so it becomes searchable organization knowledge. Requires confirmPublish=true or confirmationToken='publish:<documentId>' plus a live gateway capability.",
+    description: "Publish a draft so it becomes searchable organization knowledge.",
     inputSchema: {
       type: "object",
       properties: {
-        documentId: { type: "string", description: "Draft/document id to publish." },
-        revisionId: { type: "string", description: "Optional exact revision id to publish; defaults to latest revision." },
-        baseRevisionId: {
-          type: "string",
-          description: "Optional current revision guard; mismatches fail with conflict before publishing.",
-        },
-        confirmPublish: {
-          type: "boolean",
-          description: "Must be true after an explicit user confirmation to publish.",
-        },
-        confirmationToken: {
-          type: "string",
-          description: "Alternative explicit confirmation token: publish:<documentId>.",
-        },
+        documentId: { type: "string", description: "Document id." },
+        revisionId: { type: "string", description: "Revision id (default latest)." },
+        baseRevisionId: { type: "string", description: "Expected revision id guard." },
+        confirmPublish: { type: "boolean" },
+        confirmationToken: { type: "string" },
       },
       required: ["documentId"],
       additionalProperties: false,
@@ -108,12 +93,11 @@ export const KNOWLEDGE_MANAGEMENT_TOOLS = [
   },
   {
     name: "knowledge_draft_archive",
-    description:
-      "Archive a draft or published knowledge document. This is non-destructive: history is preserved and published records are removed from retrieval.",
+    description: "Archive a knowledge document (preserves history, removes from retrieval).",
     inputSchema: {
       type: "object",
       properties: {
-        documentId: { type: "string", description: "Draft/document id to archive." },
+        documentId: { type: "string", description: "Document id." },
       },
       required: ["documentId"],
       additionalProperties: false,

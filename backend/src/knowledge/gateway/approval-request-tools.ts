@@ -30,18 +30,14 @@ export const APPROVAL_REQUEST_TOOLS: readonly GatewayToolDescriptor[] = [
   {
     name: "approval_request",
     description:
-      "Ask the human user to approve one approval-gated gateway operation (a tool that refused with approval_required). Records a durable approval request bound to this run and the exact tool arguments, and surfaces it in the session view. Returns the request id as pending: tell the user to approve or deny it in the UseAgent session view, then check the decision with approval_poll.",
+      "Request human approval for an approval_required gateway tool bound to exact arguments. Tell the user to decide in the session view, then poll with approval_poll.",
     inputSchema: {
       type: "object",
       properties: {
-        toolName: {
-          type: "string",
-          description: "Exact gateway tool name that requires approval, for example automation_delete.",
-        },
+        toolName: { type: "string", description: "Exact gated gateway tool name." },
         arguments: {
           type: "object",
-          description:
-            "The complete argument object you will pass to the gated tool, without approvalCapability. The approval binds to these exact arguments; changing them later invalidates it.",
+          description: "Complete arguments for the gated tool without approvalCapability.",
           additionalProperties: true,
         },
       },
@@ -52,11 +48,11 @@ export const APPROVAL_REQUEST_TOOLS: readonly GatewayToolDescriptor[] = [
   {
     name: "approval_poll",
     description:
-      "Check the decision on one approval request created by approval_request. While pending, remind the user and poll again after a short wait. When approved it returns the one-shot approvalCapability exactly once; immediately retry the gated tool with the same arguments plus that approvalCapability.",
+      "Check decision for an approval_request id. On approval, returns the one-shot approvalCapability once; retry the gated tool with the exact same arguments plus approvalCapability.",
     inputSchema: {
       type: "object",
       properties: {
-        id: { type: "string", description: "Approval request id returned by approval_request." },
+        id: { type: "string", description: "Approval request id." },
       },
       required: ["id"],
       additionalProperties: false,

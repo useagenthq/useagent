@@ -8,8 +8,10 @@ import {
   GATEWAY_APPROVAL_REQUIRED_TOOL_NAMES,
   gatewayCompactToolListEnabled,
   gatewayMetaToolDescriptors,
+  gatewayToolDiscoveryMode,
   gatewayToolListDescriptors,
   gatewayToolRequiresApproval,
+  HYBRID_CORE_TOOL_NAMES,
   isRegisteredGatewayToolName,
   isGatewayMetaToolName,
 } from "./operation-registry";
@@ -119,11 +121,148 @@ describe("gateway operation registry", () => {
     }
   });
 
-  test("keeps compact tool discovery opt-in", () => {
+  test("keeps compact and hybrid tool discovery opt-in", () => {
+    expect(gatewayToolDiscoveryMode({ GATEWAY_COMPACT_TOOLS: undefined })).toBe("direct");
+    expect(gatewayToolDiscoveryMode({ GATEWAY_COMPACT_TOOLS: "0" })).toBe("direct");
+    expect(gatewayToolDiscoveryMode({ GATEWAY_COMPACT_TOOLS: "true" })).toBe("compact");
+    expect(gatewayToolDiscoveryMode({ GATEWAY_COMPACT_TOOLS: " yes " })).toBe("compact");
+    expect(gatewayToolDiscoveryMode({ GATEWAY_COMPACT_TOOLS: "compact" })).toBe("compact");
+    expect(gatewayToolDiscoveryMode({ GATEWAY_COMPACT_TOOLS: " hybrid " })).toBe("hybrid");
+
     expect(gatewayCompactToolListEnabled({ GATEWAY_COMPACT_TOOLS: undefined })).toBe(false);
     expect(gatewayCompactToolListEnabled({ GATEWAY_COMPACT_TOOLS: "0" })).toBe(false);
     expect(gatewayCompactToolListEnabled({ GATEWAY_COMPACT_TOOLS: "true" })).toBe(true);
     expect(gatewayCompactToolListEnabled({ GATEWAY_COMPACT_TOOLS: " yes " })).toBe(true);
+    expect(gatewayCompactToolListEnabled({ GATEWAY_COMPACT_TOOLS: "compact" })).toBe(true);
+    expect(gatewayCompactToolListEnabled({ GATEWAY_COMPACT_TOOLS: "hybrid" })).toBe(false);
+  });
+
+  test("filters optional tool families when capability flags are false and defaults to true", () => {
+    const allNames = new Set(advertisedGatewayToolDescriptors(ALL_OPTIONS).map((tool) => tool.name));
+    const noMemory = new Set(
+      advertisedGatewayToolDescriptors({ ...ALL_OPTIONS, memory: false }).map((tool) => tool.name),
+    );
+    const noGcs = new Set(
+      advertisedGatewayToolDescriptors({ ...ALL_OPTIONS, gcs: false }).map((tool) => tool.name),
+    );
+    const noGithub = new Set(
+      advertisedGatewayToolDescriptors({ ...ALL_OPTIONS, github: false }).map((tool) => tool.name),
+    );
+    const noDesktop = new Set(
+      advertisedGatewayToolDescriptors({ ...ALL_OPTIONS, desktop: false }).map((tool) => tool.name),
+    );
+
+    for (const name of ["memory_search", "memory_read", "memory_remember", "memory_correct", "memory_forget"]) {
+      expect(allNames.has(name)).toBe(true);
+      expect(noMemory.has(name)).toBe(false);
+    }
+    expect(allNames.has("gcs_list_buckets")).toBe(true);
+    expect(noGcs.has("gcs_list_buckets")).toBe(false);
+
+    for (const name of [
+      "github_list_prs",
+      "github_pr_detail",
+      "github_list_issues",
+      "github_changeset_prepare",
+      "github_pull_request_publish",
+      "github_publication_status",
+    ]) {
+      expect(allNames.has(name)).toBe(true);
+      expect(noGithub.has(name)).toBe(false);
+    }
+    // Repository discovery/clone stays distinct from the 6-tool github family.
+    expect(noGithub.has("github_repositories")).toBe(true);
+    expect(noGithub.has("github_clone_repository")).toBe(true);
+
+    for (const name of [
+      "computer_screenshot",
+      "computer_sequence",
+      "desktop_recording_start",
+      "desktop_recording_stop",
+    ]) {
+      expect(allNames.has(name)).toBe(true);
+      expect(noDesktop.has(name)).toBe(false);
+    }
+  });
+
+  test("hybrid discovery exposes only available core tools plus meta tools in stable order", async () => {
+    const hybridAll = gatewayToolListDescriptors(ALL_OPTIONS, {
+      GATEWAY_COMPACT_TOOLS: "hybrid",
+    });
+    const hybridAllAgain = gatewayToolListDescriptors(ALL_OPTIONS, {
+      GATEWAY_COMPACT_TOOLS: "hybrid",
+    });
+    expect(hybridAll).toEqual(hybridAllAgain);
+
+    const names = hybridAll.map((tool) => tool.name);
+    for (const core of HYBRID_CORE_TOOL_NAMES) {
+      expect(names).toContain(core);
+    }
+    for (const meta of gatewayMetaToolDescriptors().map((tool) => tool.name)) {
+      expect(names).toContain(meta);
+    }
+    expect(names).not.toContain("workpiece_create");
+    expect(names).not.toContain("automation_create");
+    expect(names).not.toContain("github_list_prs");
+    expect(names).not.toContain("gcs_list_buckets");
+    expect(names).not.toContain("slack_upload");
+
+    // Unavailable families never leak into hybrid core tools or meta discovery.
+    const filteredOptions = {
+      childSessions: false,
+      slack: false,
+      memory: false,
+      gcs: false,
+      github: false,
+      desktop: false,
+    } as const;
+    const filteredHybridNames = gatewayToolListDescriptors(filteredOptions, {
+      GATEWAY_COMPACT_TOOLS: "hybrid",
+    }).map((tool) => tool.name);
+    expect(filteredHybridNames).not.toContain("memory_search");
+    expect(filteredHybridNames).not.toContain("memory_remember");
+    expect(filteredHybridNames).not.toContain("computer_screenshot");
+    expect(filteredHybridNames).not.toContain("computer_sequence");
+    expect(filteredHybridNames).toContain("context_search");
+    expect(filteredHybridNames).toContain("gateway_tools_search");
+
+    const filteredDescribe = await executeRegisteredGatewayTool(
+      CLAIMS,
+      "gateway_tool_describe",
+      { name: "memory_search" },
+      filteredOptions,
+    );
+    expect(filteredDescribe.matched).toBe(true);
+    if (!filteredDescribe.matched) throw new Error("expected matched meta tool");
+    expect(filteredDescribe.result).toMatchObject({ isError: true });
+
+    const allowedSearch = await executeRegisteredGatewayTool(
+      CLAIMS,
+      "gateway_tools_search",
+      { query: "automation schema" },
+      filteredOptions,
+    );
+    expect(allowedSearch.matched).toBe(true);
+    if (!allowedSearch.matched) throw new Error("expected matched meta tool");
+    expect(resultTools(allowedSearch.result)).toContainEqual(
+      expect.objectContaining({ name: "automation_schema" }),
+    );
+  });
+
+  test("non-workpiece gateway tool catalog stays under the serialized size ceiling", () => {
+    const workpieceNames = new Set([
+      "workpiece_create",
+      "workpiece_update",
+      "workpiece_propose_edit",
+    ]);
+    const nonWorkpiece = advertisedGatewayToolDescriptors({
+      childSessions: true,
+      slack: true,
+      productChildThreads: true,
+      bots: true,
+    }).filter((tool) => !workpieceNames.has(tool.name));
+    const serializedChars = JSON.stringify(nonWorkpiece).length;
+    expect(serializedChars).toBeLessThanOrEqual(35_000);
   });
 
   test("compact catalog exposes only gateway search and describe tools", () => {

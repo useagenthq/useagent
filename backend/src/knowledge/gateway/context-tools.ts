@@ -39,29 +39,19 @@ export const CONTEXT_TOOLS = [
   {
     name: "context_search",
     description:
-      "Search this organization's UNIFIED context index across knowledge, skills, " +
-      "playbooks, blueprints, automations, and repository CODE (docs, config, domains, " +
-      "symbols, manifests) in ONE call. Returns bounded, typed results (kind, title, " +
-      "snippet, source_ref, version) ranked by relevance. Use this first when you need " +
-      "org-specific context and are not sure which store holds it - including terms that " +
-      "live only in code; pass a source_ref to context_read for the full content or the " +
-      "cited source excerpt.",
+      "Search org unified context across knowledge, skills, playbooks, blueprints, automations, and repo code. Returns bounded typed results (kind, title, snippet, source_ref); pass source_ref to context_read.",
     inputSchema: {
       type: "object",
       properties: {
-        query: { type: "string", description: "Natural-language search query." },
+        query: { type: "string", description: "Search query." },
         kinds: {
           type: "array",
           items: { type: "string", enum: [...CONTEXT_KINDS] },
-          description:
-            "Optional filter to a subset of kinds (knowledge, skill, playbook, " +
-            "blueprint, automation, memory, code). Omit to search every kind.",
+          description: "Optional kind filter; omit for all.",
         },
         repo: {
           type: "string",
-          description:
-            'Optional repository filter ("owner/name") that narrows results to CODE ' +
-            "rows from that one repository. Ignored for non-code kinds.",
+          description: 'Optional "owner/name" filter for code rows.',
         },
         limit: {
           type: "integer",
@@ -77,20 +67,13 @@ export const CONTEXT_TOOLS = [
   {
     name: "context_read",
     description:
-      "Resolve a source_ref from context_search to its FULL authoritative content " +
-      "from the real store (skill/playbook body, knowledge document, automation " +
-      "prompt) or, for a code: ref, the cited source excerpt fetched from the repo " +
-      "at that commit. Org-scoped: it never returns another organization's row. " +
-      "Refuses an unresolvable ref and names the remedy.",
+      "Read full authoritative content for one source_ref from context_search (skill/playbook, knowledge doc, automation prompt, or code excerpt at commit).",
     inputSchema: {
       type: "object",
       properties: {
         source_ref: {
           type: "string",
-          description:
-            'Stable typed pointer from a context_search result, e.g. "skill:<id>@<version>", ' +
-            '"knowledge:<recordId>", "automation:<scheduleId>", ' +
-            '"code:<owner/name>@<sha>:<file>#L<line>".',
+          description: 'Typed ref from context_search (skill|knowledge|automation|code:...).',
         },
       },
       required: ["source_ref"],

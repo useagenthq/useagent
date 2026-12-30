@@ -4,12 +4,11 @@ import {
   SPREADSHEET_SCHEMA_VERSION,
 } from "@useagent/artifact-workspace";
 
-const HEX_COLOR_PATTERN = "^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$";
+const HEX_COLOR_PATTERN = "^#([0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$";
 
 const hexColorSchema = {
   type: "string",
   pattern: HEX_COLOR_PATTERN,
-  description: "Hex color, e.g. #fff, #ffffff, or #ffffffff.",
 } as const;
 
 const deckBackgroundSchema = {
@@ -47,10 +46,7 @@ const deckBackgroundSchema = {
       type: "object",
       properties: {
         type: { type: "string", enum: ["image"] },
-        url: {
-          type: "string",
-          description: "Same-origin path or HTTPS URL for a published image artifact.",
-        },
+        url: { type: "string" },
       },
       required: ["type", "url"],
       additionalProperties: false,
@@ -74,7 +70,6 @@ const deckBlockCoordinateSchema = {
   type: "number",
   minimum: 0,
   maximum: 100,
-  description: "Percent of the 16:9 reference canvas, from 0 to 100.",
 } as const;
 
 const deckBlockStyleSchema = {
@@ -85,7 +80,6 @@ const deckBlockStyleSchema = {
       type: "number",
       minimum: 4,
       maximum: 400,
-      description: "Font size in px on the 1080px-tall reference canvas.",
     },
     bold: { type: "boolean" },
     italic: { type: "boolean" },
@@ -95,7 +89,6 @@ const deckBlockStyleSchema = {
       type: "number",
       minimum: 0,
       maximum: 400,
-      description: "Shape corner radius in px on the reference canvas.",
     },
   },
   additionalProperties: false,
@@ -114,7 +107,10 @@ const deckBlockSchema = {
       type: "string",
       description: "heading/text: text; image: artifact image URL; shape: usually empty string.",
     },
-    style: deckBlockStyleSchema,
+    style: {
+      ...deckBlockStyleSchema,
+      description: "fontSize and radius are px on the 1080px-tall reference canvas.",
+    },
   },
   required: ["id", "type", "x", "y", "w", "h", "content"],
   additionalProperties: false,
@@ -127,7 +123,8 @@ const deckSlideSchema = {
     blocks: {
       type: "array",
       items: deckBlockSchema,
-      description: "Positioned deck blocks. Coordinates are percentages, not pixels.",
+      description:
+        "Positioned deck blocks. x/y/w/h are percentages (0 to 100) of the 16:9 reference canvas, not pixels.",
     },
     background: deckBackgroundSchema,
     notes: { type: "string" },
@@ -319,5 +316,7 @@ export const WORKPIECE_STATE_INPUT_SCHEMA = {
     "Full replacement workpiece state as a JSON object, never a JSON-encoded string. " +
     "Pass the object directly; do not JSON.stringify it. Prefer canonical v2 states: document {document}, " +
     "spreadsheet {workbook}, presentation {deck}, pdf {pdfText}. Legacy shorthands " +
-    "{html}, {text}, {csv}, and {slides} are accepted and upgraded on write.",
+    "{html}, {text}, {csv}, and {slides} are accepted and upgraded on write. " +
+    "Colors are hex strings (#rgb, #rgba, #rrggbb, or #rrggbbaa); background image URLs are " +
+    "same-origin paths or HTTPS URLs.",
 } as const;

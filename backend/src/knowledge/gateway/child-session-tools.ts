@@ -18,8 +18,17 @@ import { productChildThreadsEnabled } from "../../runs/thread-relationship-switc
 import { MENTIONS_MAX, distinctBotsHandedOffByRun, handoffToBot, handoffsAvailable, resolveBotMention } from "../../bots/handoffs";
 import type { GatewayToolListOptions } from "./operation-registry";
 import { botsEnabled } from "../../bots/rollout";
+import { memoryConfig } from "../../env";
+import { listSecretMeta } from "../../secrets/store";
+import { gatewayUnavailableToolFilteringEnabled } from "./gateway-meta-tools";
 import { productFlagsForToolList } from "./product-flags";
+import { repositoriesForRun } from "./repository-tools";
 import { ENGINE_IDS, type EngineId } from "../../db/schema";
+
+const GCP_CREDENTIAL_SECRET_NAMES = new Set([
+  "GOOGLE_APPLICATION_CREDENTIALS",
+  "GCP_SERVICE_ACCOUNT_KEY",
+]);
 
 const MAX_TEXT_EVENT_LINES = 20;
 const MAX_TEXT_PAYLOAD_CHARS = 320;
@@ -28,23 +37,13 @@ export const CHILD_SESSION_TOOLS = [
   {
     name: "child_session_create",
     description:
-      "Create one durable, independently dispatchable, messageable child thread. Identity, family, repositories, resources, and memory scope are derived from the signed current run. Creation is idempotent by idempotencyKey.",
+      "Create one durable, messageable child thread inheriting this run's authority and scope. Idempotent by idempotencyKey.",
     inputSchema: {
       type: "object",
       properties: {
-        idempotencyKey: {
-          type: "string",
-          description:
-            "Stable caller-chosen key for this child task within the current run.",
-        },
-        prompt: {
-          type: "string",
-          description: `Child task prompt, bounded to ${CHILD_PROMPT_MAX_CHARS} characters.`,
-        },
-        title: {
-          type: "string",
-          description: `Meaningful child title, bounded to ${CHILD_TITLE_MAX_CHARS} characters.`,
-        },
+        idempotencyKey: { type: "string", description: "Stable caller key within this run." },
+        prompt: { type: "string", description: `Child task prompt (max ${CHILD_PROMPT_MAX_CHARS} chars).` },
+        title: { type: "string", description: `Child title (max ${CHILD_TITLE_MAX_CHARS} chars).` },
       },
       required: ["idempotencyKey", "prompt"],
       additionalProperties: false,
@@ -53,11 +52,11 @@ export const CHILD_SESSION_TOOLS = [
   {
     name: "child_session_create_many",
     description:
-      "Atomically create 1-20 durable, independently dispatchable, messageable child threads for visible fan-out. All children inherit the signed parent authority snapshot and are accepted or rejected together.",
+      "Atomically create 1-20 durable child threads for fan-out inheriting this run's authority. Accepted or rejected together.",
     inputSchema: {
       type: "object",
       properties: {
-        idempotencyKey: { type: "string", description: "Stable key for this ordered fan-out batch." },
+        idempotencyKey: { type: "string", description: "Stable key for this fan-out batch." },
         children: {
           type: "array",
           minItems: 1,
@@ -82,16 +81,11 @@ export const CHILD_SESSION_TOOLS = [
   {
     name: "child_session_list",
     description:
-      "List durable child sessions for this live thread. Results are bounded and include event references for reconnect/reload inspection.",
+      "List durable child sessions for this thread with bounded event references.",
     inputSchema: {
       type: "object",
       properties: {
-        limit: {
-          type: "integer",
-          minimum: 1,
-          maximum: 20,
-          description: "Maximum child sessions to return.",
-        },
+        limit: { type: "integer", minimum: 1, maximum: 20, description: "Max sessions." },
       },
       additionalProperties: false,
     },
@@ -99,30 +93,14 @@ export const CHILD_SESSION_TOOLS = [
   {
     name: "child_session_events",
     description:
-      "Read a bounded page of durable native events for one child session in this live thread.",
+      "Read a bounded page of durable native events for one child session.",
     inputSchema: {
       type: "object",
       properties: {
-        childRunId: {
-          type: "string",
-          description: "Child run id returned by child_session_create/list.",
-        },
-        cursor: {
-          type: "integer",
-          description:
-            "Last native event seq already seen. Omit or use -1 for the first page.",
-        },
-        cursorRunId: {
-          type: "string",
-          description:
-            "Run id returned as cursorRunId by the previous page. Required with cursor after a child thread advances to a later turn.",
-        },
-        limit: {
-          type: "integer",
-          minimum: 1,
-          maximum: 50,
-          description: "Maximum native events to return.",
-        },
+        childRunId: { type: "string", description: "Child run id from child_session_create/list." },
+        cursor: { type: "integer", description: "Last seen seq (-1 or omit for first page)." },
+        cursorRunId: { type: "string", description: "cursorRunId from previous page when continuing across turns." },
+        limit: { type: "integer", minimum: 1, maximum: 50, description: "Max events." },
       },
       required: ["childRunId"],
       additionalProperties: false,
@@ -131,16 +109,11 @@ export const CHILD_SESSION_TOOLS = [
   {
     name: "child_session_gather",
     description:
-      "Gather a bounded status summary for durable child sessions in this live thread, returning event counts and references rather than full transcripts.",
+      "Gather bounded status summaries (event counts and refs) for child sessions in this thread.",
     inputSchema: {
       type: "object",
       properties: {
-        limit: {
-          type: "integer",
-          minimum: 1,
-          maximum: 20,
-          description: "Maximum child sessions to summarize.",
-        },
+        limit: { type: "integer", minimum: 1, maximum: 20, description: "Max sessions." },
       },
       additionalProperties: false,
     },
@@ -151,14 +124,14 @@ export const CHILD_SESSION_TOOLS = [
 export const BOT_HANDOFF_TOOL = {
   name: "bot_handoff",
   description:
-    "Hand a task to another bot by name or id, like @mentioning it. Opens one durable delegated child thread on THAT bot's engine, model and standing rules (cross-harness is fine), linked under the current thread. Idempotent by idempotencyKey. Use child_session_gather to read its result.",
+    "Delegate a task to another bot by name or id in a durable child thread using that bot's engine, model, and rules. Idempotent by idempotencyKey; read results with child_session_gather.",
   inputSchema: {
     type: "object",
     properties: {
-      idempotencyKey: { type: "string", description: "Stable key for this handoff; reuse it when retrying." },
-      bot: { type: "string", description: "The bot's name (case-insensitive) or id." },
-      prompt: { type: "string", description: `What you need from the bot, bounded to ${CHILD_PROMPT_MAX_CHARS} characters.` },
-      title: { type: "string", description: `Short title for the handoff thread, bounded to ${CHILD_TITLE_MAX_CHARS} characters.` },
+      idempotencyKey: { type: "string", description: "Stable key for retry safety." },
+      bot: { type: "string", description: "Bot name (case-insensitive) or id." },
+      prompt: { type: "string", description: `Task prompt (max ${CHILD_PROMPT_MAX_CHARS} chars).` },
+      title: { type: "string", description: `Short title (max ${CHILD_TITLE_MAX_CHARS} chars).` },
     },
     required: ["idempotencyKey", "bot", "prompt"],
   },
@@ -170,12 +143,36 @@ export const CHILD_SESSION_TOOL_NAMES: ReadonlySet<string> = new Set(
 
 /** The one place the tool-list options are derived from a caller's claims (registry and MCP both use it).
  *  The product families follow the primary's answer in gateway mode (see product-flags). */
-export async function gatewayToolListOptionsFor(claims: ToolTokenClaims, slack = false): Promise<GatewayToolListOptions> {
-  const [childSessions, flags] = await Promise.all([
-    childSessionToolsEnabled(claims),
+export async function gatewayToolListOptionsFor(
+  claims: ToolTokenClaims,
+  slack = false,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): Promise<GatewayToolListOptions> {
+  const filterUnavailable = gatewayUnavailableToolFilteringEnabled(env);
+  const [run, flags] = await Promise.all([
+    getRunForOrg(claims.orgId, claims.runId),
     productFlagsForToolList(claims.orgId),
   ]);
-  return { childSessions, orgId: claims.orgId, slack, productChildThreads: flags.childThreads, bots: flags.bots };
+  const childSessions = childSessionToolsEnabledForRun(run);
+  const base: GatewayToolListOptions = {
+    childSessions,
+    orgId: claims.orgId,
+    slack,
+    productChildThreads: flags.childThreads,
+    bots: flags.bots,
+  };
+  if (!filterUnavailable || !run) return base;
+  const gcsSecrets = await listSecretMeta(claims.orgId).catch(() => null);
+  const hasGcsCredential = gcsSecrets === null
+    ? true
+    : gcsSecrets.some((secret) => GCP_CREDENTIAL_SECRET_NAMES.has(secret.name));
+  return {
+    ...base,
+    memory: memoryConfig() !== null,
+    gcs: hasGcsCredential,
+    github: repositoriesForRun(run.repos ?? [], run.resolvedResources ?? []).length > 0,
+    desktop: Boolean(run.sandboxId),
+  };
 }
 
 export function advertisedChildSessionTools(
@@ -290,10 +287,9 @@ function payloadPreview(payload: unknown): {
   };
 }
 
-export async function childSessionToolsEnabled(
-  claims: ToolTokenClaims,
-): Promise<boolean> {
-  const run = await getRunForOrg(claims.orgId, claims.runId);
+function childSessionToolsEnabledForRun(
+  run: Awaited<ReturnType<typeof getRunForOrg>>,
+): boolean {
   if (!run || run.status !== "running" || run.expectedSandbox) return false;
   // Gateway child sessions are engine-independent product commands. The rollout
   // decides whether creation uses legacy deferred turns or independently
@@ -306,6 +302,12 @@ export async function childSessionToolsEnabled(
     capabilities.gatewayChildSessions &&
     (primaryApiOrigin() !== null || persistedEngineModelReadyForDispatch(run.engine, run.model))
   );
+}
+
+export async function childSessionToolsEnabled(
+  claims: ToolTokenClaims,
+): Promise<boolean> {
+  return childSessionToolsEnabledForRun(await getRunForOrg(claims.orgId, claims.runId));
 }
 
 async function currentRun(claims: ToolTokenClaims) {

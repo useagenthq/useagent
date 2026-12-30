@@ -51,24 +51,26 @@ describe("execution capability snapshot", () => {
   });
 
   test("names the complete compact discovery route for desktop and future tools", () => {
-    const snapshot = buildExecutionCapabilitySnapshot({
-      runtime: "sandbox",
-      gatewayAvailable: true,
-      desktopAvailability: "on_demand",
-    }, { GATEWAY_COMPACT_TOOLS: "1" });
+    for (const mode of ["1", "hybrid"] as const) {
+      const snapshot = buildExecutionCapabilitySnapshot({
+        runtime: "sandbox",
+        gatewayAvailable: true,
+        desktopAvailability: "on_demand",
+      }, { GATEWAY_COMPACT_TOOLS: mode });
 
-    expect(snapshot.facilities.tools.access).toEqual({
-      kind: "useagent_gateway",
-      discovery: "compact",
-      search: "gateway_tools_search",
-      describe: "gateway_tool_describe",
-      call: "gateway_tool_call",
-      operations: [],
-    });
-    expect(snapshot.facilities.browser.access).toMatchObject({
-      discovery: "compact",
-      operations: ["computer_screenshot", "computer_sequence"],
-    });
+      expect(snapshot.facilities.tools.access).toEqual({
+        kind: "useagent_gateway",
+        discovery: "compact",
+        search: "gateway_tools_search",
+        describe: "gateway_tool_describe",
+        call: "gateway_tool_call",
+        operations: [],
+      });
+      expect(snapshot.facilities.browser.access).toMatchObject({
+        discovery: "compact",
+        operations: ["computer_screenshot", "computer_sequence"],
+      });
+    }
   });
 
   test("fails closed when no gateway or runtime facility is proven", () => {

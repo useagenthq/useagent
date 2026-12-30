@@ -37,14 +37,11 @@ export const KNOWLEDGE_TOOLS = [
   {
     name: "knowledge_search",
     description:
-      "Search the organization's knowledge base (published documents, distilled " +
-      "records, runbooks) with hybrid keyword+semantic retrieval. Returns bounded, " +
-      "cited snippets with stable ids you can pass to knowledge_read. Use this " +
-      "whenever you need organization-specific facts you were not given.",
+      "Search org knowledge base (docs, records, runbooks) with hybrid keyword+semantic retrieval. Returns bounded cited snippets and ids for knowledge_read.",
     inputSchema: {
       type: "object",
       properties: {
-        query: { type: "string", description: "Natural-language search query." },
+        query: { type: "string", description: "Search query." },
         limit: {
           type: "integer",
           description: `Max results (1-${MAX_LIMIT}, default ${DEFAULT_LIMIT}).`,
@@ -53,9 +50,7 @@ export const KNOWLEDGE_TOOLS = [
         },
         scope: {
           type: "string",
-          description:
-            "Optional retrieval scope hint (e.g. 'org'). Advisory only — results " +
-            "are always confined to your organization; this cannot widen access.",
+          description: "Optional advisory scope hint; always confined to your org.",
         },
       },
       required: ["query"],
@@ -64,18 +59,12 @@ export const KNOWLEDGE_TOOLS = [
   },
   {
     name: "knowledge_read",
-    description:
-      "Read the full bounded body of one knowledge item by its stable id (from " +
-      "knowledge_search). Returns the item's title, body, and citation. Refuses " +
-      "ids outside your organization.",
+    description: "Read the bounded body and citation of one org knowledge item by id from knowledge_search.",
     inputSchema: {
       type: "object",
       properties: {
-        documentId: { type: "string", description: "Stable knowledge item id from a search result." },
-        revisionId: {
-          type: "string",
-          description: "Optional specific revision id (defaults to the published/current revision).",
-        },
+        documentId: { type: "string", description: "Knowledge item id." },
+        revisionId: { type: "string", description: "Optional revision id (default current)." },
       },
       required: ["documentId"],
       additionalProperties: false,

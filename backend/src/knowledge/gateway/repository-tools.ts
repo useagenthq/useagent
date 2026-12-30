@@ -276,16 +276,11 @@ export const REPOSITORY_TOOLS = [
   {
     name: "github_repositories",
     description:
-      "List GitHub repositories explicitly bound to the current run. This is run authorization, not the connected account inventory; an empty result means no repository was selected for this run, not that the organization lacks GitHub access. " +
-      "To discover every repository the organization can access, use resource_catalog_search. Use this tool only to resolve names within the run's authorized repository set.",
+      "List GitHub repos bound to this run. An empty result means none were bound to this run, not that the organization lacks GitHub access; use resource_catalog_search for connected org inventory.",
     inputSchema: {
       type: "object",
       properties: {
-        query: {
-          type: "string",
-          description:
-            "Optional exact owner/name or unique exact repository name within this run.",
-        },
+        query: { type: "string", description: "Optional exact owner/name or repo name." },
       },
       additionalProperties: false,
     },
@@ -293,22 +288,12 @@ export const REPOSITORY_TOOLS = [
   {
     name: "github_clone_repository",
     description:
-      "Resolve one repository attached to the current run, or accept an exact public https://github.com/owner/repo URL, and clone it into the current sandbox. " +
-      "Private repository authentication is supplied one-shot by the trusted gateway and is never returned. " +
-      "Public URL clones never receive organization credentials. The destination is the current sandbox runtime workspace under <owner>/<repo>.",
+      "Clone a run-bound repo or exact public https://github.com/owner/repo URL into the sandbox workspace under <owner>/<repo>. Private auth is one-shot server-side; public clones get no org credentials.",
     inputSchema: {
       type: "object",
       properties: {
-        query: {
-          type: "string",
-          description:
-            "Exact run-attached owner/name, unique exact repository name, or exact public GitHub HTTPS URL.",
-        },
-        branch: {
-          type: "string",
-          description:
-            "Optional branch. Omit to use the revision selected on the run, or the remote default when the run did not pin one.",
-        },
+        query: { type: "string", description: "Run-bound owner/name, unique repo name, or exact public GitHub HTTPS URL." },
+        branch: { type: "string", description: "Optional branch (default run revision or remote default)." },
       },
       required: ["query"],
       additionalProperties: false,
