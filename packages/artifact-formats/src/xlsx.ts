@@ -300,15 +300,21 @@ function importCellFormat(cell: ExcelJS.Cell): SheetCellFormat | undefined {
   return Object.keys(fmt).length > 0 ? fmt : undefined;
 }
 
+/** A formula's cached result, stored like the same value typed into a cell. */
+function importFormulaResult(result: unknown): string | number {
+  if (result == null) return "";
+  if (typeof result === "number" && Number.isFinite(result)) return result;
+  if (typeof result === "boolean") return result ? "TRUE" : "FALSE";
+  // exceljs reads every result in a date-formatted cell as a date, an invalid one if it cannot.
+  if (result instanceof Date) return Number.isNaN(result.getTime()) ? "" : result.toISOString();
+  const error = (result as { error?: unknown }).error;
+  return stripControl(typeof error === "string" ? error : String(result));
+}
+
 function importCellValue(cell: ExcelJS.Cell): { v: string | number; f?: string } | null {
   if (cell.type === ExcelJS.ValueType.Formula) {
     const formula = typeof cell.formula === "string" ? cell.formula : "";
-    const result = cell.result;
-    const v = typeof result === "number" && Number.isFinite(result)
-      ? result
-      : result == null
-      ? ""
-      : stripControl(String(result));
+    const v = importFormulaResult(cell.result);
     return formula ? { v, f: `=${formula}` } : { v };
   }
   const value = cell.value;
