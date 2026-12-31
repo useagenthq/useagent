@@ -12,6 +12,7 @@ import { backendFetch } from "@/lib/backend-fetch";
 import { cx } from "@/utils/cx";
 import { formatOutbound, sendsDataOut } from "./outbound-summary";
 import { parsePublicRepoRef } from "./public-repo-ref";
+import { formatSkillFiles, hasBundledFiles, ONLY_SKILL_MD_IMPORTED } from "./skill-files";
 import {
   scanSkillImports,
   importSkillPaths,
@@ -125,6 +126,10 @@ export function GithubImportSection({
         (candidate) => selected.has(candidate.path) && sendsDataOut(candidate.outbound),
       ).length ?? 0,
     [scan, selected],
+  );
+  const scanHasBundledFiles = useMemo(
+    () => scan?.candidates.some(hasBundledFiles) ?? false,
+    [scan],
   );
   const selectedOutboundWarning =
     selectedOutboundCount > 0
@@ -348,6 +353,16 @@ export function GithubImportSection({
                     <p className="mt-0.5 truncate text-caption-1-regular text-text-tertiary">
                       {candidate.path} · {formatBytes(candidate.sizeBytes)}
                     </p>
+                    {candidate.files !== undefined && hasBundledFiles(candidate) && (
+                      <details className="mt-0.5 text-caption-1-regular text-text-tertiary">
+                        <summary className="w-fit cursor-pointer rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring">
+                          {`Files (${candidate.files.length}${candidate.filesTruncated ? "+" : ""})`}
+                        </summary>
+                        <p className="mt-0.5 break-words text-text-secondary">
+                          {formatSkillFiles(candidate.files, candidate.filesTruncated)}
+                        </p>
+                      </details>
+                    )}
                     {outbound && (
                       <p
                         id={outboundCaptionId}
@@ -386,6 +401,11 @@ export function GithubImportSection({
                 `${scan.skipped.length} ${scan.skipped.length === 1 ? "file" : "files"} skipped for exceeding the size cap.`}
               {scan.skipped.length > 0 && scan.truncated ? " " : ""}
               {scan.truncated && "The repository listing was truncated; this list may be incomplete."}
+            </p>
+          )}
+          {scanHasBundledFiles && (
+            <p className="mt-2 text-caption-1-regular text-text-tertiary">
+              {ONLY_SKILL_MD_IMPORTED}
             </p>
           )}
         </div>

@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { formatOutbound, sendsDataOut } from "@/app/(library)/skills/outbound-summary";
 import type { PublicSkillRef } from "@/app/(library)/skills/public-repo-ref";
+import { formatSkillFiles, ONLY_SKILL_MD_IMPORTED } from "@/app/(library)/skills/skill-files";
 import {
   importSkillPaths,
   type SkillImportCandidate,
@@ -20,10 +21,6 @@ const OUTBOUND_WARNING = "This skill may send data out. Check it before you use 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   return `${(bytes / 1024).toFixed(1)} KB`;
-}
-
-function formatSkillFiles(files: string[], truncated: boolean | undefined): string {
-  return `${files.join(", ")}${truncated ? " and more" : ""}`;
 }
 
 function candidateAtFolder(candidate: SkillImportCandidate, folder: string): boolean {
@@ -146,7 +143,7 @@ export function SkillPreviewCard({
         </div>
       ) : null}
       <p className="mt-4 text-caption-1-regular text-text-tertiary">
-        Only SKILL.md is imported today. Bundled files are not included.
+        {ONLY_SKILL_MD_IMPORTED}
       </p>
       {importedFromDefaultBranch ? (
         <p className="mt-2 text-caption-1-regular text-text-tertiary">
