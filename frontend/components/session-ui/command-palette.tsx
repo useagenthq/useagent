@@ -25,7 +25,7 @@ const CommandDialog = ({
   className,
   overlayClassName,
   instant,
-  shouldFilter,
+  shouldFilter = false,
   ...rest
 }: DialogProps & {
   className?: string;
